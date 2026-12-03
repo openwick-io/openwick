@@ -54,7 +54,14 @@ export function DrawingToolbar(p: {
         />
       ))}
       <span className="drawbar-sep" />
-      <IconButton icon="magnet" label="Magnet: snap to OHLC" active={p.magnet} onClick={p.onMagnet} size={20} tipSide="right" />
+      <IconButton
+        icon="magnet"
+        label="Magnet: snap to OHLC"
+        active={p.magnet}
+        onClick={p.onMagnet}
+        size={20}
+        tipSide="right"
+      />
       <IconButton
         icon={p.locked ? 'lock' : 'unlock'}
         label={p.locked ? 'Unlock drawings' : 'Lock all drawings'}
@@ -71,7 +78,13 @@ export function DrawingToolbar(p: {
         size={20}
         tipSide="right"
       />
-      <IconButton icon="trash" label="Remove all drawings" onClick={p.onDeleteAll} size={20} tipSide="right" />
+      <IconButton
+        icon="trash"
+        label="Remove all drawings"
+        onClick={p.onDeleteAll}
+        size={20}
+        tipSide="right"
+      />
     </nav>
   );
 }

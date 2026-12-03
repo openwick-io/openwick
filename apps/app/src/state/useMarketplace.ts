@@ -83,13 +83,10 @@ export function useMarketplace(opts: {
   // live signal stream
   useEffect(() => {
     if (!client || !ready) return;
-    const stop = client.streamSignals(
-      (e) => {
-        setLog((l) => [e, ...l.filter((x) => x.id !== e.id)].slice(0, MAX_LOG));
-        onSignal.current?.(e);
-      },
-      setStream,
-    );
+    const stop = client.streamSignals((e) => {
+      setLog((l) => [e, ...l.filter((x) => x.id !== e.id)].slice(0, MAX_LOG));
+      onSignal.current?.(e);
+    }, setStream);
     return () => {
       stop();
       setStream('closed');
@@ -147,7 +144,11 @@ export function useMarketplace(opts: {
       const next: Record<string, RunResult> = {};
       for (const id of indicatorIds.split(',')) {
         try {
-          next[id] = await client.series(id, { symbol, interval: timeframe, limit: 1000 }, ctrl.signal);
+          next[id] = await client.series(
+            id,
+            { symbol, interval: timeframe, limit: 1000 },
+            ctrl.signal,
+          );
         } catch {
           /* skip */
         }
@@ -181,5 +182,14 @@ export function useMarketplace(opts: {
 
   const retry = useCallback(() => setReload((r) => r + 1), []);
 
-  return { state, feed, log, history, markers, studies, stream, retry };
+  /** Live signals plus history for the current symbol, newest first, without duplicates (for the panels). */
+  const recent = useMemo(() => {
+    const seen = new Set<number>();
+    return [...log, ...history]
+      .filter((s) => (seen.has(s.id) ? false : (seen.add(s.id), true)))
+      .sort((a, b) => b.bar_time - a.bar_time || b.id - a.id)
+      .slice(0, 200);
+  }, [log, history]);
+
+  return { state, feed, log, history, recent, markers, studies, stream, retry };
 }

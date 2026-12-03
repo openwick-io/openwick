@@ -127,7 +127,12 @@ export function buildMarketStudies(
       pane: spec.pane,
       visible: true,
       precision,
-      outputs: specPlots.map((p) => ({ key: p.key, label: p.label, color: p.color, values: p.values })),
+      outputs: specPlots.map((p) => ({
+        key: p.key,
+        label: p.label,
+        color: p.color,
+        values: p.values,
+      })),
       spec,
       config: null,
       listingId: listing.id,

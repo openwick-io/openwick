@@ -99,7 +99,8 @@ export function Watchlist(p: {
       const fl: Record<string, 'up' | 'down'> = {};
       for (const t of Object.values(batch)) {
         const before = prev.current[t.symbol];
-        if (before !== undefined && t.last !== before) fl[t.symbol] = t.last > before ? 'up' : 'down';
+        if (before !== undefined && t.last !== before)
+          fl[t.symbol] = t.last > before ? 'up' : 'down';
         prev.current[t.symbol] = t.last;
       }
       setTicks((s) => ({ ...s, ...batch }));
@@ -132,7 +133,15 @@ export function Watchlist(p: {
   return (
     <Panel
       title="Watchlist"
-      actions={<IconButton icon="plus" label="Add symbol" onClick={() => setAdding((a) => !a)} size={16} tipSide="left" />}
+      actions={
+        <IconButton
+          icon="plus"
+          label="Add symbol"
+          onClick={() => setAdding((a) => !a)}
+          size={16}
+          tipSide="left"
+        />
+      }
     >
       {adding && (
         <form
@@ -249,8 +258,8 @@ export function SignalsPanel(p: {
           </div>
           <h4>Strategy signals on your chart</h4>
           <p>
-            Optional: connect an Openwick account to see signals from strategies you subscribe to and
-            indicators computed on our servers. Charting works fully without an account.
+            Optional: connect an Openwick account to see signals from strategies you subscribe to
+            and indicators computed on our servers. Charting works fully without an account.
           </p>
           {p.market.status === 'loading' && <p className="muted">Checking your account…</p>}
           {p.market.status === 'error' && (
@@ -286,32 +295,55 @@ export function SignalsPanel(p: {
       <div className="sub-main">
         <b>{f.listing.title}</b>
         <small>
-          {f.listing.creator.display_name} · {f.symbols.includes('*') ? 'any symbol' : f.symbols.join(', ')} ·{' '}
-          {f.timeframe}
+          {f.listing.creator.display_name} ·{' '}
+          {f.symbols.includes('*') ? 'any symbol' : f.symbols.join(', ')} · {f.timeframe}
         </small>
-        <span className={`status-chip ${f.status === 'active' ? 'ok' : 'warn'}`}>{f.status.replace('_', ' ')}</span>
+        <span className={`status-chip ${f.status === 'active' ? 'ok' : 'warn'}`}>
+          {f.status.replace('_', ' ')}
+        </span>
       </div>
-      <Switch checked={isOn(f)} onChange={(v) => p.onToggle(f.listing.id, v)} label={`Show ${f.listing.title} on chart`} />
+      <Switch
+        checked={isOn(f)}
+        onChange={(v) => p.onToggle(f.listing.id, v)}
+        label={`Show ${f.listing.title} on chart`}
+      />
     </li>
   );
   return (
     <Panel
       title="Signals"
       actions={
-        <span className={`stream-dot ${p.stream}`} data-tip={`Signal stream: ${p.stream}`} data-tip-side="left" />
+        <span
+          className={`stream-dot ${p.stream}`}
+          data-tip={`Signal stream: ${p.stream}`}
+          data-tip-side="left"
+        />
       }
     >
       <h4 className="sub-head">Strategies</h4>
-      {strategies.length ? <ul className="sub-list">{strategies.map(row)}</ul> : <p className="empty">No strategy subscriptions.</p>}
+      {strategies.length ? (
+        <ul className="sub-list">{strategies.map(row)}</ul>
+      ) : (
+        <p className="empty">No strategy subscriptions.</p>
+      )}
       <h4 className="sub-head">Indicators</h4>
-      {indicators.length ? <ul className="sub-list">{indicators.map(row)}</ul> : <p className="empty">No indicator subscriptions.</p>}
+      {indicators.length ? (
+        <ul className="sub-list">{indicators.map(row)}</ul>
+      ) : (
+        <p className="empty">No indicator subscriptions.</p>
+      )}
       <h4 className="sub-head">Latest signals</h4>
       <ul className="sig-list">
         {p.log.slice(0, 30).map((s) => (
-          <li key={s.id} className={s.symbol === p.symbol ? 'current' : ''} onClick={() => p.onSymbol(s.symbol)}>
+          <li
+            key={s.id}
+            className={s.symbol === p.symbol ? 'current' : ''}
+            onClick={() => p.onSymbol(s.symbol)}
+          >
             <span className={`side-chip ${sideClass(s.side)}`}>{s.side}</span>
             <span className="sig-main">
-              <b>{s.symbol}</b> <span className="num">{formatValue(s.price, pricePrecision(s.price))}</span>
+              <b>{s.symbol}</b>{' '}
+              <span className="num">{formatValue(s.price, pricePrecision(s.price))}</span>
               <small>{s.listing_title}</small>
             </span>
             <small className="muted">{timeAgo(s.created_at)}</small>
@@ -357,7 +389,11 @@ export function ObjectTree(p: {
             <Icon name={s.listingId ? 'signal' : 'indicators'} size={16} />
             <span className="obj-name">{s.title}</span>
             <span className="obj-actions">
-              <button type="button" aria-label="Toggle visibility" onClick={() => p.onToggleStudy(s.id)}>
+              <button
+                type="button"
+                aria-label="Toggle visibility"
+                onClick={() => p.onToggleStudy(s.id)}
+              >
                 <Icon name={s.visible ? 'eye' : 'eyeOff'} size={15} />
               </button>
               {s.config && (
@@ -384,7 +420,9 @@ export function ObjectTree(p: {
               onClick={() => p.onSelectDrawing(d.id)}
             >
               <Icon name={m.icon} size={16} style={{ color: d.color }} />
-              <span className="obj-name">{d.type === 'text' && d.text ? `“${d.text}”` : m.label}</span>
+              <span className="obj-name">
+                {d.type === 'text' && d.text ? `“${d.text}”` : m.label}
+              </span>
               <span className="obj-actions">
                 <button
                   type="button"
@@ -451,7 +489,9 @@ export function DataWindow(p: {
             {row('Close', formatValue(c.close, p.pricePrec), c.close >= c.open ? 'up' : 'down')}
             {row(
               'Change',
-              prev ? `${chg >= 0 ? '+' : ''}${formatValue(chg, p.pricePrec)} (${((chg / prev.close) * 100).toFixed(2)}%)` : '—',
+              prev
+                ? `${chg >= 0 ? '+' : ''}${formatValue(chg, p.pricePrec)} (${((chg / prev.close) * 100).toFixed(2)}%)`
+                : '—',
               chg >= 0 ? 'up' : 'down',
             )}
             {row('Volume', formatCompact(c.volume))}

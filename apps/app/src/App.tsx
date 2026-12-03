@@ -13,7 +13,12 @@ import {
 import type { IndicatorId } from '@openwick/indicators';
 import { BottomPanel } from './components/BottomPanel';
 import { ChartView } from './components/ChartView';
-import { IndicatorsDialog, SettingsDialog, StudySettingsDialog, TextDialog } from './components/Dialogs';
+import {
+  IndicatorsDialog,
+  SettingsDialog,
+  StudySettingsDialog,
+  TextDialog,
+} from './components/Dialogs';
 import { DrawingToolbar } from './components/DrawingToolbar';
 import { Legend } from './components/Legend';
 import { DataWindow, ObjectTree, SidebarTabs, SignalsPanel, Watchlist } from './components/Sidebar';
@@ -114,7 +119,12 @@ export function App() {
   const drawingsRef = useRef(drawings);
   drawingsRef.current = drawings;
 
-  const data = useMarketData({ symbol: ws.symbol, timeframe: ws.timeframe, demo: forceDemo, chart });
+  const data = useMarketData({
+    symbol: ws.symbol,
+    timeframe: ws.timeframe,
+    demo: forceDemo,
+    chart,
+  });
   const ready = data.state.status === 'ready';
 
   // ---------------------------------------------------------------- chart settings
@@ -180,7 +190,9 @@ export function App() {
   const builtin = useMemo<ComputedStudy[]>(() => {
     if (!ready) return [];
     const candles = data.candlesRef.current;
-    return ws.studies.map((s) => buildIndicatorStudy(s, candles)).filter((s): s is ComputedStudy => s !== null);
+    return ws.studies
+      .map((s) => buildIndicatorStudy(s, candles))
+      .filter((s): s is ComputedStudy => s !== null);
     // data.version: recompute on live ticks
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ws.studies, data.version, ready]);
@@ -211,7 +223,8 @@ export function App() {
       if (symbol === symbolRef.current && candlesRef.current.length)
         return candlesRef.current.slice(-limit);
       const provider = forceDemoRef.current ? createFallbackProvider() : createPrimaryProvider();
-      return (await provider.getKlines({ symbol, timeframe: tf, limit: Math.min(limit, 1000) })).candles;
+      return (await provider.getKlines({ symbol, timeframe: tf, limit: Math.min(limit, 1000) }))
+        .candles;
     },
     [candlesRef],
   );
@@ -235,7 +248,8 @@ export function App() {
         tone,
         title: (
           <>
-            <b className={tone}>{s.side.toUpperCase()}</b> {s.symbol} @ {formatValue(s.price, pricePrecision(s.price))}
+            <b className={tone}>{s.side.toUpperCase()}</b> {s.symbol} @{' '}
+            {formatValue(s.price, pricePrecision(s.price))}
           </>
         ),
         body: `${s.listing_title}${s.note ? ` · ${s.note}` : ''}`,
@@ -257,7 +271,10 @@ export function App() {
   });
 
   const marketStudies = useMemo(
-    () => market.studies.map((s) => (hiddenMarket[s.id] ? { ...s, visible: false, spec: { ...s.spec, visible: false } } : s)),
+    () =>
+      market.studies.map((s) =>
+        hiddenMarket[s.id] ? { ...s, visible: false, spec: { ...s.spec, visible: false } } : s,
+      ),
     [market.studies, hiddenMarket],
   );
   const allStudies = useMemo(() => [...builtin, ...marketStudies], [builtin, marketStudies]);
@@ -273,7 +290,8 @@ export function App() {
     try {
       const test = new HttpMarketplaceClient({ siteUrl: c.siteUrl, token: c.token });
       const user = await test.me();
-      if (!user) return 'The website rejected this token (401). Check that it is valid and has signals:read.';
+      if (!user)
+        return 'The website rejected this token (401). Check that it is valid and has signals:read.';
       saveConnection(c);
       setConnection(c);
       setDialog(null);
@@ -293,7 +311,10 @@ export function App() {
 
   // ---------------------------------------------------------------- actions
   const undo = useCallback(() => {
-    const snap = history.current.undo({ drawings: drawingsRef.current, studies: wsRef.current.studies });
+    const snap = history.current.undo({
+      drawings: drawingsRef.current,
+      studies: wsRef.current.studies,
+    });
     if (!snap) return;
     chart?.setDrawings(snap.drawings);
     persistDrawings(snap.drawings);
@@ -301,7 +322,10 @@ export function App() {
     setHistoryTick((t) => t + 1);
   }, [chart, persistDrawings, update]);
   const redo = useCallback(() => {
-    const snap = history.current.redo({ drawings: drawingsRef.current, studies: wsRef.current.studies });
+    const snap = history.current.redo({
+      drawings: drawingsRef.current,
+      studies: wsRef.current.studies,
+    });
     if (!snap) return;
     chart?.setDrawings(snap.drawings);
     persistDrawings(snap.drawings);
@@ -353,7 +377,9 @@ export function App() {
         setHiddenMarket((h) => ({ ...h, [id]: !h[id] }));
         return;
       }
-      setStudies(wsRef.current.studies.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s)));
+      setStudies(
+        wsRef.current.studies.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s)),
+      );
     },
     [setStudies],
   );
@@ -377,7 +403,13 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable))
+      if (
+        t &&
+        (t.tagName === 'INPUT' ||
+          t.tagName === 'TEXTAREA' ||
+          t.tagName === 'SELECT' ||
+          t.isContentEditable)
+      )
         return;
       if (document.querySelector('.modal')) return;
       const mod = e.ctrlKey || e.metaKey;
@@ -393,7 +425,13 @@ export function App() {
         return;
       }
       if (e.altKey && !mod) {
-        const map: Record<string, DrawingTool> = { t: 'trend', h: 'hline', v: 'vline', f: 'fib', r: 'rect' };
+        const map: Record<string, DrawingTool> = {
+          t: 'trend',
+          h: 'hline',
+          v: 'vline',
+          f: 'fib',
+          r: 'rect',
+        };
         const tl = map[e.key.toLowerCase()] ?? map[e.code.replace('Key', '').toLowerCase()];
         if (tl) {
           e.preventDefault();
@@ -415,7 +453,10 @@ export function App() {
   // ---------------------------------------------------------------- render
   const lastClose = data.candlesRef.current[data.candlesRef.current.length - 1]?.close ?? 0;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const pricePrec = useMemo(() => pricePrecision(lastClose), [ws.symbol, ready, Math.round(Math.log10(lastClose || 1))]);
+  const pricePrec = useMemo(
+    () => pricePrecision(lastClose),
+    [ws.symbol, ready, Math.round(Math.log10(lastClose || 1))],
+  );
   const studyDialog =
     dialog?.kind === 'study' ? ws.studies.find((s) => s.id === dialog.id) : undefined;
 
@@ -438,7 +479,7 @@ export function App() {
             market={market.state}
             mode={client?.mode ?? null}
             feed={market.feed}
-            log={market.log}
+            log={market.recent}
             enabled={ws.marketOverlays}
             stream={market.stream}
             browseUrl={browseUrl}
@@ -558,14 +599,16 @@ export function App() {
                     Use demo data
                   </button>
                 </div>
-                <p className="hint">Demo data is synthetic and deterministic. It is not market data.</p>
+                <p className="hint">
+                  Demo data is synthetic and deterministic. It is not market data.
+                </p>
               </div>
             )}
           </ChartView>
           <BottomPanel
             open={ws.bottomOpen}
             tab={ws.bottomTab}
-            signals={market.log}
+            signals={market.recent}
             connected={market.state.status === 'ready'}
             scaleMode={ws.scaleMode}
             autoScale={autoScale}
@@ -588,7 +631,11 @@ export function App() {
       </div>
 
       {dialog?.kind === 'indicators' && (
-        <IndicatorsDialog onAdd={addStudy} onClose={() => setDialog(null)} marketplaceUrl={browseUrl} />
+        <IndicatorsDialog
+          onAdd={addStudy}
+          onClose={() => setDialog(null)}
+          marketplaceUrl={browseUrl}
+        />
       )}
       {studyDialog && (
         <StudySettingsDialog

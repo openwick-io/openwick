@@ -134,7 +134,13 @@ function SymbolSearch({ symbol, onSelect }: { symbol: string; onSelect: (s: stri
   );
 }
 
-function IntervalPicker({ value, onChange }: { value: Timeframe; onChange: (t: Timeframe) => void }) {
+function IntervalPicker({
+  value,
+  onChange,
+}: {
+  value: Timeframe;
+  onChange: (t: Timeframe) => void;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, () => setOpen(false), open);
@@ -165,13 +171,21 @@ function IntervalPicker({ value, onChange }: { value: Timeframe; onChange: (t: T
           <div className="popover menu">
             <div className="menu-title">Minutes</div>
             {(['1m', '5m', '15m'] as Timeframe[]).map((tf) => (
-              <MenuItem key={tf} active={tf === value} onClick={() => (onChange(tf), setOpen(false))}>
+              <MenuItem
+                key={tf}
+                active={tf === value}
+                onClick={() => (onChange(tf), setOpen(false))}
+              >
                 {TF_LONG[tf]}
               </MenuItem>
             ))}
             <div className="menu-title">Hours</div>
             {(['1h', '4h'] as Timeframe[]).map((tf) => (
-              <MenuItem key={tf} active={tf === value} onClick={() => (onChange(tf), setOpen(false))}>
+              <MenuItem
+                key={tf}
+                active={tf === value}
+                onClick={() => (onChange(tf), setOpen(false))}
+              >
                 {TF_LONG[tf]}
               </MenuItem>
             ))}
@@ -212,7 +226,13 @@ export function MenuItem({
   );
 }
 
-function ChartTypeMenu({ value, onChange }: { value: ChartType; onChange: (t: ChartType) => void }) {
+function ChartTypeMenu({
+  value,
+  onChange,
+}: {
+  value: ChartType;
+  onChange: (t: ChartType) => void;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, () => setOpen(false), open);
@@ -296,7 +316,12 @@ function Account({
               <Icon name="layers" size={18} />
               <span>My library</span>
             </a>
-            <a className="menu-item" href={`${siteUrl}/strategies`} target="_blank" rel="noreferrer">
+            <a
+              className="menu-item"
+              href={`${siteUrl}/strategies`}
+              target="_blank"
+              rel="noreferrer"
+            >
               <Icon name="external" size={18} />
               <span>Browse marketplace</span>
             </a>
@@ -316,9 +341,15 @@ function Account({
         Sign in
       </a>
     );
-  if (market.status === 'loading') return <span className="account-loading" aria-label="Loading account" />;
+  if (market.status === 'loading')
+    return <span className="account-loading" aria-label="Loading account" />;
   return (
-    <button type="button" className="btn small" onClick={onConnect} data-tip="Connect the Openwick marketplace (optional)">
+    <button
+      type="button"
+      className="btn small"
+      onClick={onConnect}
+      data-tip="Connect the Openwick marketplace (optional)"
+    >
       <Icon name="user" size={16} />
       Connect
     </button>
@@ -369,7 +400,13 @@ export function TopBar(p: TopBarProps) {
       <span className="spacer" />
       <span className={`live-pill ${p.live}`} data-tip={`Stream: ${p.live}`}>
         <span className="live-dot" />
-        {p.live === 'live' ? 'Live' : p.live === 'connecting' ? 'Connecting' : p.live === 'reconnecting' ? 'Reconnecting' : 'Offline'}
+        {p.live === 'live'
+          ? 'Live'
+          : p.live === 'connecting'
+            ? 'Connecting'
+            : p.live === 'reconnecting'
+              ? 'Reconnecting'
+              : 'Offline'}
       </span>
       <IconButton icon="camera" label="Take a snapshot (PNG)" onClick={p.onScreenshot} />
       <IconButton

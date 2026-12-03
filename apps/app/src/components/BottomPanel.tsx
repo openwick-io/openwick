@@ -48,7 +48,9 @@ export function BottomPanel(p: {
       }}
     >
       {label}
-      {id === 'signals' && p.signals.length > 0 && <span className="count">{p.signals.length}</span>}
+      {id === 'signals' && p.signals.length > 0 && (
+        <span className="count">{p.signals.length}</span>
+      )}
     </button>
   );
   return (
@@ -129,8 +131,12 @@ export function BottomPanel(p: {
                           <span className={`side-chip ${sideClass(s.side)}`}>{s.side}</span>
                         </td>
                         <td className="num">{formatValue(s.price, prec)}</td>
-                        <td className="num">{s.stop_loss != null ? formatValue(s.stop_loss, prec) : '—'}</td>
-                        <td className="num">{s.take_profit != null ? formatValue(s.take_profit, prec) : '—'}</td>
+                        <td className="num">
+                          {s.stop_loss != null ? formatValue(s.stop_loss, prec) : '—'}
+                        </td>
+                        <td className="num">
+                          {s.take_profit != null ? formatValue(s.take_profit, prec) : '—'}
+                        </td>
                         <td className="muted">{s.note}</td>
                       </tr>
                     );
@@ -151,8 +157,8 @@ export function BottomPanel(p: {
             <div className="bp-empty">
               <Icon name="strategy" size={22} />
               <p>
-                <b>Backtesting coming soon.</b> Run strategies over history, inspect trades and equity curves,
-                all in the browser.
+                <b>Backtesting coming soon.</b> Run strategies over history, inspect trades and
+                equity curves, all in the browser.
               </p>
             </div>
           )}

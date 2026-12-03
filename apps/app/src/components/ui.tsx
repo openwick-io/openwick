@@ -84,7 +84,12 @@ export function Modal({
       <div ref={ref} className="modal" role="dialog" aria-modal="true" style={{ width }}>
         <div className="modal-head">
           <h2>{title}</h2>
-          <button type="button" className="modal-close icon-btn" aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            className="modal-close icon-btn"
+            aria-label="Close"
+            onClick={onClose}
+          >
             <Icon name="close" />
           </button>
         </div>

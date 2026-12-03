@@ -119,7 +119,9 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
     for (const [k, v] of Object.entries(raw.marketOverlays))
       if (typeof v === 'boolean') overlays[k] = v;
   const watchlist = Array.isArray(raw.watchlist)
-    ? raw.watchlist.filter((s): s is string => typeof s === 'string' && SYMBOL_RE.test(s)).slice(0, 100)
+    ? raw.watchlist
+        .filter((s): s is string => typeof s === 'string' && SYMBOL_RE.test(s))
+        .slice(0, 100)
     : d.watchlist;
   return {
     symbol: symbol && SYMBOL_RE.test(symbol) ? symbol : d.symbol,
@@ -132,7 +134,11 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
     paneWeights: weights,
     watchlist,
     sidebarTab:
-      tab === null ? null : tab === 'watchlist' || tab === 'signals' || tab === 'objects' || tab === 'data' ? tab : d.sidebarTab,
+      tab === null
+        ? null
+        : tab === 'watchlist' || tab === 'signals' || tab === 'objects' || tab === 'data'
+          ? tab
+          : d.sidebarTab,
     bottomOpen: bool('bottomOpen'),
     bottomTab: raw.bottomTab === 'strategy' ? 'strategy' : 'signals',
     magnet: bool('magnet'),

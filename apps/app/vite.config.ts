@@ -18,7 +18,7 @@ export default defineConfig(({ mode }) => {
     clearScreen: false,
     server: embed
       ? {
-          port: 5174,
+          port: Number(process.env.OPENWICK_APP_PORT) || 5174,
           strictPort: true,
           hmr: { clientPort: Number(process.env.OPENWICK_HMR_CLIENT_PORT) || 5173 },
         }

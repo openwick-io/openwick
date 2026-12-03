@@ -55,7 +55,12 @@ export function IndicatorsDialog({
         <aside className="ind-cats">
           <div className="ind-cats-title">Built-in (open source)</div>
           {CATEGORIES.map((c) => (
-            <button type="button" key={c} className={c === cat ? 'active' : ''} onClick={() => setCat(c)}>
+            <button
+              type="button"
+              key={c}
+              className={c === cat ? 'active' : ''}
+              onClick={() => setCat(c)}
+            >
               {c}
             </button>
           ))}
@@ -266,10 +271,18 @@ export function SettingsDialog(p: {
           <div className="field">
             <span>Theme</span>
             <div className="seg">
-              <button type="button" className={p.theme === 'dark' ? 'active' : ''} onClick={() => p.onTheme('dark')}>
+              <button
+                type="button"
+                className={p.theme === 'dark' ? 'active' : ''}
+                onClick={() => p.onTheme('dark')}
+              >
                 <Icon name="moon" size={15} /> Dark
               </button>
-              <button type="button" className={p.theme === 'light' ? 'active' : ''} onClick={() => p.onTheme('light')}>
+              <button
+                type="button"
+                className={p.theme === 'light' ? 'active' : ''}
+                onClick={() => p.onTheme('light')}
+              >
                 <Icon name="sun" size={15} /> Light
               </button>
             </div>
@@ -282,16 +295,19 @@ export function SettingsDialog(p: {
         <section className={p.focusMarket ? 'highlight' : ''}>
           <h4>Connect marketplace</h4>
           {p.mock ? (
-            <p className="muted">Using the built-in mock marketplace (?mockmarket=1). Nothing leaves your machine.</p>
+            <p className="muted">
+              Using the built-in mock marketplace (?mockmarket=1). Nothing leaves your machine.
+            </p>
           ) : p.embedded ? (
             <p className="muted">
-              Running inside openwick.io: your website session is used automatically. Sign in on the website
-              to see your subscriptions.
+              Running inside openwick.io: your website session is used automatically. Sign in on the
+              website to see your subscriptions.
             </p>
           ) : p.connection ? (
             <>
               <p className="muted">
-                Connected to <b>{p.connection.siteUrl}</b> with an API token ({p.connection.token.slice(0, 8)}…).
+                Connected to <b>{p.connection.siteUrl}</b> with an API token (
+                {p.connection.token.slice(0, 8)}…).
               </p>
               <button type="button" className="btn danger" onClick={p.onDisconnect}>
                 Disconnect
@@ -306,12 +322,16 @@ export function SettingsDialog(p: {
               }}
             >
               <p className="muted">
-                Optional. Create a token with the <code>signals:read</code> scope on the website under
-                Dashboard → API tokens, then paste it here.
+                Optional. Create a token with the <code>signals:read</code> scope on the website
+                under Dashboard → API tokens, then paste it here.
               </p>
               <label className="field col">
                 <span>Website URL</span>
-                <input value={siteUrl} onChange={(e) => setSiteUrl(e.target.value)} spellCheck={false} />
+                <input
+                  value={siteUrl}
+                  onChange={(e) => setSiteUrl(e.target.value)}
+                  spellCheck={false}
+                />
               </label>
               <label className="field col">
                 <span>API token</span>
@@ -340,7 +360,8 @@ export function SettingsDialog(p: {
         <section>
           <h4>About</h4>
           <p className="muted">
-            Openwick is free and open source (Apache-2.0). Market data: Binance public API. Times in UTC.
+            Openwick is free and open source (Apache-2.0). Market data: Binance public API. Times in
+            UTC.
           </p>
         </section>
       </div>

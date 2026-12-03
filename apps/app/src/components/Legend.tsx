@@ -1,5 +1,11 @@
 import type { MutableRefObject } from 'react';
-import { formatCompact, formatValue, type Candle, type ChartLayout, type Precision } from '@openwick/chart';
+import {
+  formatCompact,
+  formatValue,
+  type Candle,
+  type ChartLayout,
+  type Precision,
+} from '@openwick/chart';
 import { useCrosshair } from '../state/crosshair';
 import type { ComputedStudy } from '../studies/build';
 import { Icon } from './icons';
@@ -35,7 +41,11 @@ function StudyRow({
           </span>
         ))}
       <span className="legend-actions">
-        <button type="button" aria-label={s.visible ? 'Hide' : 'Show'} onClick={() => onToggle(s.id)}>
+        <button
+          type="button"
+          aria-label={s.visible ? 'Hide' : 'Show'}
+          onClick={() => onToggle(s.id)}
+        >
           <Icon name={s.visible ? 'eye' : 'eyeOff'} size={15} />
         </button>
         {s.config && (
@@ -91,7 +101,9 @@ export function Legend(p: {
                 Demo data
               </span>
             ) : (
-              <span className="legend-meta">{p.source.startsWith('Binance') ? 'Binance' : p.source}</span>
+              <span className="legend-meta">
+                {p.source.startsWith('Binance') ? 'Binance' : p.source}
+              </span>
             )}
             {c && (
               <span className={`legend-ohlc ${dirCls}`}>
@@ -133,7 +145,11 @@ export function Legend(p: {
         const s = p.studies.find((x) => x.id === pane.id);
         if (!s) return null;
         return (
-          <div key={pane.id} className="legend" style={{ top: pane.top + 4, maxWidth: p.layout!.plotWidth - 16 }}>
+          <div
+            key={pane.id}
+            className="legend"
+            style={{ top: pane.top + 4, maxWidth: p.layout!.plotWidth - 16 }}
+          >
             <StudyRow
               s={s}
               index={index}
