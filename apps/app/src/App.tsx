@@ -132,6 +132,20 @@ export function App() {
     document.documentElement.dataset.theme = ws.theme;
     chart?.setTheme(ws.theme === 'light' ? lightTheme : darkTheme);
   }, [chart, ws.theme]);
+  // Canvas text is measured with the bundled Geist Mono: repaint once the web fonts are in.
+  useEffect(() => {
+    if (!chart || !document.fonts) return;
+    let live = true;
+    const done = () => live && chart.refreshFonts();
+    void Promise.all([
+      document.fonts.load('11px "Geist Mono"'),
+      document.fonts.load('600 12px "Geist Mono"'),
+    ]).then(done, done);
+    void document.fonts.ready.then(done);
+    return () => {
+      live = false;
+    };
+  }, [chart]);
   useEffect(() => chart?.setChartType(ws.chartType), [chart, ws.chartType]);
   useEffect(() => chart?.setScaleMode(ws.scaleMode), [chart, ws.scaleMode]);
   useEffect(() => chart?.setVolumeVisible(ws.showVolume), [chart, ws.showVolume]);

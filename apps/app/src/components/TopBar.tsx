@@ -384,7 +384,7 @@ export interface TopBarProps {
 export function TopBar(p: TopBarProps) {
   return (
     <header className="topbar">
-      <Logo />
+      <Logo withText size={20} />
       <SymbolSearch symbol={p.symbol} onSelect={p.onSymbol} />
       <span className="sep" />
       <IntervalPicker value={p.timeframe} onChange={p.onTimeframe} />
