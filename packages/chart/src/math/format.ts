@@ -1,3 +1,4 @@
+import { formatPrice } from './ticks';
 /** Number of decimals to show for a price of this magnitude (crypto spans 1e-8 .. 1e5). */
 export function pricePrecision(price: number): number {
   const p = Math.abs(price);
@@ -31,10 +32,7 @@ export function formatCompact(v: number): string {
 export function formatValue(v: number, precision: number | 'volume'): string {
   if (!Number.isFinite(v)) return '—';
   if (precision === 'volume') return formatCompact(v);
-  return v.toLocaleString('en-US', {
-    minimumFractionDigits: precision,
-    maximumFractionDigits: precision,
-  });
+  return formatPrice(v, precision);
 }
 
 /** `mm:ss` or `hh:mm:ss` countdown until the bar closes. */

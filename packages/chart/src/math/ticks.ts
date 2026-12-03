@@ -40,12 +40,20 @@ export function niceTicks(
   return { values, step };
 }
 
+const priceFormats = new Map<number, Intl.NumberFormat>();
+
+/** Grouped fixed-decimal format. Formatters are cached: constructing one per call is very slow. */
 export function formatPrice(v: number, decimals: number): string {
-  return v.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-    useGrouping: true,
-  });
+  let f = priceFormats.get(decimals);
+  if (!f) {
+    f = new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+      useGrouping: true,
+    });
+    priceFormats.set(decimals, f);
+  }
+  return f.format(v);
 }
 
 /** Price ticks with labels formatted to a consistent number of decimals. */

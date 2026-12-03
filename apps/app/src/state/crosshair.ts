@@ -22,3 +22,15 @@ export function useCrosshair(): CrosshairInfo {
     () => current,
   );
 }
+
+/**
+ * The hovered bar index only. Pointer moves within the same bar don't re-render: React bails out because the
+ * snapshot (a number) is unchanged. Use this instead of `useCrosshair` when only the bar matters.
+ */
+export function useCrosshairIndex(): number | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => current.index,
+    () => current.index,
+  );
+}

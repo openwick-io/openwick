@@ -6,7 +6,7 @@ import {
   type ChartLayout,
   type Precision,
 } from '@openwick/chart';
-import { useCrosshair } from '../state/crosshair';
+import { useCrosshairIndex } from '../state/crosshair';
 import type { ComputedStudy } from '../studies/build';
 import { Icon } from './icons';
 
@@ -77,10 +77,10 @@ export function Legend(p: {
   onSettings(id: string): void;
   onRemove(id: string): void;
 }) {
-  const ch = useCrosshair();
+  const hoverIndex = useCrosshairIndex();
   const candles = p.candlesRef.current;
   if (!p.layout || candles.length === 0) return null;
-  const index = ch.index ?? candles.length - 1;
+  const index = hoverIndex ?? candles.length - 1;
   const c = candles[index];
   const prev = candles[index - 1];
   const change = c ? c.close - (prev ? prev.close : c.open) : 0;

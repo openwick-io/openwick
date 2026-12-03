@@ -8,7 +8,7 @@ import {
   type Drawing,
 } from '@openwick/chart';
 import { createStreamingProvider, type Ticker } from '../data';
-import { useCrosshair } from '../state/crosshair';
+import { useCrosshairIndex } from '../state/crosshair';
 import { SYMBOL_RE, type SidebarTab } from '../state/workspace';
 import type { MarketState } from '../state/useMarketplace';
 import type { FeedItem, SignalEvent, SignalStreamStatus } from '../market';
@@ -464,9 +464,9 @@ export function DataWindow(p: {
   pricePrec: number;
   symbol: string;
 }) {
-  const ch = useCrosshair();
+  const hoverIndex = useCrosshairIndex();
   const candles = p.candlesRef.current;
-  const index = ch.index ?? candles.length - 1;
+  const index = hoverIndex ?? candles.length - 1;
   const c = candles[index];
   const prev = candles[index - 1];
   const row = (k: string, v: string, cls = '') => (
