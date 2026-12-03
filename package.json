@@ -1,0 +1,34 @@
+{
+  "name": "openwick",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @openwick/app dev",
+    "build": "pnpm --filter @openwick/app build",
+    "preview": "pnpm --filter @openwick/app preview",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "tauri": "pnpm --filter @openwick/app tauri",
+    "tauri:dev": "pnpm --filter @openwick/app tauri dev",
+    "tauri:build": "pnpm --filter @openwick/app tauri build",
+    "rust:fmt": "cargo fmt --all --check",
+    "rust:lint": "cargo clippy -p openwick-core --all-targets -- -D warnings",
+    "rust:test": "cargo test -p openwick-core"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "eslint": "^9.0.0",
+    "eslint-plugin-react-hooks": "^5.0.0",
+    "globals": "^15.0.0",
+    "prettier": "^3.3.0",
+    "typescript": "~5.6.0",
+    "typescript-eslint": "^8.0.0"
+  }
+}

@@ -1,0 +1,7 @@
+pnpm-lock.yaml
+dist
+target
+node_modules
+apps/app/src-tauri/gen
+apps/app/src-tauri/icons
+Cargo.lock
