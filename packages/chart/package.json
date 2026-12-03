@@ -1,6 +1,7 @@
 {
   "name": "@openwick/chart",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "description": "Openwick custom chart engine (framework-agnostic, Canvas2D first)",
   "type": "module",

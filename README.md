@@ -80,4 +80,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Not yet chosen.
+Licensed under the [Apache License 2.0](LICENSE). Unless you explicitly state otherwise, any contribution you submit is licensed under Apache-2.0 as well, without additional terms.

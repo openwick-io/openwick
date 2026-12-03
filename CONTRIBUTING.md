@@ -36,3 +36,7 @@ checks.
 - Commit messages: short imperative summary, details in the body if needed.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit together.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the [Apache License 2.0](LICENSE).
