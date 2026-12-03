@@ -24,5 +24,7 @@ export default defineConfig(({ mode }) => {
         }
       : { port: 5173, strictPort: true, host: process.env.TAURI_DEV_HOST || false },
     build: { target: 'es2022', sourcemap: true, outDir: 'dist' },
+    // The script engine worker lazy-loads the wasm glue (code-splitting needs ES workers).
+    worker: { format: 'es' as const },
   };
 });

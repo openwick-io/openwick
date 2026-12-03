@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { formatValue, pricePrecision, type ScaleMode } from '@openwick/chart';
+import type { ReactNode } from 'react';
 import type { SignalEvent } from '../market';
+import type { BottomTab } from '../state/workspace';
 import { Icon } from './icons';
 import { sideClass } from './Sidebar';
 
@@ -27,18 +29,21 @@ function fmtTime(ms: number): string {
 
 export function BottomPanel(p: {
   open: boolean;
-  tab: 'signals' | 'strategy';
+  tab: BottomTab;
+  strategyView: ReactNode;
+  editorView: ReactNode;
+  strategyCount: number;
   signals: SignalEvent[];
   connected: boolean;
   scaleMode: ScaleMode;
   autoScale: boolean;
-  onTab(t: 'signals' | 'strategy'): void;
+  onTab(t: BottomTab): void;
   onToggle(): void;
   onScaleMode(m: ScaleMode): void;
   onAuto(): void;
   onSymbol(s: string): void;
 }) {
-  const tabBtn = (id: 'signals' | 'strategy', label: string) => (
+  const tabBtn = (id: BottomTab, label: string) => (
     <button
       type="button"
       className={`bp-tab${p.open && p.tab === id ? ' active' : ''}`}
@@ -51,13 +56,15 @@ export function BottomPanel(p: {
       {id === 'signals' && p.signals.length > 0 && (
         <span className="count">{p.signals.length}</span>
       )}
+      {id === 'strategy' && p.strategyCount > 0 && <span className="count">{p.strategyCount}</span>}
     </button>
   );
   return (
-    <section className={`bottom${p.open ? ' open' : ''}`}>
+    <section className={`bottom${p.open ? ' open' : ''}${p.tab === 'editor' ? ' tall' : ''}`}>
       <div className="bp-bar">
         {tabBtn('signals', 'Signals log')}
         {tabBtn('strategy', 'Strategy')}
+        {tabBtn('editor', 'Editor')}
         <span className="spacer" />
         <UtcClock />
         <span className="sep" />
@@ -153,14 +160,10 @@ export function BottomPanel(p: {
                 </p>
               </div>
             )
+          ) : p.tab === 'strategy' ? (
+            p.strategyView
           ) : (
-            <div className="bp-empty">
-              <Icon name="strategy" size={22} />
-              <p>
-                <b>Backtesting coming soon.</b> Run strategies over history, inspect trades and
-                equity curves, all in the browser.
-              </p>
-            </div>
+            p.editorView
           )}
         </div>
       )}

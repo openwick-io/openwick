@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   darkTheme,
   formatValue,
@@ -14,11 +14,12 @@ import type { IndicatorId } from '@openwick/indicators';
 import { BottomPanel } from './components/BottomPanel';
 import { ChartView } from './components/ChartView';
 import {
-  IndicatorsDialog,
+  ScriptSettingsDialog,
   SettingsDialog,
   StudySettingsDialog,
   TextDialog,
 } from './components/Dialogs';
+import { StrategyPanel } from './components/StrategyPanel';
 import { DrawingToolbar } from './components/DrawingToolbar';
 import { Legend } from './components/Legend';
 import { DataWindow, ObjectTree, SidebarTabs, SignalsPanel, Watchlist } from './components/Sidebar';
@@ -42,6 +43,14 @@ import {
   type SignalEvent,
 } from './market';
 import { readJson, writeJson } from './lib/storage';
+import { resolveKind, type EditorDraft } from './scripts/draft';
+import { parseHeader, extractParams } from './scripts/header';
+import { LIBRARY_URL_KEY, resolveLibraryUrl } from './scripts/library-url';
+import { coerceParams } from './scripts/params';
+import { newScriptId, scriptStore, useScriptStore } from './scripts/store';
+import { STARTER_SCRIPT } from './scripts/template';
+import type { MyScript } from './scripts/types';
+import { useScripts } from './state/useScripts';
 import { setCrosshair } from './state/crosshair';
 import { History } from './state/history';
 import { useMarketData } from './state/useMarketData';
@@ -51,15 +60,26 @@ import {
   applyUrlParams,
   drawingsKey,
   makeStudy,
+  newScriptStudyId,
   sanitizeWorkspace,
+  type ScriptStudyConfig,
   type StudyConfig,
   type Workspace,
 } from './state/workspace';
+import type { AddScriptSpec } from './components/Library';
 import { buildIndicatorStudy, type ComputedStudy } from './studies/build';
+
+const LibraryDialog = lazy(() =>
+  import('./components/Library').then((m) => ({ default: m.LibraryDialog })),
+);
+const EditorPanel = lazy(() =>
+  import('./components/EditorPanel').then((m) => ({ default: m.EditorPanel })),
+);
 
 interface Snapshot {
   drawings: Drawing[];
   studies: StudyConfig[];
+  scripts: ScriptStudyConfig[];
 }
 
 function boot() {
@@ -104,6 +124,7 @@ export function App() {
     | null
     | { kind: 'indicators' }
     | { kind: 'study'; id: string }
+    | { kind: 'script'; id: string }
     | { kind: 'settings'; market?: boolean }
     | { kind: 'text'; id: string; text: string }
   >(null);
@@ -111,6 +132,11 @@ export function App() {
   const [unseen, setUnseen] = useState(0);
   const [hiddenMarket, setHiddenMarket] = useState<Record<string, boolean>>({});
   const { toasts, push: toast, dismiss } = useToasts();
+  const [libSetting, setLibSetting] = useState<string>(
+    () => readJson<string>(LIBRARY_URL_KEY) ?? '',
+  );
+  const libraryUrl = resolveLibraryUrl(window.location.search, libSetting);
+  const libraryUrlLocked = new URLSearchParams(window.location.search).has('library');
 
   const history = useRef(new History<Snapshot>());
   const [, setHistoryTick] = useState(0);
@@ -178,7 +204,11 @@ export function App() {
   }, []);
 
   const pushHistory = useCallback(() => {
-    history.current.push({ drawings: drawingsRef.current, studies: wsRef.current.studies });
+    history.current.push({
+      drawings: drawingsRef.current,
+      studies: wsRef.current.studies,
+      scripts: wsRef.current.scripts,
+    });
     setHistoryTick((t) => t + 1);
   }, []);
 
@@ -292,14 +322,27 @@ export function App() {
       ),
     [market.studies, hiddenMarket],
   );
-  const allStudies = useMemo(() => [...builtin, ...marketStudies], [builtin, marketStudies]);
+  const scriptRun = useScripts({
+    scripts: ws.scripts,
+    candlesRef,
+    symbol: ws.symbol,
+    timeframe: ws.timeframe,
+    barCount: data.barCount,
+    ready,
+  });
+  const allStudies = useMemo(
+    () => [...builtin, ...scriptRun.studies, ...marketStudies],
+    [builtin, scriptRun.studies, marketStudies],
+  );
 
   useEffect(() => {
     chart?.setStudies(allStudies.map((s) => s.spec));
   }, [chart, allStudies]);
   useEffect(() => {
-    chart?.setMarkers(market.markers);
-  }, [chart, market.markers]);
+    chart?.setMarkers(
+      scriptRun.markers.length ? [...market.markers, ...scriptRun.markers] : market.markers,
+    );
+  }, [chart, market.markers, scriptRun.markers]);
 
   const connect = useCallback(async (c: MarketConnection): Promise<string | null> => {
     try {
@@ -329,22 +372,24 @@ export function App() {
     const snap = history.current.undo({
       drawings: drawingsRef.current,
       studies: wsRef.current.studies,
+      scripts: wsRef.current.scripts,
     });
     if (!snap) return;
     chart?.setDrawings(snap.drawings);
     persistDrawings(snap.drawings);
-    update({ studies: snap.studies });
+    update({ studies: snap.studies, scripts: snap.scripts });
     setHistoryTick((t) => t + 1);
   }, [chart, persistDrawings, update]);
   const redo = useCallback(() => {
     const snap = history.current.redo({
       drawings: drawingsRef.current,
       studies: wsRef.current.studies,
+      scripts: wsRef.current.scripts,
     });
     if (!snap) return;
     chart?.setDrawings(snap.drawings);
     persistDrawings(snap.drawings);
-    update({ studies: snap.studies });
+    update({ studies: snap.studies, scripts: snap.scripts });
     setHistoryTick((t) => t + 1);
   }, [chart, persistDrawings, update]);
 
@@ -386,20 +431,157 @@ export function App() {
     },
     [setStudies],
   );
+  /** Put a library/user script on the chart (`replace`: refresh the copy already there). */
+  const addScript = useCallback(
+    (spec: AddScriptSpec, opts?: { replace?: boolean; quiet?: boolean }) => {
+      const cur = wsRef.current.scripts;
+      const existing = opts?.replace ? cur.find((s) => s.scriptId === spec.scriptId) : undefined;
+      const cfg: ScriptStudyConfig = {
+        id: existing?.id ?? newScriptStudyId(),
+        scriptId: spec.scriptId,
+        name: spec.name,
+        kind: spec.kind,
+        version: spec.version,
+        source: spec.source,
+        schema: spec.schema,
+        params: coerceParams(spec.schema, existing?.params),
+        visible: existing?.visible ?? true,
+      };
+      pushHistory();
+      update({
+        scripts: existing ? cur.map((s) => (s.id === existing.id ? cfg : s)) : [...cur, cfg],
+        ...(spec.kind === 'strategy' && !opts?.quiet
+          ? { bottomTab: 'strategy' as const, bottomOpen: true }
+          : {}),
+      });
+      if (!opts?.quiet) {
+        setDialog(null);
+        toast({ title: `${spec.name} added`, body: 'Runs on this device.' });
+      }
+    },
+    [pushHistory, update, toast],
+  );
+  const updateScriptCopies = useCallback(
+    (spec: AddScriptSpec) => {
+      update({
+        scripts: wsRef.current.scripts.map((s) =>
+          s.scriptId === spec.scriptId
+            ? {
+                ...s,
+                version: spec.version,
+                source: spec.source,
+                schema: spec.schema,
+                params: coerceParams(spec.schema, s.params),
+              }
+            : s,
+        ),
+      });
+    },
+    [update],
+  );
+  const removeScript = useCallback(
+    (id: string) => {
+      pushHistory();
+      update({ scripts: wsRef.current.scripts.filter((s) => s.id !== id) });
+    },
+    [pushHistory, update],
+  );
+
+  // ---------------------------------------------------------------- editor ("My scripts")
+  const { state: scriptsState } = useScriptStore();
+  const [draft, setDraft] = useState<EditorDraft>(() => ({
+    id: newScriptId(),
+    name: '',
+    kind: 'auto',
+    source: STARTER_SCRIPT,
+    saved: false,
+  }));
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const patchDraft = useCallback(
+    (patch: Partial<EditorDraft>) => setDraft((d) => ({ ...d, ...patch })),
+    [],
+  );
+  const openInEditor = useCallback(
+    (m: MyScript) => {
+      setDraft({
+        id: m.id,
+        name: m.name,
+        kind: parseHeader(m.source).kind ? 'auto' : m.kind,
+        source: m.source,
+        saved: true,
+      });
+      setDialog(null);
+      update({ bottomTab: 'editor', bottomOpen: true });
+    },
+    [update],
+  );
+  const saveDraft = useCallback(() => {
+    const d = draftRef.current;
+    const rec = scriptStore().saveMine({
+      id: d.id,
+      name: d.name,
+      kind: resolveKind(d),
+      source: d.source,
+    });
+    setDraft((cur) => (cur.id === rec.id ? { ...cur, name: rec.name, saved: true } : cur));
+    toast({ title: 'Saved to My scripts', body: rec.name });
+  }, [toast]);
+  const runDraft = useCallback(() => {
+    const d = draftRef.current;
+    addScript(
+      {
+        scriptId: `my:${d.id}`,
+        name: d.name.trim() || parseHeader(d.source).name || 'My script',
+        kind: resolveKind(d),
+        version: '',
+        source: d.source,
+        schema: extractParams(d.source),
+      },
+      { replace: true, quiet: true },
+    );
+  }, [addScript]);
+  const newDraft = useCallback(
+    () =>
+      setDraft({ id: newScriptId(), name: '', kind: 'auto', source: STARTER_SCRIPT, saved: false }),
+    [],
+  );
+  const openMine = useCallback(
+    (id: string) => {
+      const m = scriptStore()
+        .get()
+        .mine.find((x) => x.id === id);
+      if (m) openInEditor(m);
+    },
+    [openInEditor],
+  );
   const toggleStudy = useCallback(
     (id: string) => {
       if (id.startsWith('mk:')) {
         setHiddenMarket((h) => ({ ...h, [id]: !h[id] }));
         return;
       }
+      if (id.startsWith('sc:')) {
+        const sid = id.split(':')[1];
+        update({
+          scripts: wsRef.current.scripts.map((s) =>
+            s.id === sid ? { ...s, visible: !s.visible } : s,
+          ),
+        });
+        return;
+      }
       setStudies(
         wsRef.current.studies.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s)),
       );
     },
-    [setStudies],
+    [setStudies, update],
   );
   const removeStudy = useCallback(
     (id: string) => {
+      if (id.startsWith('sc:')) {
+        removeScript(id.split(':')[1] ?? '');
+        return;
+      }
       if (id.startsWith('mk:')) {
         const listing = id.split(':')[1] ?? '';
         update({ marketOverlays: { ...wsRef.current.marketOverlays, [listing]: false } });
@@ -407,9 +589,17 @@ export function App() {
       }
       setStudies(wsRef.current.studies.filter((s) => s.id !== id));
     },
-    [setStudies, update],
+    [setStudies, update, removeScript],
   );
-  const studySettings = useCallback((id: string) => setDialog({ kind: 'study', id }), []);
+  const studySettings = useCallback(
+    (id: string) =>
+      setDialog(
+        id.startsWith('sc:')
+          ? { kind: 'script', id: id.split(':')[1] ?? '' }
+          : { kind: 'study', id },
+      ),
+    [],
+  );
 
   const setSymbol = useCallback((s: string) => update({ symbol: s }), [update]);
 
@@ -472,6 +662,15 @@ export function App() {
     () => pricePrecision(lastClose),
     [ws.symbol, ready, Math.round(Math.log10(lastClose || 1))],
   );
+  const strategyEntries = useMemo(
+    () =>
+      ws.scripts
+        .filter((s) => s.kind === 'strategy')
+        .map((study) => ({ study, run: scriptRun.runs[study.id] })),
+    [ws.scripts, scriptRun.runs],
+  );
+  const scriptDialog =
+    dialog?.kind === 'script' ? ws.scripts.find((s) => s.id === dialog.id) : undefined;
   const studyDialog =
     dialog?.kind === 'study' ? ws.studies.find((s) => s.id === dialog.id) : undefined;
 
@@ -625,6 +824,33 @@ export function App() {
           <BottomPanel
             open={ws.bottomOpen}
             tab={ws.bottomTab}
+            strategyCount={strategyEntries.length}
+            strategyView={
+              <StrategyPanel
+                entries={strategyEntries}
+                tfLabel={TF_LABEL[ws.timeframe]}
+                symbol={ws.symbol}
+              />
+            }
+            editorView={
+              <Suspense fallback={<div className="bp-empty">Loading the editor…</div>}>
+                <EditorPanel
+                  draft={draft}
+                  mine={scriptsState.mine}
+                  onChart={ws.scripts.some((s) => s.scriptId === `my:${draft.id}`)}
+                  onChartRun={
+                    scriptRun.runs[
+                      ws.scripts.find((s) => s.scriptId === `my:${draft.id}`)?.id ?? ''
+                    ]
+                  }
+                  onChange={patchDraft}
+                  onRun={runDraft}
+                  onSave={saveDraft}
+                  onNew={newDraft}
+                  onOpen={openMine}
+                />
+              </Suspense>
+            }
             signals={market.recent}
             connected={market.state.status === 'ready'}
             scaleMode={ws.scaleMode}
@@ -648,10 +874,34 @@ export function App() {
       </div>
 
       {dialog?.kind === 'indicators' && (
-        <IndicatorsDialog
-          onAdd={addStudy}
+        <Suspense fallback={null}>
+          <LibraryDialog
+            libraryUrl={libraryUrl}
+            feed={market.feed}
+            market={market.state}
+            marketEnabled={ws.marketOverlays}
+            browseUrl={browseUrl}
+            loginUrl={loginUrl}
+            onAddBuiltin={addStudy}
+            onAddScript={addScript}
+            onToggleMarket={(id, on) =>
+              update({ marketOverlays: { ...ws.marketOverlays, [id]: on } })
+            }
+            onOpenInEditor={openInEditor}
+            onScriptUpdated={updateScriptCopies}
+            onClose={() => setDialog(null)}
+          />
+        </Suspense>
+      )}
+      {scriptDialog && (
+        <ScriptSettingsDialog
+          study={scriptDialog}
           onClose={() => setDialog(null)}
-          marketplaceUrl={browseUrl}
+          onSave={(s) => {
+            pushHistory();
+            update({ scripts: ws.scripts.map((x) => (x.id === s.id ? s : x)) });
+            setDialog(null);
+          }}
         />
       )}
       {studyDialog && (
@@ -686,6 +936,12 @@ export function App() {
           mock={init.mock}
           connection={connection}
           focusMarket={dialog.market === true}
+          libraryUrl={libSetting}
+          libraryUrlLocked={libraryUrlLocked}
+          onLibraryUrl={(u) => {
+            setLibSetting(u);
+            writeJson(LIBRARY_URL_KEY, u);
+          }}
           onTheme={(theme) => update({ theme })}
           onVolume={(showVolume) => update({ showVolume })}
           onConnect={connect}

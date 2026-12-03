@@ -212,6 +212,9 @@ importers:
       '@openwick/chart':
         specifier: workspace:*
         version: link:../../packages/chart
+      '@openwick/engine':
+        specifier: workspace:*
+        version: link:../../vendor/openwick-engine/packages/engine-js
       '@openwick/indicators':
         specifier: workspace:*
         version: link:../../packages/indicators
@@ -267,6 +270,8 @@ importers:
       vitest:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@22.20.7)(supports-color@7.2.0)
+
+  vendor/openwick-engine/packages/engine-js: {}
 
 packages:
 

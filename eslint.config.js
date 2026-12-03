@@ -11,6 +11,8 @@ export default tseslint.config(
       '**/target/**',
       '**/gen/**',
       'apps/app/src-tauri/**',
+      'vendor/**',
+      'apps/app/src/generated/**',
     ],
   },
   js.configs.recommended,

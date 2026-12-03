@@ -1,9 +1,12 @@
 import type { ChartType, ScaleMode } from '@openwick/chart';
 import { CHART_TYPES } from '@openwick/chart';
 import { getIndicator, sanitizeParams, type IndicatorId, type Params } from '@openwick/indicators';
+import { coerceParams } from '../scripts/params';
+import type { ParamDef, ParamValue, ScriptKind } from '../scripts/types';
 import { DEFAULT_WATCHLIST, TIMEFRAMES, type Timeframe } from '../data';
 
 export type SidebarTab = 'watchlist' | 'signals' | 'objects' | 'data';
+export type BottomTab = 'signals' | 'strategy' | 'editor';
 export type ThemeName = 'dark' | 'light';
 
 export interface StudyConfig {
@@ -16,6 +19,21 @@ export interface StudyConfig {
   visible: boolean;
 }
 
+/** A library / user script added to the chart. Carries its own source, so it runs offline after a reload. */
+export interface ScriptStudyConfig {
+  id: string;
+  /** `lib:<catalogue id>` or `my:<id>`. */
+  scriptId: string;
+  name: string;
+  kind: ScriptKind;
+  version: string;
+  source: string;
+  /** Param schema (from the catalogue, or read from the source). */
+  schema: ParamDef[];
+  params: Record<string, ParamValue>;
+  visible: boolean;
+}
+
 export interface Workspace {
   symbol: string;
   timeframe: Timeframe;
@@ -24,11 +42,12 @@ export interface Workspace {
   theme: ThemeName;
   showVolume: boolean;
   studies: StudyConfig[];
+  scripts: ScriptStudyConfig[];
   paneWeights: Record<string, number>;
   watchlist: string[];
   sidebarTab: SidebarTab | null;
   bottomOpen: boolean;
-  bottomTab: 'signals' | 'strategy';
+  bottomTab: BottomTab;
   magnet: boolean;
   /** Keep a drawing tool selected after finishing a drawing. */
   stayInDrawing: boolean;
@@ -58,6 +77,42 @@ export function makeStudy(type: IndicatorId, params?: Params): StudyConfig {
   };
 }
 
+export function newScriptStudyId(): string {
+  studyCounter = (studyCounter + 1) % 1e6;
+  return `sc-${Date.now().toString(36)}${studyCounter.toString(36)}`;
+}
+
+export function sanitizeScriptStudies(raw: unknown): ScriptStudyConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ScriptStudyConfig[] = [];
+  for (const s of raw.slice(0, 30)) {
+    if (!isObj(s) || typeof s.id !== 'string' || typeof s.source !== 'string') continue;
+    if (s.source.length > 100_000 || typeof s.scriptId !== 'string') continue;
+    const schema: ParamDef[] = [];
+    if (Array.isArray(s.schema))
+      for (const p of s.schema) {
+        if (!isObj(p) || typeof p.name !== 'string') continue;
+        const d = p.default;
+        if (typeof d !== 'number' && typeof d !== 'boolean' && typeof d !== 'string') continue;
+        const type =
+          p.type === 'int' || p.type === 'bool' || p.type === 'string' ? p.type : 'float';
+        schema.push({ name: p.name, default: d, type });
+      }
+    out.push({
+      id: s.id.slice(0, 64),
+      scriptId: s.scriptId.slice(0, 80),
+      name: typeof s.name === 'string' ? s.name.slice(0, 120) : 'Script',
+      kind: s.kind === 'strategy' ? 'strategy' : 'indicator',
+      version: typeof s.version === 'string' ? s.version.slice(0, 24) : '',
+      source: s.source,
+      schema,
+      params: coerceParams(schema, isObj(s.params) ? s.params : undefined),
+      visible: s.visible !== false,
+    });
+  }
+  return out;
+}
+
 export function defaultWorkspace(): Workspace {
   return {
     symbol: 'BTCUSDT',
@@ -67,6 +122,7 @@ export function defaultWorkspace(): Workspace {
     theme: 'dark',
     showVolume: true,
     studies: [makeStudy('ema', { length: 21, source: 'close' }), makeStudy('rsi')],
+    scripts: [],
     paneWeights: {},
     watchlist: [...DEFAULT_WATCHLIST],
     sidebarTab: 'watchlist',
@@ -134,6 +190,7 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
     theme: raw.theme === 'light' ? 'light' : 'dark',
     showVolume: bool('showVolume'),
     studies: Array.isArray(raw.studies) ? studies : d.studies,
+    scripts: sanitizeScriptStudies(raw.scripts),
     paneWeights: weights,
     watchlist,
     sidebarTab:
@@ -143,7 +200,8 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
           ? tab
           : d.sidebarTab,
     bottomOpen: bool('bottomOpen'),
-    bottomTab: raw.bottomTab === 'strategy' ? 'strategy' : 'signals',
+    bottomTab:
+      raw.bottomTab === 'strategy' || raw.bottomTab === 'editor' ? raw.bottomTab : 'signals',
     magnet: bool('magnet'),
     stayInDrawing: bool('stayInDrawing'),
     drawingsLocked: bool('drawingsLocked'),

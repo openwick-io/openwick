@@ -1,6 +1,6 @@
-import type { Candle, PlotSpec, Precision, StudySpec } from '@openwick/chart';
+import type { Candle, Marker, PlotSpec, Precision, StudySpec } from '@openwick/chart';
 import { getIndicator, studyTitle, type IndicatorDef } from '@openwick/indicators';
-import type { StudyConfig } from '../state/workspace';
+import type { ScriptStudyConfig, StudyConfig } from '../state/workspace';
 import type { RunResult } from '../market/types';
 import { withAlpha } from '../lib/color';
 
@@ -24,6 +24,8 @@ export interface ComputedStudy {
   config: StudyConfig | null;
   /** Marketplace listing id for overlays. */
   listingId?: string;
+  /** Script study id (library / user scripts). */
+  scriptId?: string;
 }
 
 export function buildIndicatorStudy(
@@ -89,6 +91,95 @@ export function alignPoints(
     if (i !== undefined && v !== null && Number.isFinite(v)) out[i] = v;
   }
   return out;
+}
+
+/** Plot/hline/marker output of one script run on the chart. */
+export function buildScriptStudies(
+  cfg: ScriptStudyConfig,
+  rr: RunResult | null,
+  candles: readonly Candle[],
+  suffix = '',
+): ComputedStudy[] {
+  const out: ComputedStudy[] = [];
+  const palette = ['#4f8cff', '#f5a524', '#a78bfa', '#3ddc97', '#ff5d6c'];
+  let n = 0;
+  for (const pane of ['price', 'new'] as const) {
+    const plots = rr?.plots.filter((p) => p.pane === pane) ?? [];
+    const hlines = rr?.hlines.filter((h) => h.pane === pane) ?? [];
+    if (!plots.length && !hlines.length) continue;
+    const id = `sc:${cfg.id}:${pane}`;
+    const specPlots: PlotSpec[] = plots.map((p, i) => ({
+      key: `p${i}`,
+      label: p.name,
+      kind: 'line',
+      values: alignPoints(candles, p.points),
+      color: p.color || (palette[n++ % palette.length] as string),
+      lineWidth: 1.5,
+    }));
+    const precision: Precision = pane === 'price' ? 'price' : 2;
+    const spec: StudySpec = {
+      id,
+      title: cfg.name + suffix,
+      pane: pane === 'price' ? 'price' : 'own',
+      visible: cfg.visible,
+      plots: specPlots,
+      hlines: hlines.map((h) => ({ value: h.value, color: h.color || '#6b7488', label: h.name })),
+      precision,
+    };
+    out.push({
+      id,
+      title: cfg.name + suffix,
+      pane: spec.pane,
+      visible: cfg.visible,
+      precision,
+      outputs: specPlots.map((p) => ({
+        key: p.key,
+        label: p.label,
+        color: p.color,
+        values: p.values,
+      })),
+      spec,
+      config: null,
+      scriptId: cfg.id,
+    });
+  }
+  if (!out.length) {
+    // Nothing to draw (still running, failed, or no plots): keep a legend row so it can be removed.
+    const id = `sc:${cfg.id}:price`;
+    const spec: StudySpec = {
+      id,
+      title: cfg.name + suffix,
+      pane: 'price',
+      visible: cfg.visible,
+      plots: [],
+      precision: 'price',
+    };
+    out.push({
+      id,
+      title: cfg.name + suffix,
+      pane: 'price',
+      visible: cfg.visible,
+      precision: 'price',
+      outputs: [],
+      spec,
+      config: null,
+      scriptId: cfg.id,
+    });
+  }
+  return out;
+}
+
+export function scriptMarkers(cfg: ScriptStudyConfig, rr: RunResult): Marker[] {
+  return rr.signals.map((s, i) => ({
+    id: `${cfg.id}-${i}`,
+    time: s.bar_time,
+    side: s.side,
+    price: s.price,
+    stop: s.stop_loss,
+    target: s.take_profit,
+    label: cfg.name,
+    text: s.note || undefined,
+  }));
 }
 
 /** Turn a marketplace indicator `RunResult` into a price-pane study and/or a separate pane. */

@@ -58,6 +58,26 @@ New sources (other exchanges, user API keys, custom endpoints) are new `DataProv
 implementations; the UI does not change. The demo fallback is explicit (user clicks "Use demo
 data") and always labelled synthetic, so it is never mistaken for market data.
 
+## Scripts (Indicators & Strategies library)
+
+`apps/app/src/scripts/` holds the library plumbing, none of it engine-specific except `runtime.ts`:
+
+- `catalogue.ts`: live-then-snapshot catalogue loading, `index.json` validation, SHA-256 verification of every
+  script before it can run. `session.ts` caches one load per session; the bundled snapshot
+  (`src/generated/library-snapshot.json`, written by `scripts/sync-library.mjs` from the
+  `vendor/openwick-library` submodule) is a separate lazy chunk.
+- `store.ts`: Installed scripts and My scripts (localStorage, synchronous, observable).
+- `runtime.ts`: the `ScriptRuntime` interface (`run(source, input, signal?)`) with a `WorkerRuntime`
+  (module Web Worker around `@openwick/engine` wasm, created on the first run), a `NativeRuntime` (Tauri
+  command `run_script`, `openwick-script` crate from the engine submodule, on a blocking thread) and a
+  `MockRuntime` for tests. Nothing engine-related loads until a script is added to a chart.
+- `state/useScripts.ts` runs the scripts on the chart: debounced re-runs on symbol/interval/params change and on
+  new bars (never per tick), at most the newest 5000 bars. Added scripts are stored in the workspace with their
+  own source, so they run offline after a reload.
+
+The Tauri CSP stays strict (no `wasm-unsafe-eval`): desktop uses the native engine; only `connect-src` allows
+`https://cdn.jsdelivr.net` for the live catalogue.
+
 ## crates/core
 
 No Tauri dependency. `BinanceClient` (reqwest, rustls on native; reqwest uses `fetch` on wasm32) with a

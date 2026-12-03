@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "apps/app/src-tauri"]
+# vendor/openwick-engine is a git submodule with its own workspace; it is only used as a path dependency.
+exclude = ["vendor"]
 # `cargo test` / `cargo clippy` at the root only build the pure-Rust crate, so they work
 # without the Linux webkit2gtk system libraries that the Tauri shell needs.
 default-members = ["crates/core"]

@@ -12,8 +12,9 @@
     "dev": "pnpm --filter @openwick/app dev",
     "build": "pnpm --filter @openwick/app build",
     "preview": "pnpm --filter @openwick/app preview",
-    "test": "pnpm -r --if-present test",
-    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present --filter '!@openwick/engine' test",
+    "engine:wasm": "node scripts/ensure-engine-wasm.mjs",
+    "typecheck": "pnpm -r --if-present --filter '!@openwick/engine' typecheck",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "tauri": "pnpm --filter @openwick/app tauri",
@@ -21,7 +22,8 @@
     "tauri:build": "pnpm --filter @openwick/app tauri build",
     "rust:fmt": "cargo fmt --all --check",
     "rust:lint": "cargo clippy -p openwick-core --all-targets -- -D warnings",
-    "rust:test": "cargo test -p openwick-core"
+    "rust:test": "cargo test -p openwick-core",
+    "sync-library": "node scripts/sync-library.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

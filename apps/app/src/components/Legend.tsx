@@ -48,7 +48,7 @@ function StudyRow({
         >
           <Icon name={s.visible ? 'eye' : 'eyeOff'} size={15} />
         </button>
-        {s.config && (
+        {(s.config || s.scriptId) && (
           <button type="button" aria-label="Settings" onClick={() => onSettings(s.id)}>
             <Icon name="settings" size={15} />
           </button>

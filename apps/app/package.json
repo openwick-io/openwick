@@ -5,17 +5,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "dev:embed": "vite --mode embed",
-    "build": "tsc --noEmit && vite build",
-    "build:embed": "tsc --noEmit && vite build --mode embed",
+    "dev": "node ../../scripts/sync-library.mjs && node ../../scripts/ensure-engine-wasm.mjs && vite",
+    "dev:embed": "node ../../scripts/sync-library.mjs && node ../../scripts/ensure-engine-wasm.mjs && vite --mode embed",
+    "build": "node ../../scripts/sync-library.mjs && node ../../scripts/ensure-engine-wasm.mjs && tsc --noEmit && vite build",
+    "build:embed": "node ../../scripts/sync-library.mjs && node ../../scripts/ensure-engine-wasm.mjs && tsc --noEmit && vite build --mode embed",
     "preview": "vite preview",
-    "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "tauri": "tauri"
+    "test": "node ../../scripts/sync-library.mjs && vitest run",
+    "typecheck": "node ../../scripts/sync-library.mjs && tsc --noEmit",
+    "tauri": "tauri",
+    "sync-library": "node ../../scripts/sync-library.mjs"
   },
   "dependencies": {
     "@openwick/chart": "workspace:*",
+    "@openwick/engine": "workspace:*",
     "@openwick/indicators": "workspace:*",
     "@tauri-apps/api": "^2.0.0",
     "react": "^19.0.0",

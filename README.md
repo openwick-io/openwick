@@ -18,8 +18,31 @@ Free, open-source charting platform, crypto first.
 - A Tauri 2 desktop/mobile shell that fetches the same data through a Rust command
   (`crates/core`). See the caveats below: the shell has not been run yet.
 
-Not implemented: indicators, drawing tools, trading, accounts, alerts, persistence, live
+Not implemented: drawing tools, trading, accounts, alerts, persistence, live
 streaming updates, volume panel, multiple panes or charts.
+
+## Indicators & Strategies library
+
+Press `/` (or click **Indicators**) to open the library: **Built-in** TypeScript indicators, the free
+**Community** library ([openwick-library](https://github.com/openwick-io/openwick-library)), your
+**Installed** and **My scripts**, and the **Marketplace** (the only part that needs an account). Free
+scripts run on your device (a Web Worker around the wasm engine in the browser, the native Rust engine in
+the desktop app), need no account and no Openwick server, and installed scripts work offline. The
+**Editor** tab in the bottom panel is where you write your own; the **Strategy** tab shows backtest stats
+and signals for a strategy on the chart.
+
+The catalogue is fetched live from jsDelivr (5 s timeout) with a bundled offline snapshot as fallback;
+every downloaded script is verified against the SHA-256 in the index. Override the source in
+**Settings → Advanced → Library URL** or with `?library=<url>`.
+
+The engine and the library are git submodules under `vendor/`:
+
+```sh
+git clone --recurse-submodules <repo>     # or: git submodule update --init
+pnpm install
+pnpm engine:wasm      # builds vendor/openwick-engine's wasm (needs Rust + wasm32 target + wasm-pack)
+pnpm sync-library     # regenerates the offline snapshot from vendor/openwick-library (runs on dev/build/test)
+```
 
 ## Run the web app
 

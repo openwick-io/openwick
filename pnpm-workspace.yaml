@@ -1,6 +1,8 @@
 packages:
   - apps/*
   - packages/*
+  # Git submodule (see .gitmodules). Its wasm/ folder is a build output: `pnpm engine:wasm`.
+  - vendor/openwick-engine/packages/engine-js
 
 allowBuilds:
   esbuild: true

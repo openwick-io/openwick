@@ -1,93 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
-  INDICATORS,
   SOURCES,
   getIndicator,
   sanitizeParams,
   type IndicatorDef,
-  type IndicatorId,
   type Params,
 } from '@openwick/indicators';
-import type { StudyConfig, ThemeName } from '../state/workspace';
+import type { ScriptStudyConfig, StudyConfig, ThemeName } from '../state/workspace';
+import { DEFAULT_LIBRARY_URL } from '../scripts/library-url';
+import { coerceParams, paramFields } from '../scripts/params';
+import type { ParamValue } from '../scripts/types';
 import { DEFAULT_SITE_URL, isValidToken, type MarketConnection } from '../market';
 import { Icon } from './icons';
 import { Modal, Switch } from './ui';
-
-const CATEGORIES = ['All', 'Trend', 'Momentum', 'Volatility', 'Volume'] as const;
-
-export function IndicatorsDialog({
-  onAdd,
-  onClose,
-  marketplaceUrl,
-}: {
-  onAdd(id: IndicatorId): void;
-  onClose(): void;
-  marketplaceUrl: string;
-}) {
-  const [q, setQ] = useState('');
-  const [cat, setCat] = useState<(typeof CATEGORIES)[number]>('All');
-  const list = useMemo(() => {
-    const query = q.trim().toLowerCase();
-    return INDICATORS.filter(
-      (d) =>
-        (cat === 'All' || d.category === cat) &&
-        (!query ||
-          d.name.toLowerCase().includes(query) ||
-          d.shortName.toLowerCase().includes(query) ||
-          d.description.toLowerCase().includes(query)),
-    );
-  }, [q, cat]);
-  return (
-    <Modal title="Indicators" onClose={onClose} width={620}>
-      <div className="search-field big">
-        <Icon name="search" size={18} />
-        <input
-          placeholder="Search indicators"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && list[0]) onAdd(list[0].id);
-          }}
-          aria-label="Search indicators"
-        />
-      </div>
-      <div className="ind-layout">
-        <aside className="ind-cats">
-          <div className="ind-cats-title">Built-in (open source)</div>
-          {CATEGORIES.map((c) => (
-            <button
-              type="button"
-              key={c}
-              className={c === cat ? 'active' : ''}
-              onClick={() => setCat(c)}
-            >
-              {c}
-            </button>
-          ))}
-          <div className="ind-cats-title">Marketplace</div>
-          <a href={marketplaceUrl} target="_blank" rel="noreferrer">
-            Browse <Icon name="external" size={13} />
-          </a>
-        </aside>
-        <ul className="ind-list">
-          {list.map((d) => (
-            <li key={d.id}>
-              <button type="button" onClick={() => onAdd(d.id)}>
-                <span className="ind-name">
-                  <b>{d.name}</b>
-                  <small>{d.description}</small>
-                </span>
-                <span className="ind-tag">{d.pane === 'price' ? 'overlay' : 'pane'}</span>
-                <Icon name="plus" size={16} />
-              </button>
-            </li>
-          ))}
-          {list.length === 0 && <p className="empty">No indicator matches “{q}”.</p>}
-        </ul>
-      </div>
-    </Modal>
-  );
-}
 
 export function StudySettingsDialog({
   study,
@@ -190,6 +115,93 @@ export function StudySettingsDialog({
   );
 }
 
+/** Settings for a library/user script: the form is generated from its param schema. */
+export function ScriptSettingsDialog({
+  study,
+  onSave,
+  onClose,
+}: {
+  study: ScriptStudyConfig;
+  onSave(s: ScriptStudyConfig): void;
+  onClose(): void;
+}) {
+  const fields = paramFields(study.schema);
+  const [values, setValues] = useState<Record<string, ParamValue>>({ ...study.params });
+  const [visible, setVisible] = useState(study.visible);
+  const save = () => onSave({ ...study, params: coerceParams(study.schema, values), visible });
+  return (
+    <Modal
+      title={`${study.name} settings`}
+      onClose={onClose}
+      width={400}
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setValues(coerceParams(study.schema, undefined))}
+          >
+            Defaults
+          </button>
+          <span className="spacer" />
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn primary" onClick={save}>
+            Apply
+          </button>
+        </>
+      }
+    >
+      <form
+        className="form-grid"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <h4>Inputs</h4>
+        {fields.length === 0 && <p className="muted">This script has no parameters.</p>}
+        {fields.map((f) => (
+          <label key={f.name} className="field">
+            <span>{f.label}</span>
+            {f.control === 'bool' ? (
+              <Switch
+                checked={values[f.name] === true}
+                onChange={(v) => setValues({ ...values, [f.name]: v })}
+                label={f.label}
+              />
+            ) : f.control === 'text' ? (
+              <input
+                className="text-input"
+                value={String(values[f.name] ?? f.default)}
+                onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
+              />
+            ) : (
+              <input
+                type="number"
+                step={f.step}
+                value={String(values[f.name] ?? f.default)}
+                onChange={(e) =>
+                  setValues({
+                    ...values,
+                    [f.name]: e.target.value === '' ? NaN : Number(e.target.value),
+                  })
+                }
+              />
+            )}
+          </label>
+        ))}
+        <label className="field">
+          <span>Visible</span>
+          <Switch checked={visible} onChange={setVisible} label="Visible" />
+        </label>
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}
+
 export function TextDialog({
   initial,
   onSave,
@@ -243,6 +255,9 @@ export function SettingsDialog(p: {
   mock: boolean;
   connection: MarketConnection | null;
   focusMarket: boolean;
+  libraryUrl: string;
+  libraryUrlLocked: boolean;
+  onLibraryUrl(url: string): void;
   onTheme(t: ThemeName): void;
   onVolume(v: boolean): void;
   onConnect(c: MarketConnection): Promise<string | null>;
@@ -251,6 +266,7 @@ export function SettingsDialog(p: {
 }) {
   const [siteUrl, setSiteUrl] = useState(p.connection?.siteUrl ?? DEFAULT_SITE_URL);
   const [token, setToken] = useState('');
+  const [libUrl, setLibUrl] = useState(p.libraryUrl);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const connect = async () => {
@@ -356,6 +372,25 @@ export function SettingsDialog(p: {
               </div>
             </form>
           )}
+        </section>
+        <section>
+          <h4>Advanced</h4>
+          <label className="field col">
+            <span>Library URL</span>
+            <input
+              value={libUrl}
+              onChange={(e) => setLibUrl(e.target.value)}
+              onBlur={() => p.onLibraryUrl(libUrl.trim())}
+              placeholder={DEFAULT_LIBRARY_URL}
+              disabled={p.libraryUrlLocked}
+              spellCheck={false}
+            />
+          </label>
+          <p className="fine">
+            {p.libraryUrlLocked
+              ? 'Set by ?library= in the address bar for this session.'
+              : 'Where free indicators and strategies are downloaded from. Leave empty for the default. Scripts are verified against the catalogue checksums before they run.'}
+          </p>
         </section>
         <section>
           <h4>About</h4>
