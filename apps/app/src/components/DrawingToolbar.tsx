@@ -20,10 +20,12 @@ const DRAW: { tool: DrawingTool; icon: IconName; label: string }[] = [
 export function DrawingToolbar(p: {
   tool: DrawingTool;
   magnet: boolean;
+  stay: boolean;
   locked: boolean;
   hidden: boolean;
   onTool(t: DrawingTool): void;
   onMagnet(): void;
+  onStay(): void;
   onLock(): void;
   onHide(): void;
   onDeleteAll(): void;
@@ -59,6 +61,14 @@ export function DrawingToolbar(p: {
         label="Magnet: snap to OHLC"
         active={p.magnet}
         onClick={p.onMagnet}
+        size={20}
+        tipSide="right"
+      />
+      <IconButton
+        icon="pencil"
+        label={p.stay ? 'Stay in drawing mode: on' : 'Stay in drawing mode: off'}
+        active={p.stay}
+        onClick={p.onStay}
         size={20}
         tipSide="right"
       />

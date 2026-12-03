@@ -65,6 +65,12 @@ const PATHS = {
       <path d="M6 8h3M15 8h3M9 4v8a3 3 0 006 0V4" />
     </>
   ),
+  pencil: (
+    <>
+      <path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 013 3L8 19z" />
+      <path d="M14.5 6.5l3 3M4 20h6" />
+    </>
+  ),
   lock: (
     <>
       <rect x="5.5" y="10.5" width="13" height="9" rx="2" />

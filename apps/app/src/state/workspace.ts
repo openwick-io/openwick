@@ -30,6 +30,8 @@ export interface Workspace {
   bottomOpen: boolean;
   bottomTab: 'signals' | 'strategy';
   magnet: boolean;
+  /** Keep a drawing tool selected after finishing a drawing. */
+  stayInDrawing: boolean;
   drawingsLocked: boolean;
   drawingsHidden: boolean;
   /** Marketplace listings shown on the chart (listing id → on). */
@@ -71,6 +73,7 @@ export function defaultWorkspace(): Workspace {
     bottomOpen: true,
     bottomTab: 'signals',
     magnet: false,
+    stayInDrawing: true,
     drawingsLocked: false,
     drawingsHidden: false,
     marketOverlays: {},
@@ -142,6 +145,7 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
     bottomOpen: bool('bottomOpen'),
     bottomTab: raw.bottomTab === 'strategy' ? 'strategy' : 'signals',
     magnet: bool('magnet'),
+    stayInDrawing: bool('stayInDrawing'),
     drawingsLocked: bool('drawingsLocked'),
     drawingsHidden: bool('drawingsHidden'),
     marketOverlays: overlays,

@@ -150,6 +150,7 @@ export function App() {
   useEffect(() => chart?.setScaleMode(ws.scaleMode), [chart, ws.scaleMode]);
   useEffect(() => chart?.setVolumeVisible(ws.showVolume), [chart, ws.showVolume]);
   useEffect(() => chart?.setMagnet(ws.magnet), [chart, ws.magnet]);
+  useEffect(() => chart?.setStayInDrawingMode(ws.stayInDrawing), [chart, ws.stayInDrawing]);
   useEffect(() => chart?.setDrawingsLocked(ws.drawingsLocked), [chart, ws.drawingsLocked]);
   useEffect(() => chart?.setDrawingsHidden(ws.drawingsHidden), [chart, ws.drawingsHidden]);
   useEffect(() => chart?.setTool(tool), [chart, tool]);
@@ -568,10 +569,12 @@ export function App() {
         <DrawingToolbar
           tool={tool}
           magnet={ws.magnet}
+          stay={ws.stayInDrawing}
           locked={ws.drawingsLocked}
           hidden={ws.drawingsHidden}
           onTool={setTool}
           onMagnet={() => update({ magnet: !ws.magnet })}
+          onStay={() => update({ stayInDrawing: !ws.stayInDrawing })}
           onLock={() => update({ drawingsLocked: !ws.drawingsLocked })}
           onHide={() => update({ drawingsHidden: !ws.drawingsHidden })}
           onDeleteAll={() => chart?.removeAllDrawings()}

@@ -136,6 +136,7 @@ export class Chart {
   private drawings: Drawing[] = [];
   private tool: DrawingTool = 'crosshair';
   private magnet = false;
+  private stayInDrawing = true;
   private locked = false;
   private drawingsHidden = false;
   private selectedId: string | null = null;
@@ -375,6 +376,14 @@ export class Chart {
 
   setMagnet(on: boolean): void {
     this.magnet = on;
+  }
+
+  /**
+   * Keep the drawing tool active after a drawing is finished (default), so several lines can be drawn in a row.
+   * Off: return to the crosshair after each drawing. Escape always leaves the tool. Measure is always one-shot.
+   */
+  setStayInDrawingMode(on: boolean): void {
+    this.stayInDrawing = on;
   }
 
   setDrawingsLocked(on: boolean): void {
@@ -1042,7 +1051,9 @@ export class Chart {
       this.commitDrawings();
       if (d.type === 'text') this.emit('textRequest', { id: d.id, text: d.text ?? '' });
     }
-    if (isDrawingTool(this.tool)) this.setToolInternal('crosshair');
+    if (isDrawingTool(this.tool) && (!this.stayInDrawing || d.type === 'measure')) {
+      this.setToolInternal('crosshair');
+    }
     this.invalidate();
   }
 
