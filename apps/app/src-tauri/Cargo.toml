@@ -1,0 +1,23 @@
+[package]
+name = "openwick-app"
+description = "Openwick desktop/mobile shell (Tauri 2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# cdylib/staticlib are required for the Android/iOS builds; rlib for the desktop bin.
+name = "openwick_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+openwick-core = { path = "../../../crates/core" }
+
+[lints]
+workspace = true
