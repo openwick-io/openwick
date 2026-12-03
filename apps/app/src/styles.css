@@ -1,0 +1,163 @@
+:root {
+  --bg: #0a0c10;
+  --panel: #10141b;
+  --border: #232935;
+  --text: #c9d1d9;
+  --muted: #6b7480;
+  --accent: #b8f34a;
+  color-scheme: dark;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-top: env(safe-area-inset-top);
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.brand {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.symbol-input {
+  width: 110px;
+  padding: 5px 8px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: inherit;
+  font-family: ui-monospace, monospace;
+}
+.symbol-input:focus-visible,
+button:focus-visible {
+  outline: 1px solid var(--accent);
+}
+.tf {
+  display: flex;
+  gap: 2px;
+}
+button {
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--muted);
+}
+.tf-btn {
+  border-color: transparent;
+  color: var(--muted);
+}
+.tf-btn.active {
+  color: var(--bg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+button.primary {
+  background: var(--accent);
+  color: var(--bg);
+  border-color: var(--accent);
+}
+.spacer {
+  flex: 1;
+}
+.badge {
+  color: var(--muted);
+  font-size: 12px;
+}
+.badge.warn {
+  color: #f0b429;
+}
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.chart-host {
+  position: absolute;
+  inset: 0;
+}
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.overlay.error {
+  color: var(--text);
+  text-align: center;
+  padding: 24px;
+}
+.err-title {
+  margin: 0;
+  font-size: 16px;
+  color: #f6465d;
+}
+.err-msg {
+  margin: 0;
+  max-width: 480px;
+  color: var(--muted);
+}
+.err-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.corner-note {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  font-size: 12px;
+  color: #f0b429;
+  pointer-events: none;
+}
