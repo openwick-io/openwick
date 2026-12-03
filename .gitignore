@@ -39,3 +39,6 @@ apps/app/src-tauri/target/
 .env.*
 !.env.example
 .DS_Store
+
+# Local screenshots
+.screenshots/

@@ -175,6 +175,11 @@ export class Canvas2DRenderer implements Renderer {
   }
 
   private drawSeries(s: Scene, pane: PaneScene): void {
+    const dense = this.bodyWidthDev(s).candleDev < 2;
+    if (dense && s.chartType !== 'line' && s.chartType !== 'area') {
+      this.drawCompressedCandles(s, pane);
+      return;
+    }
     switch (s.chartType) {
       case 'line':
       case 'area':
@@ -231,6 +236,49 @@ export class Canvas2DRenderer implements Renderer {
     ctx.fill(down);
   }
 
+  /**
+   * Level of detail for dense views (< 2 device px per bar): one 1-device-px column per pixel
+   * spanning the column's low..high, coloured by its net direction. Keeps 10k+ visible bars cheap.
+   */
+  private drawCompressedCandles(s: Scene, pane: PaneScene): void {
+    const { ctx, dpr } = this;
+    const { candles, visible, theme } = s;
+    const y = pane.yScale;
+    const up = new Path2D();
+    const down = new Path2D();
+    let col = NaN;
+    let hi = 0;
+    let lo = 0;
+    let open = 0;
+    let close = 0;
+    const flush = () => {
+      if (Number.isNaN(col)) return;
+      const top = Math.round(y.toPx(hi) * dpr);
+      const bot = Math.round(y.toPx(lo) * dpr);
+      (close >= open ? up : down).rect(col / dpr, top / dpr, 1 / dpr, Math.max(1, bot - top) / dpr);
+    };
+    for (let i = visible.start; i < visible.end; i++) {
+      const c = candles[i] as Candle;
+      const cx = this.centerDev(s, c.time);
+      if (cx !== col) {
+        flush();
+        col = cx;
+        hi = c.high;
+        lo = c.low;
+        open = c.open;
+      } else {
+        if (c.high > hi) hi = c.high;
+        if (c.low < lo) lo = c.low;
+      }
+      close = c.close;
+    }
+    flush();
+    ctx.fillStyle = theme.up;
+    ctx.fill(up);
+    ctx.fillStyle = theme.down;
+    ctx.fill(down);
+  }
+
   private drawBars(s: Scene, pane: PaneScene): void {
     const { ctx, dpr } = this;
     const { candles, visible, theme } = s;
@@ -268,16 +316,22 @@ export class Canvas2DRenderer implements Renderer {
     const path = new Path2D();
     let firstX = 0;
     let lastX = 0;
-    for (let i = start; i < end; i++) {
-      const c = candles[i] as Candle;
-      const x = s.xScale.toPx(c.time + s.interval / 2);
-      const yy = y.toPx(c.close);
-      if (i === start) {
-        path.moveTo(x, yy);
-        firstX = x;
-      } else path.lineTo(x, yy);
-      lastX = x;
-    }
+    let started = false;
+    this.forEachPoint(
+      s,
+      start,
+      end,
+      (i) => (candles[i] as Candle).close,
+      (x, v) => {
+        const yy = y.toPx(v);
+        if (!started) {
+          path.moveTo(x, yy);
+          firstX = x;
+          started = true;
+        } else path.lineTo(x, yy);
+        lastX = x;
+      },
+    );
     if (area) {
       const fill = new Path2D(path);
       const bottom = pane.rect.y + pane.rect.h;
@@ -295,6 +349,77 @@ export class Canvas2DRenderer implements Renderer {
     ctx.stroke(path);
   }
 
+  /**
+   * Visit line points in [start,end). When bars are denser than one device pixel, each pixel
+   * column emits only its first/min/max/last values (M4 decimation), which looks identical.
+   * `gap` is called for non-finite values (pen up).
+   */
+  private forEachPoint(
+    s: Scene,
+    start: number,
+    end: number,
+    value: (i: number) => number,
+    emit: (x: number, v: number) => void,
+    gap?: () => void,
+  ): void {
+    const { candles, xScale, interval } = s;
+    if (this.bodyWidthDev(s).candleDev >= 1) {
+      for (let i = start; i < end; i++) {
+        const v = value(i);
+        if (!Number.isFinite(v)) {
+          gap?.();
+          continue;
+        }
+        emit(xScale.toPx((candles[i] as Candle).time + interval / 2), v);
+      }
+      return;
+    }
+    const dpr = this.dpr;
+    let col = NaN;
+    let x = 0;
+    let first = 0;
+    let min = 0;
+    let max = 0;
+    let last = 0;
+    let minFirst = true;
+    const flush = () => {
+      if (Number.isNaN(col)) return;
+      emit(x, first);
+      emit(x, minFirst ? min : max);
+      emit(x, minFirst ? max : min);
+      emit(x, last);
+      col = NaN;
+    };
+    for (let i = start; i < end; i++) {
+      const v = value(i);
+      if (!Number.isFinite(v)) {
+        flush();
+        gap?.();
+        continue;
+      }
+      const px = xScale.toPx((candles[i] as Candle).time + interval / 2);
+      const c = Math.floor(px * dpr);
+      if (c !== col) {
+        flush();
+        col = c;
+        x = px;
+        first = min = max = last = v;
+        minFirst = true;
+      } else {
+        if (v < min) {
+          min = v;
+          minFirst = false;
+        }
+        if (v > max) {
+          max = v;
+          minFirst = true;
+        }
+        last = v;
+      }
+    }
+    flush();
+  }
+
   private drawVolume(s: Scene, pane: PaneScene): void {
     const { ctx, dpr } = this;
     const vs = s.volume;
@@ -306,18 +431,30 @@ export class Canvas2DRenderer implements Renderer {
     const base = Math.round(vs.toPx(0) * dpr);
     const up = new Path2D();
     const down = new Path2D();
+    let col = NaN;
+    let vol = 0;
+    let isUp = true;
+    const flush = () => {
+      if (Number.isNaN(col)) return;
+      const top = Math.round(vs.toPx(vol) * dpr);
+      if (base - top >= 1)
+        (isUp ? up : down).rect((col - half) / dpr, top / dpr, w / dpr, (base - top) / dpr);
+    };
+    // dense views keep the largest volume per pixel column
     for (let i = visible.start; i < visible.end; i++) {
       const c = candles[i] as Candle;
-      const top = Math.round(vs.toPx(c.volume) * dpr);
-      if (base - top < 1) continue;
       const cx = this.centerDev(s, c.time);
-      (c.close >= c.open ? up : down).rect(
-        (cx - half) / dpr,
-        top / dpr,
-        w / dpr,
-        (base - top) / dpr,
-      );
+      if (cx !== col) {
+        flush();
+        col = cx;
+        vol = c.volume;
+        isUp = c.close >= c.open;
+      } else if (c.volume > vol) {
+        vol = c.volume;
+        isUp = c.close >= c.open;
+      }
     }
+    flush();
     ctx.fillStyle = theme.volumeUp;
     ctx.fill(up);
     ctx.fillStyle = theme.volumeDown;
@@ -366,18 +503,21 @@ export class Canvas2DRenderer implements Renderer {
     const end = Math.min(candles.length, p.values.length, visible.end + 1);
     ctx.beginPath();
     let pen = false;
-    for (let i = start; i < end; i++) {
-      const v = p.values[i] as number;
-      if (!Number.isFinite(v)) {
+    this.forEachPoint(
+      s,
+      start,
+      end,
+      (i) => p.values[i] as number,
+      (x, v) => {
+        const yy = y.toPx(v);
+        if (pen) ctx.lineTo(x, yy);
+        else ctx.moveTo(x, yy);
+        pen = true;
+      },
+      () => {
         pen = false;
-        continue;
-      }
-      const x = s.xScale.toPx((candles[i] as Candle).time + s.interval / 2);
-      const yy = y.toPx(v);
-      if (pen) ctx.lineTo(x, yy);
-      else ctx.moveTo(x, yy);
-      pen = true;
-    }
+      },
+    );
     ctx.strokeStyle = p.color;
     ctx.lineWidth = p.lineWidth ?? 1.5;
     if (p.dashed) ctx.setLineDash([5, 4]);
@@ -396,17 +536,30 @@ export class Canvas2DRenderer implements Renderer {
     const pos = new Path2D();
     const neg = new Path2D();
     const end = Math.min(visible.end, p.values.length);
+    let col = NaN;
+    let val = 0;
+    let isPos = true;
+    const flush = () => {
+      if (Number.isNaN(col)) return;
+      const top = Math.round(y.toPx(val) * dpr);
+      const y0 = Math.min(top, base);
+      const h = Math.max(1, Math.abs(base - top));
+      (isPos ? pos : neg).rect((col - half) / dpr, y0 / dpr, w / dpr, h / dpr);
+    };
+    // dense views keep the largest magnitude per pixel column
     for (let i = visible.start; i < end; i++) {
       const v = p.values[i] as number;
       if (!Number.isFinite(v)) continue;
       const c = candles[i] as Candle;
-      const top = Math.round(y.toPx(v) * dpr);
       const cx = this.centerDev(s, c.time);
-      const isPos = p.kind === 'volume' ? c.close >= c.open : v >= 0;
-      const y0 = Math.min(top, base);
-      const h = Math.max(1, Math.abs(base - top));
-      (isPos ? pos : neg).rect((cx - half) / dpr, y0 / dpr, w / dpr, h / dpr);
+      if (cx !== col || Math.abs(v) > Math.abs(val)) {
+        if (cx !== col) flush();
+        col = cx;
+        val = v;
+        isPos = p.kind === 'volume' ? c.close >= c.open : v >= 0;
+      }
     }
+    flush();
     if (p.kind === 'volume') {
       ctx.fillStyle = theme.volumeUp;
       ctx.fill(pos);

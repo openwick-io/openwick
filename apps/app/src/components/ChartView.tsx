@@ -1,28 +1,30 @@
-import { useEffect, useRef } from 'react';
-import { Chart, type Candle } from '@openwick/chart';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { Chart } from '@openwick/chart';
 
 interface Props {
-  candles: readonly Candle[];
-  intervalMs: number;
+  onReady(chart: Chart | null): void;
+  children?: ReactNode;
 }
 
-/** Thin React wrapper: owns a Chart instance's lifecycle, no chart logic lives here. */
-export function ChartView({ candles, intervalMs }: Props) {
+/** Thin React wrapper: owns a Chart instance's lifecycle; no chart logic lives here. */
+export function ChartView({ onReady, children }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  const chart = useRef<Chart | null>(null);
+  const ready = useRef(onReady);
+  ready.current = onReady;
 
   useEffect(() => {
     const c = new Chart(host.current as HTMLDivElement);
-    chart.current = c;
+    ready.current(c);
     return () => {
+      ready.current(null);
       c.destroy();
-      chart.current = null;
     };
   }, []);
 
-  useEffect(() => {
-    chart.current?.setData(candles, intervalMs);
-  }, [candles, intervalMs]);
-
-  return <div ref={host} className="chart-host" data-testid="chart" />;
+  return (
+    <div className="chart-wrap">
+      <div ref={host} className="chart-host" data-testid="chart" />
+      {children}
+    </div>
+  );
 }

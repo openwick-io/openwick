@@ -6,7 +6,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:embed": "vite --mode embed",
     "build": "tsc --noEmit && vite build",
+    "build:embed": "tsc --noEmit && vite build --mode embed",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -14,6 +16,7 @@
   },
   "dependencies": {
     "@openwick/chart": "workspace:*",
+    "@openwick/indicators": "workspace:*",
     "@tauri-apps/api": "^2.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

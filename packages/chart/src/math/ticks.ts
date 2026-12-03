@@ -3,7 +3,7 @@ import type { Tick } from '../types';
 /** Round `x` to `d` decimals, killing float noise like 0.30000000000000004. */
 function roundTo(x: number, d: number): number {
   const f = 10 ** d;
-  return Math.round(x * f) / f;
+  return Math.round(x * f) / f + 0; // + 0 turns -0 into 0
 }
 
 /** A "nice" step (1, 2, 5 x 10^n) so that roughly `target` ticks fit in `range`. */

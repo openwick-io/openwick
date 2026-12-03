@@ -1,134 +1,635 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  darkTheme,
+  formatValue,
+  lightTheme,
+  pricePrecision,
+  type Candle,
+  type Chart,
+  type ChartLayout,
+  type Drawing,
+  type DrawingTool,
+} from '@openwick/chart';
+import type { IndicatorId } from '@openwick/indicators';
+import { BottomPanel } from './components/BottomPanel';
 import { ChartView } from './components/ChartView';
+import { IndicatorsDialog, SettingsDialog, StudySettingsDialog, TextDialog } from './components/Dialogs';
+import { DrawingToolbar } from './components/DrawingToolbar';
+import { Legend } from './components/Legend';
+import { DataWindow, ObjectTree, SidebarTabs, SignalsPanel, Watchlist } from './components/Sidebar';
+import { Toasts, useToasts } from './components/Toasts';
+import { TF_LABEL, TopBar } from './components/TopBar';
 import {
   TIMEFRAMES,
   TIMEFRAME_MS,
   createFallbackProvider,
   createPrimaryProvider,
-  type KlinesResult,
   type Timeframe,
 } from './data';
-import type { Candle } from '@openwick/chart';
+import {
+  HttpMarketplaceClient,
+  clearConnection,
+  createMarketplaceClient,
+  isEmbedded,
+  loadConnection,
+  saveConnection,
+  type MarketConnection,
+  type SignalEvent,
+} from './market';
+import { readJson, writeJson } from './lib/storage';
+import { setCrosshair } from './state/crosshair';
+import { History } from './state/history';
+import { useMarketData } from './state/useMarketData';
+import { useMarketplace } from './state/useMarketplace';
+import {
+  WORKSPACE_KEY,
+  applyUrlParams,
+  drawingsKey,
+  makeStudy,
+  sanitizeWorkspace,
+  type StudyConfig,
+  type Workspace,
+} from './state/workspace';
+import { buildIndicatorStudy, type ComputedStudy } from './studies/build';
 
-type State =
-  | { status: 'loading' }
-  | { status: 'ready'; candles: Candle[]; source: string; synthetic: boolean; note?: string }
-  | { status: 'error'; message: string };
+interface Snapshot {
+  drawings: Drawing[];
+  studies: StudyConfig[];
+}
 
-function initialParams() {
+function boot() {
   const q = new URLSearchParams(window.location.search);
-  const tf = q.get('tf') as Timeframe | null;
   return {
-    symbol: (q.get('symbol') ?? 'BTCUSDT').toUpperCase(),
-    timeframe: tf && TIMEFRAMES.includes(tf) ? tf : ('1h' as Timeframe),
+    ws: applyUrlParams(sanitizeWorkspace(readJson(WORKSPACE_KEY)), window.location.search),
     // ?demo=1 skips the network entirely (offline use, screenshots, tests).
     demo: q.get('demo') === '1',
+    mock: q.get('mockmarket') === '1',
+    embedded: isEmbedded(),
   };
 }
 
+function loadDrawings(symbol: string): Drawing[] {
+  const raw = readJson<unknown>(drawingsKey(symbol));
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (d): d is Drawing =>
+      typeof d === 'object' &&
+      d !== null &&
+      typeof (d as Drawing).id === 'string' &&
+      typeof (d as Drawing).type === 'string' &&
+      Array.isArray((d as Drawing).points) &&
+      (d as Drawing).points.every((p) => Number.isFinite(p?.time) && Number.isFinite(p?.price)),
+  );
+}
+
 export function App() {
-  const init = useMemo(initialParams, []);
-  const [symbol, setSymbol] = useState(init.symbol);
-  const [draft, setDraft] = useState(init.symbol);
-  const [timeframe, setTimeframe] = useState<Timeframe>(init.timeframe);
+  const init = useMemo(boot, []);
+  const [ws, setWs] = useState<Workspace>(init.ws);
+  const update = useCallback((patch: Partial<Workspace>) => setWs((w) => ({ ...w, ...patch })), []);
+  useEffect(() => writeJson(WORKSPACE_KEY, ws), [ws]);
+
+  const [chart, setChart] = useState<Chart | null>(null);
   const [forceDemo, setForceDemo] = useState(init.demo);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [state, setState] = useState<State>({ status: 'loading' });
+  const [layout, setLayout] = useState<ChartLayout | null>(null);
+  const [tool, setTool] = useState<DrawingTool>('crosshair');
+  const [drawings, setDrawings] = useState<Drawing[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [autoScale, setAutoScale] = useState(true);
+  const [dialog, setDialog] = useState<
+    | null
+    | { kind: 'indicators' }
+    | { kind: 'study'; id: string }
+    | { kind: 'settings'; market?: boolean }
+    | { kind: 'text'; id: string; text: string }
+  >(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [unseen, setUnseen] = useState(0);
+  const [hiddenMarket, setHiddenMarket] = useState<Record<string, boolean>>({});
+  const { toasts, push: toast, dismiss } = useToasts();
+
+  const history = useRef(new History<Snapshot>());
+  const [, setHistoryTick] = useState(0);
+  const wsRef = useRef(ws);
+  wsRef.current = ws;
+  const drawingsRef = useRef(drawings);
+  drawingsRef.current = drawings;
+
+  const data = useMarketData({ symbol: ws.symbol, timeframe: ws.timeframe, demo: forceDemo, chart });
+  const ready = data.state.status === 'ready';
+
+  // ---------------------------------------------------------------- chart settings
+  useEffect(() => {
+    document.documentElement.dataset.theme = ws.theme;
+    chart?.setTheme(ws.theme === 'light' ? lightTheme : darkTheme);
+  }, [chart, ws.theme]);
+  useEffect(() => chart?.setChartType(ws.chartType), [chart, ws.chartType]);
+  useEffect(() => chart?.setScaleMode(ws.scaleMode), [chart, ws.scaleMode]);
+  useEffect(() => chart?.setVolumeVisible(ws.showVolume), [chart, ws.showVolume]);
+  useEffect(() => chart?.setMagnet(ws.magnet), [chart, ws.magnet]);
+  useEffect(() => chart?.setDrawingsLocked(ws.drawingsLocked), [chart, ws.drawingsLocked]);
+  useEffect(() => chart?.setDrawingsHidden(ws.drawingsHidden), [chart, ws.drawingsHidden]);
+  useEffect(() => chart?.setTool(tool), [chart, tool]);
+  useEffect(
+    () => chart?.setWatermark(`${ws.symbol.replace(/USDT$/, '/USDT')} · ${TF_LABEL[ws.timeframe]}`),
+    [chart, ws.symbol, ws.timeframe],
+  );
+  useEffect(() => {
+    if (chart) chart.setPaneWeights(wsRef.current.paneWeights);
+  }, [chart]);
+
+  // ---------------------------------------------------------------- drawings per symbol
+  useEffect(() => {
+    if (!chart) return;
+    const list = loadDrawings(ws.symbol);
+    chart.setDrawings(list);
+    setDrawings(list);
+    history.current.clear();
+    setHistoryTick((t) => t + 1);
+  }, [chart, ws.symbol]);
+
+  const persistDrawings = useCallback((list: Drawing[]) => {
+    setDrawings(list);
+    writeJson(drawingsKey(wsRef.current.symbol), list);
+  }, []);
+
+  const pushHistory = useCallback(() => {
+    history.current.push({ drawings: drawingsRef.current, studies: wsRef.current.studies });
+    setHistoryTick((t) => t + 1);
+  }, []);
+
+  // ---------------------------------------------------------------- chart events
+  useEffect(() => {
+    if (!chart) return;
+    const offs = [
+      chart.on('crosshair', setCrosshair),
+      chart.on('layout', setLayout),
+      chart.on('selection', setSelected),
+      chart.on('tool', setTool),
+      chart.on('scale', (s) => setAutoScale(s.auto)),
+      chart.on('paneWeights', (w) => update({ paneWeights: w })),
+      chart.on('drawings', (list) => {
+        pushHistory();
+        persistDrawings(list);
+      }),
+      chart.on('textRequest', ({ id, text }) => setDialog({ kind: 'text', id, text })),
+    ];
+    return () => offs.forEach((off) => off());
+  }, [chart, update, pushHistory, persistDrawings]);
+
+  // ---------------------------------------------------------------- studies
+  const builtin = useMemo<ComputedStudy[]>(() => {
+    if (!ready) return [];
+    const candles = data.candlesRef.current;
+    return ws.studies.map((s) => buildIndicatorStudy(s, candles)).filter((s): s is ComputedStudy => s !== null);
+    // data.version: recompute on live ticks
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ws.studies, data.version, ready]);
+
+  const setStudies = useCallback(
+    (studies: StudyConfig[]) => {
+      pushHistory();
+      update({ studies });
+    },
+    [pushHistory, update],
+  );
+
+  // ---------------------------------------------------------------- marketplace
+  const [connection, setConnection] = useState<MarketConnection | null>(() => loadConnection());
+  const symbolRef = useRef(ws.symbol);
+  symbolRef.current = ws.symbol;
+  const forceDemoRef = useRef(forceDemo);
+  forceDemoRef.current = forceDemo;
+  const candlesRef = data.candlesRef;
+
+  const getCandles = useCallback(
+    async (symbol: string, interval: string, limit: number): Promise<Candle[]> => {
+      const tf = (TIMEFRAMES as readonly string[]).includes(interval)
+        ? (interval as Timeframe)
+        : wsRef.current.timeframe;
+      // Only the mock marketplace calls this. For the chart's own symbol it gets the chart's
+      // candles whatever the listing interval, so mock signals land on the bars you see.
+      if (symbol === symbolRef.current && candlesRef.current.length)
+        return candlesRef.current.slice(-limit);
+      const provider = forceDemoRef.current ? createFallbackProvider() : createPrimaryProvider();
+      return (await provider.getKlines({ symbol, timeframe: tf, limit: Math.min(limit, 1000) })).candles;
+    },
+    [candlesRef],
+  );
+
+  const client = useMemo(
+    () =>
+      createMarketplaceClient({
+        mock: init.mock,
+        embedded: init.embedded,
+        connection,
+        getCandles,
+      }),
+    [init.mock, init.embedded, connection, getCandles],
+  );
+
+  const onSignal = useCallback(
+    (s: SignalEvent) => {
+      if (wsRef.current.sidebarTab !== 'signals') setUnseen((n) => n + 1);
+      const tone = s.side === 'buy' ? 'up' : s.side === 'sell' ? 'down' : 'neutral';
+      toast({
+        tone,
+        title: (
+          <>
+            <b className={tone}>{s.side.toUpperCase()}</b> {s.symbol} @ {formatValue(s.price, pricePrecision(s.price))}
+          </>
+        ),
+        body: `${s.listing_title}${s.note ? ` · ${s.note}` : ''}`,
+        onClick: () => update({ symbol: s.symbol }),
+      });
+    },
+    [toast, update],
+  );
+
+  const market = useMarketplace({
+    client,
+    symbol: ws.symbol,
+    timeframe: ws.timeframe,
+    enabled: ws.marketOverlays,
+    candlesRef,
+    barCount: data.barCount,
+    dataVersion: data.version,
+    onSignal,
+  });
+
+  const marketStudies = useMemo(
+    () => market.studies.map((s) => (hiddenMarket[s.id] ? { ...s, visible: false, spec: { ...s.spec, visible: false } } : s)),
+    [market.studies, hiddenMarket],
+  );
+  const allStudies = useMemo(() => [...builtin, ...marketStudies], [builtin, marketStudies]);
 
   useEffect(() => {
-    const ctrl = new AbortController();
-    setState({ status: 'loading' });
-    const req = { symbol, timeframe, limit: 500, signal: ctrl.signal };
-    const demo = createFallbackProvider();
+    chart?.setStudies(allStudies.map((s) => s.spec));
+  }, [chart, allStudies]);
+  useEffect(() => {
+    chart?.setMarkers(market.markers);
+  }, [chart, market.markers]);
 
-    const run = async () => {
-      try {
-        if (forceDemo) {
-          const r = await demo.getKlines(req);
-          return ready(r);
-        }
-        const r = await createPrimaryProvider().getKlines(req);
-        if (r.candles.length === 0) throw new Error(`No data for ${symbol}`);
-        return ready(r);
-      } catch (e) {
-        if (ctrl.signal.aborted) return;
-        setState({ status: 'error', message: e instanceof Error ? e.message : String(e) });
-      }
-    };
-    const ready = (r: KlinesResult) =>
-      setState({ status: 'ready', candles: r.candles, source: r.source, synthetic: r.synthetic });
-    void run();
-    return () => ctrl.abort();
-  }, [symbol, timeframe, forceDemo, reloadKey]);
+  const connect = useCallback(async (c: MarketConnection): Promise<string | null> => {
+    try {
+      const test = new HttpMarketplaceClient({ siteUrl: c.siteUrl, token: c.token });
+      const user = await test.me();
+      if (!user) return 'The website rejected this token (401). Check that it is valid and has signals:read.';
+      saveConnection(c);
+      setConnection(c);
+      setDialog(null);
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : 'Could not reach the website.';
+    }
+  }, []);
+  const disconnect = useCallback(() => {
+    clearConnection();
+    setConnection(null);
+  }, []);
 
-  const submit = useCallback(
-    (e: FormEvent) => {
-      e.preventDefault();
-      const s = draft.trim().toUpperCase();
-      if (!/^[A-Z0-9]{2,20}$/.test(s)) return;
-      setForceDemo(init.demo);
-      if (s === symbol) setReloadKey((k) => k + 1);
-      setSymbol(s);
+  const siteUrl = client?.siteUrl ?? (init.embedded ? '' : 'https://openwick.io');
+  const loginUrl = client && client.mode === 'web' ? client.loginUrl('/app/') : null;
+  const browseUrl = client ? client.browseUrl() : `${siteUrl}/strategies`;
+
+  // ---------------------------------------------------------------- actions
+  const undo = useCallback(() => {
+    const snap = history.current.undo({ drawings: drawingsRef.current, studies: wsRef.current.studies });
+    if (!snap) return;
+    chart?.setDrawings(snap.drawings);
+    persistDrawings(snap.drawings);
+    update({ studies: snap.studies });
+    setHistoryTick((t) => t + 1);
+  }, [chart, persistDrawings, update]);
+  const redo = useCallback(() => {
+    const snap = history.current.redo({ drawings: drawingsRef.current, studies: wsRef.current.studies });
+    if (!snap) return;
+    chart?.setDrawings(snap.drawings);
+    persistDrawings(snap.drawings);
+    update({ studies: snap.studies });
+    setHistoryTick((t) => t + 1);
+  }, [chart, persistDrawings, update]);
+
+  const screenshot = useCallback(() => {
+    if (!chart) return;
+    const c = candlesRef.current[candlesRef.current.length - 1];
+    const prec = chart.getPrecision();
+    const sub = c
+      ? `O ${formatValue(c.open, prec)}  H ${formatValue(c.high, prec)}  L ${formatValue(c.low, prec)}  C ${formatValue(c.close, prec)}`
+      : '';
+    const canvas = chart.screenshot(`${ws.symbol} · ${TF_LABEL[ws.timeframe]}`, sub);
+    canvas?.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+      a.href = url;
+      a.download = `openwick-${ws.symbol}-${ws.timeframe}-${stamp}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast({ title: 'Snapshot saved', body: a.download });
+    }, 'image/png');
+  }, [chart, candlesRef, ws.symbol, ws.timeframe, toast]);
+
+  useEffect(() => {
+    const on = () => setFullscreen(document.fullscreenElement !== null);
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  }, []);
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void document.documentElement.requestFullscreen?.().catch(() => undefined);
+  }, []);
+
+  const addStudy = useCallback(
+    (id: IndicatorId) => {
+      setStudies([...wsRef.current.studies, makeStudy(id)]);
+      setDialog(null);
     },
-    [draft, symbol, init.demo],
+    [setStudies],
   );
+  const toggleStudy = useCallback(
+    (id: string) => {
+      if (id.startsWith('mk:')) {
+        setHiddenMarket((h) => ({ ...h, [id]: !h[id] }));
+        return;
+      }
+      setStudies(wsRef.current.studies.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s)));
+    },
+    [setStudies],
+  );
+  const removeStudy = useCallback(
+    (id: string) => {
+      if (id.startsWith('mk:')) {
+        const listing = id.split(':')[1] ?? '';
+        update({ marketOverlays: { ...wsRef.current.marketOverlays, [listing]: false } });
+        return;
+      }
+      setStudies(wsRef.current.studies.filter((s) => s.id !== id));
+    },
+    [setStudies, update],
+  );
+  const studySettings = useCallback((id: string) => setDialog({ kind: 'study', id }), []);
+
+  const setSymbol = useCallback((s: string) => update({ symbol: s }), [update]);
+
+  // ---------------------------------------------------------------- keyboard
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable))
+        return;
+      if (document.querySelector('.modal')) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if (e.altKey && !mod) {
+        const map: Record<string, DrawingTool> = { t: 'trend', h: 'hline', v: 'vline', f: 'fib', r: 'rect' };
+        const tl = map[e.key.toLowerCase()] ?? map[e.code.replace('Key', '').toLowerCase()];
+        if (tl) {
+          e.preventDefault();
+          setTool(tl);
+          return;
+        }
+      }
+      if (e.key === '/' && !mod) {
+        e.preventDefault();
+        setDialog({ kind: 'indicators' });
+        return;
+      }
+      if (!mod && !e.altKey && chart?.handleKey(e)) e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [chart, undo, redo]);
+
+  // ---------------------------------------------------------------- render
+  const lastClose = data.candlesRef.current[data.candlesRef.current.length - 1]?.close ?? 0;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const pricePrec = useMemo(() => pricePrecision(lastClose), [ws.symbol, ready, Math.round(Math.log10(lastClose || 1))]);
+  const studyDialog =
+    dialog?.kind === 'study' ? ws.studies.find((s) => s.id === dialog.id) : undefined;
+
+  const sidebar = (() => {
+    switch (ws.sidebarTab) {
+      case 'watchlist':
+        return (
+          <Watchlist
+            symbols={ws.watchlist}
+            current={ws.symbol}
+            demo={forceDemo}
+            onSelect={setSymbol}
+            onAdd={(s) => !ws.watchlist.includes(s) && update({ watchlist: [...ws.watchlist, s] })}
+            onRemove={(s) => update({ watchlist: ws.watchlist.filter((x) => x !== s) })}
+          />
+        );
+      case 'signals':
+        return (
+          <SignalsPanel
+            market={market.state}
+            mode={client?.mode ?? null}
+            feed={market.feed}
+            log={market.log}
+            enabled={ws.marketOverlays}
+            stream={market.stream}
+            browseUrl={browseUrl}
+            loginUrl={loginUrl}
+            symbol={ws.symbol}
+            onToggle={(id, on) => update({ marketOverlays: { ...ws.marketOverlays, [id]: on } })}
+            onConnect={() => setDialog({ kind: 'settings', market: true })}
+            onRetry={market.retry}
+            onSymbol={setSymbol}
+          />
+        );
+      case 'objects':
+        return (
+          <ObjectTree
+            drawings={drawings}
+            studies={allStudies}
+            selected={selected}
+            onSelectDrawing={(id) => chart?.select(id)}
+            onToggleDrawing={(id) => {
+              const d = drawings.find((x) => x.id === id);
+              if (d) chart?.updateDrawing(id, { hidden: !d.hidden });
+            }}
+            onRemoveDrawing={(id) => chart?.removeDrawing(id)}
+            onToggleStudy={toggleStudy}
+            onStudySettings={studySettings}
+            onRemoveStudy={removeStudy}
+          />
+        );
+      case 'data':
+        return (
+          <DataWindow
+            candlesRef={data.candlesRef}
+            version={data.version}
+            interval={TIMEFRAME_MS[ws.timeframe]}
+            studies={allStudies.filter((s) => s.visible)}
+            pricePrec={pricePrec}
+            symbol={ws.symbol}
+          />
+        );
+      default:
+        return null;
+    }
+  })();
 
   return (
     <div className="app">
-      <header className="toolbar">
-        <span className="brand">
-          <span className="brand-dot" aria-hidden /> openwick
-        </span>
-        <form onSubmit={submit} className="symbol-form">
-          <input
-            aria-label="Symbol"
-            className="symbol-input"
-            value={draft}
-            spellCheck={false}
-            autoCapitalize="characters"
-            onChange={(e) => setDraft(e.target.value)}
+      <TopBar
+        symbol={ws.symbol}
+        timeframe={ws.timeframe}
+        chartType={ws.chartType}
+        canUndo={history.current.canUndo}
+        canRedo={history.current.canRedo}
+        fullscreen={fullscreen}
+        market={market.state}
+        marketMode={client?.mode ?? null}
+        loginUrl={loginUrl}
+        siteUrl={siteUrl}
+        live={ready ? data.live : 'offline'}
+        onSymbol={setSymbol}
+        onTimeframe={(timeframe) => update({ timeframe })}
+        onChartType={(chartType) => update({ chartType })}
+        onIndicators={() => setDialog({ kind: 'indicators' })}
+        onUndo={undo}
+        onRedo={redo}
+        onScreenshot={screenshot}
+        onFullscreen={toggleFullscreen}
+        onSettings={() => setDialog({ kind: 'settings' })}
+        onConnect={() => setDialog({ kind: 'settings', market: true })}
+        onDisconnect={disconnect}
+      />
+      <div className="workspace">
+        <DrawingToolbar
+          tool={tool}
+          magnet={ws.magnet}
+          locked={ws.drawingsLocked}
+          hidden={ws.drawingsHidden}
+          onTool={setTool}
+          onMagnet={() => update({ magnet: !ws.magnet })}
+          onLock={() => update({ drawingsLocked: !ws.drawingsLocked })}
+          onHide={() => update({ drawingsHidden: !ws.drawingsHidden })}
+          onDeleteAll={() => chart?.removeAllDrawings()}
+        />
+        <div className="center">
+          <ChartView onReady={setChart}>
+            {ready && (
+              <Legend
+                layout={layout}
+                studies={allStudies}
+                candlesRef={data.candlesRef}
+                version={data.version}
+                symbol={ws.symbol}
+                tfLabel={TF_LABEL[ws.timeframe]}
+                source={data.state.status === 'ready' ? data.state.source : ''}
+                synthetic={data.state.status === 'ready' && data.state.synthetic}
+                pricePrec={pricePrec}
+                showVolume={ws.showVolume}
+                onToggle={toggleStudy}
+                onSettings={studySettings}
+                onRemove={removeStudy}
+              />
+            )}
+            {data.state.status === 'loading' && (
+              <div className="overlay">
+                <span className="spinner" />
+                Loading {ws.symbol}…
+              </div>
+            )}
+            {data.state.status === 'error' && (
+              <div className="overlay error" role="alert">
+                <p className="err-title">Could not load {ws.symbol}</p>
+                <p className="err-msg">{data.state.message}</p>
+                <div className="err-actions">
+                  <button type="button" className="btn" onClick={data.reload}>
+                    Retry
+                  </button>
+                  <button type="button" className="btn primary" onClick={() => setForceDemo(true)}>
+                    Use demo data
+                  </button>
+                </div>
+                <p className="hint">Demo data is synthetic and deterministic. It is not market data.</p>
+              </div>
+            )}
+          </ChartView>
+          <BottomPanel
+            open={ws.bottomOpen}
+            tab={ws.bottomTab}
+            signals={market.log}
+            connected={market.state.status === 'ready'}
+            scaleMode={ws.scaleMode}
+            autoScale={autoScale}
+            onTab={(bottomTab) => update({ bottomTab })}
+            onToggle={() => update({ bottomOpen: !ws.bottomOpen })}
+            onScaleMode={(scaleMode) => update({ scaleMode })}
+            onAuto={() => chart?.setAutoScale(true)}
+            onSymbol={setSymbol}
           />
-        </form>
-        <div className="tf" role="group" aria-label="Timeframe">
-          {TIMEFRAMES.map((tf) => (
-            <button
-              key={tf}
-              className={tf === timeframe ? 'tf-btn active' : 'tf-btn'}
-              aria-pressed={tf === timeframe}
-              onClick={() => setTimeframe(tf)}
-            >
-              {tf}
-            </button>
-          ))}
         </div>
-        <span className="spacer" />
-        {state.status === 'ready' && (
-          <span className={state.synthetic ? 'badge warn' : 'badge'}>{state.source}</span>
-        )}
-      </header>
+        {sidebar && <aside className="sidebar">{sidebar}</aside>}
+        <SidebarTabs
+          tab={ws.sidebarTab}
+          signalBadge={unseen}
+          onTab={(sidebarTab) => {
+            if (sidebarTab === 'signals') setUnseen(0);
+            update({ sidebarTab });
+          }}
+        />
+      </div>
 
-      <main className="stage">
-        {state.status === 'ready' && (
-          <ChartView candles={state.candles} intervalMs={TIMEFRAME_MS[timeframe]} />
-        )}
-        {state.status === 'loading' && <div className="overlay">Loading {symbol}…</div>}
-        {state.status === 'error' && (
-          <div className="overlay error" role="alert">
-            <p className="err-title">Could not load {symbol}</p>
-            <p className="err-msg">{state.message}</p>
-            <div className="err-actions">
-              <button onClick={() => setReloadKey((k) => k + 1)}>Retry</button>
-              <button className="primary" onClick={() => setForceDemo(true)}>
-                Use demo data
-              </button>
-            </div>
-            <p className="hint">Demo data is synthetic and deterministic. It is not market data.</p>
-          </div>
-        )}
-        {state.status === 'ready' && state.synthetic && (
-          <div className="corner-note">Synthetic demo data, not real prices</div>
-        )}
-      </main>
+      {dialog?.kind === 'indicators' && (
+        <IndicatorsDialog onAdd={addStudy} onClose={() => setDialog(null)} marketplaceUrl={browseUrl} />
+      )}
+      {studyDialog && (
+        <StudySettingsDialog
+          study={studyDialog}
+          onClose={() => setDialog(null)}
+          onSave={(s) => {
+            setStudies(ws.studies.map((x) => (x.id === s.id ? s : x)));
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === 'text' && (
+        <TextDialog
+          initial={dialog.text}
+          onClose={() => {
+            if (!dialog.text) chart?.removeDrawing(dialog.id);
+            setDialog(null);
+          }}
+          onSave={(text) => {
+            if (text.trim()) chart?.updateDrawing(dialog.id, { text: text.trim() });
+            else chart?.removeDrawing(dialog.id);
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === 'settings' && (
+        <SettingsDialog
+          theme={ws.theme}
+          showVolume={ws.showVolume}
+          embedded={init.embedded}
+          mock={init.mock}
+          connection={connection}
+          focusMarket={dialog.market === true}
+          onTheme={(theme) => update({ theme })}
+          onVolume={(showVolume) => update({ showVolume })}
+          onConnect={connect}
+          onDisconnect={disconnect}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>
   );
 }

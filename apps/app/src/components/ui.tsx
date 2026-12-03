@@ -1,0 +1,119 @@
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { Icon, type IconName } from './icons';
+
+/** Call `onClose` on a pointerdown outside `ref` or on Escape while `active`. */
+export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => void, active = true) {
+  const cb = useRef(onClose);
+  cb.current = onClose;
+  useEffect(() => {
+    if (!active) return;
+    const down = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) cb.current();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') cb.current();
+    };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('keydown', key);
+    };
+  }, [ref, active]);
+}
+
+export function IconButton({
+  icon,
+  label,
+  onClick,
+  active,
+  disabled,
+  className,
+  size,
+  children,
+  tipSide = 'bottom',
+}: {
+  icon: IconName;
+  label: string;
+  onClick?: () => void;
+  active?: boolean;
+  disabled?: boolean;
+  className?: string;
+  size?: number;
+  children?: ReactNode;
+  tipSide?: 'bottom' | 'right' | 'left' | 'top';
+}) {
+  return (
+    <button
+      type="button"
+      className={`icon-btn${active ? ' active' : ''}${className ? ` ${className}` : ''}`}
+      aria-label={label}
+      aria-pressed={active}
+      data-tip={label}
+      data-tip-side={tipSide}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Icon name={icon} size={size} />
+      {children}
+    </button>
+  );
+}
+
+export function Modal({
+  title,
+  onClose,
+  children,
+  width = 440,
+  footer,
+}: {
+  title: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+  width?: number;
+  footer?: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useDismiss(ref, onClose);
+  useEffect(() => {
+    const el = ref.current?.querySelector<HTMLElement>('input, select, button:not(.modal-close)');
+    el?.focus();
+  }, []);
+  return (
+    <div className="modal-backdrop">
+      <div ref={ref} className="modal" role="dialog" aria-modal="true" style={{ width }}>
+        <div className="modal-head">
+          <h2>{title}</h2>
+          <button type="button" className="modal-close icon-btn" aria-label="Close" onClick={onClose}>
+            <Icon name="close" />
+          </button>
+        </div>
+        <div className="modal-body">{children}</div>
+        {footer && <div className="modal-foot">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+export function Switch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className={`switch${checked ? ' on' : ''}`}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="switch-knob" />
+    </button>
+  );
+}
