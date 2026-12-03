@@ -291,6 +291,12 @@ export class Chart {
     this.invalidate();
   }
 
+  /** Re-measure and repaint text, e.g. after the web fonts used by the theme have loaded. */
+  refreshFonts(): void {
+    this.renderer.clearTextCache?.();
+    this.invalidate();
+  }
+
   setChartType(t: ChartType): void {
     this.chartType = t;
     this.invalidate();

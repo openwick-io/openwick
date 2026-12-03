@@ -85,5 +85,7 @@ export interface Renderer {
   render(scene: Scene): void;
   /** Width in CSS px of `text` in the chart font (used for axis sizing and hit boxes). */
   measureText(text: string): number;
+  /** Drop cached text metrics (call after web fonts finish loading). */
+  clearTextCache?(): void;
   destroy(): void;
 }

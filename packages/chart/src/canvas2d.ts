@@ -30,6 +30,10 @@ export class Canvas2DRenderer implements Renderer {
     this.canvas.height = Math.max(1, Math.round(height * dpr));
   }
 
+  clearTextCache(): void {
+    this.textWidths.clear();
+  }
+
   measureText(text: string): number {
     let w = this.textWidths.get(text);
     if (w === undefined) {
