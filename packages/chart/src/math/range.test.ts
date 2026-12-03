@@ -77,3 +77,20 @@ describe('detectInterval / nearestIndex / lowerBound', () => {
     expect(lowerBound(c, 100 * IV)).toBe(5);
   });
 });
+
+describe('series helpers', () => {
+  it('seriesExtent skips NaN and respects bounds', async () => {
+    const { seriesExtent, mergeExtent, padExtent, indexAtTime } = await import('./range');
+    const v = new Float64Array([NaN, 3, 1, NaN, 7, 100]);
+    expect(seriesExtent(v, 0, 5)).toEqual({ min: 1, max: 7 });
+    expect(seriesExtent(v, 0, 1)).toBeNull();
+    expect(mergeExtent(null, { min: 1, max: 2 })).toEqual({ min: 1, max: 2 });
+    expect(mergeExtent({ min: 0, max: 1 }, { min: 1, max: 2 })).toEqual({ min: 0, max: 2 });
+    expect(padExtent({ min: 0, max: 10 }, 0.1)).toEqual({ min: -1, max: 11 });
+    const cs = [0, 10, 20].map((time) => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 }));
+    expect(indexAtTime(cs, 15, 10)).toBe(1);
+    expect(indexAtTime(cs, 20, 10)).toBe(2);
+    expect(indexAtTime(cs, 35, 10)).toBe(-1);
+    expect(indexAtTime(cs, -1, 10)).toBe(-1);
+  });
+});

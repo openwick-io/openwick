@@ -86,3 +86,63 @@ export function nearestIndex(candles: readonly Candle[], t: number): number {
   const b = (candles[i] as Candle).time;
   return t - a <= b - t ? i - 1 : i;
 }
+
+/** Min/max of finite values in `values[start,end)` (NaN gaps ignored). Null when none. */
+export function seriesExtent(
+  values: ArrayLike<number>,
+  start: number,
+  end: number,
+): PriceRange | null {
+  let min = Infinity;
+  let max = -Infinity;
+  const e = Math.min(end, values.length);
+  for (let i = Math.max(0, start); i < e; i++) {
+    const v = values[i] as number;
+    if (v < min) min = v; // NaN comparisons are false, so gaps are skipped
+    if (v > max) max = v;
+  }
+  return Number.isFinite(min) && Number.isFinite(max) ? { min, max } : null;
+}
+
+/** Merge extents, ignoring nulls. */
+export function mergeExtent(a: PriceRange | null, b: PriceRange | null): PriceRange | null {
+  if (!a) return b;
+  if (!b) return a;
+  return { min: Math.min(a.min, b.min), max: Math.max(a.max, b.max) };
+}
+
+/** Pad an extent by a fraction of its span (or of its magnitude when flat). */
+export function padExtent(r: PriceRange, top: number, bottom = top): PriceRange {
+  if (r.max === r.min) {
+    const d = Math.abs(r.min) * 0.01 || 1;
+    return { min: r.min - d, max: r.max + d };
+  }
+  const span = r.max - r.min;
+  return { min: r.min - span * bottom, max: r.max + span * top };
+}
+
+/** Min low / max high over [start,end) without padding. Null if empty. */
+export function candleExtent(
+  candles: readonly Candle[],
+  range: IndexRange,
+  closeOnly = false,
+): PriceRange | null {
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = range.start; i < range.end; i++) {
+    const c = candles[i] as Candle;
+    const lo = closeOnly ? c.close : c.low;
+    const hi = closeOnly ? c.close : c.high;
+    if (lo < min) min = lo;
+    if (hi > max) max = hi;
+  }
+  return Number.isFinite(min) && Number.isFinite(max) ? { min, max } : null;
+}
+
+/** Index of the candle whose [time, time+interval) contains t, or -1. */
+export function indexAtTime(candles: readonly Candle[], t: number, interval: number): number {
+  const i = lowerBound(candles, t + 1) - 1;
+  if (i < 0) return -1;
+  const c = candles[i] as Candle;
+  return t < c.time + interval ? i : -1;
+}
