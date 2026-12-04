@@ -1,0 +1,25 @@
+[package]
+name = "openwick-core"
+description = "Openwick core: market data types and a Binance public klines client"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+
+# TLS backend only on native targets; on wasm32 reqwest uses the browser's fetch.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util"] }
+
+[lints]
+workspace = true

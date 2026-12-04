@@ -1,0 +1,65 @@
+import type { Candle } from '@openwick/chart';
+import { DataError, type DataProvider, type KlinesRequest, type KlinesResult } from './types';
+
+const BASE = 'https://api.binance.com/api/v3/klines';
+
+/**
+ * Parse Binance's kline array-of-arrays:
+ * [openTime, open, high, low, close, volume, closeTime, ...] with prices as strings.
+ */
+export function parseBinanceKlines(raw: unknown): Candle[] {
+  if (!Array.isArray(raw)) throw new DataError('Unexpected response from Binance');
+  const out: Candle[] = [];
+  for (const row of raw) {
+    if (!Array.isArray(row) || row.length < 6) throw new DataError('Malformed kline row');
+    const c: Candle = {
+      time: Number(row[0]),
+      open: Number(row[1]),
+      high: Number(row[2]),
+      low: Number(row[3]),
+      close: Number(row[4]),
+      volume: Number(row[5]),
+    };
+    if (Object.values(c).some((v) => !Number.isFinite(v))) throw new DataError('Non-numeric kline');
+    out.push(c);
+  }
+  return out;
+}
+
+/** Public, key-less Binance spot klines fetched straight from the browser. */
+export class BinanceRestProvider implements DataProvider {
+  readonly id = 'binance-rest';
+  readonly label = 'Binance (public REST)';
+
+  async getKlines({
+    symbol,
+    timeframe,
+    limit = 500,
+    signal,
+  }: KlinesRequest): Promise<KlinesResult> {
+    const url = `${BASE}?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&limit=${limit}`;
+    let res: Response;
+    try {
+      res = await fetch(url, { signal });
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      // fetch() rejects on network failure and on CORS blocks alike, without telling which.
+      throw new DataError('Could not reach Binance (network error or blocked by CORS)', e);
+    }
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const body = (await res.json()) as { msg?: string };
+        if (body.msg) detail = `: ${body.msg}`;
+      } catch {
+        /* ignore */
+      }
+      throw new DataError(`Binance returned HTTP ${res.status}${detail}`);
+    }
+    return {
+      candles: parseBinanceKlines(await res.json()),
+      source: this.label,
+      synthetic: false,
+    };
+  }
+}

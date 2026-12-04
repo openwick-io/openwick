@@ -1,0 +1,40 @@
+mod script;
+
+use openwick_core::{binance::BinanceClient, Candle, CoreError, Interval};
+use openwick_script::{RunInput, RunResult};
+
+/// Example command: fetch klines through `openwick-core`.
+///
+/// Called from the UI as `invoke('fetch_klines', { symbol, interval, limit })` (see
+/// `apps/app/src/data/tauri.ts`). Network access happens in Rust, so the webview needs no CORS
+/// exceptions or HTTP permissions.
+#[tauri::command]
+async fn fetch_klines(
+    symbol: String,
+    interval: String,
+    limit: Option<u32>,
+) -> Result<Vec<Candle>, CoreError> {
+    let interval: Interval = interval.parse()?;
+    BinanceClient::new()
+        .klines(&symbol, interval, limit.unwrap_or(500))
+        .await
+}
+
+/// Runs an Openwick script natively (`invoke('run_script', { source, input })`, see
+/// `apps/app/src/scripts/runtime.ts`). The interpreter runs on a blocking thread so the UI and the async runtime
+/// never wait for it. Script problems are returned inside `RunResult::error`, never as a command error.
+#[tauri::command]
+async fn run_script(source: String, input: RunInput) -> RunResult {
+    let bars = input.bars.len();
+    tauri::async_runtime::spawn_blocking(move || script::run_script_sync(&source, &input))
+        .await
+        .unwrap_or_else(|_| script::engine_stopped(bars))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![fetch_klines, run_script])
+        .run(tauri::generate_context!())
+        .expect("error while running Openwick");
+}

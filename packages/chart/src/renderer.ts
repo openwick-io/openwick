@@ -1,0 +1,91 @@
+import type { Candle, ChartType, IndexRange, Marker, StudySpec, Tick } from './types';
+import type { LinearScale } from './math/scale';
+import type { YScale } from './math/price-scale';
+import type { Theme } from './theme';
+import type { DrawingGeom } from './drawings';
+
+/** Pixel rectangle in CSS pixels. */
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A label on the price axis (last price, last indicator value, crosshair price). */
+export interface AxisTag {
+  y: number;
+  text: string;
+  bg: string;
+  fg: string;
+  /** Optional second line (bar countdown). */
+  sub?: string;
+}
+
+export interface PaneScene {
+  id: string;
+  main: boolean;
+  /** Plot area of the pane (excludes the price axis). */
+  rect: Rect;
+  yScale: YScale;
+  ticks: Tick[];
+  /** Visible studies drawn in this pane, in order. */
+  studies: StudySpec[];
+  tags: AxisTag[];
+  crosshairTag: AxisTag | null;
+}
+
+export interface MarkerGeom {
+  marker: Marker;
+  x: number;
+  y: number;
+  hovered: boolean;
+  stopY: number | null;
+  targetY: number | null;
+  entryY: number;
+}
+
+/**
+ * Everything a backend needs to paint one frame. All geometry is resolved by the chart core
+ * (scales, ticks, visible slice, drawing/marker pixel positions) so a backend only draws. This is
+ * the seam for a future WebGL renderer: implement `Renderer` and pass it to `Chart`.
+ */
+export interface Scene {
+  /** Canvas size in CSS pixels. */
+  width: number;
+  height: number;
+  theme: Theme;
+  /** x where the price axis starts (= right edge of every plot). */
+  axisX: number;
+  timeAxis: Rect;
+  xScale: LinearScale;
+  timeTicks: Tick[];
+  /** Candles as displayed (Heikin-Ashi transformed when that chart type is active). */
+  candles: readonly Candle[];
+  visible: IndexRange;
+  /** Full candle duration in ms. */
+  interval: number;
+  chartType: ChartType;
+  /** Volume overlay scale in the main pane (null = hidden). */
+  volume: YScale | null;
+  panes: PaneScene[];
+  lastPriceLine: { y: number; color: string } | null;
+  crosshair: { x: number; y: number | null; timeLabel: string; lines: boolean } | null;
+  drawings: DrawingGeom[];
+  /** Drawing being created / transient measure, drawn on top. */
+  markers: MarkerGeom[];
+  watermark: string;
+  /** Price precision (decimals) of the main series. */
+  precision: number;
+}
+
+export interface Renderer {
+  /** Called when the CSS size or devicePixelRatio changes. */
+  resize(width: number, height: number, dpr: number): void;
+  render(scene: Scene): void;
+  /** Width in CSS px of `text` in the chart font (used for axis sizing and hit boxes). */
+  measureText(text: string): number;
+  /** Drop cached text metrics (call after web fonts finish loading). */
+  clearTextCache?(): void;
+  destroy(): void;
+}

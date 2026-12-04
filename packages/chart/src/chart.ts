@@ -1,0 +1,1341 @@
+import type {
+  Anchor,
+  Candle,
+  ChartLayout,
+  ChartType,
+  CrosshairInfo,
+  Drawing,
+  DrawingTool,
+  DrawingType,
+  Marker,
+  PaneLayout,
+  PriceRange,
+  StudySpec,
+  TimeRange,
+} from './types';
+import { darkTheme, type Theme } from './theme';
+import { Canvas2DRenderer } from './canvas2d';
+import type { AxisTag, MarkerGeom, PaneScene, Rect, Renderer, Scene } from './renderer';
+import { LinearScale, clampRange, panRange, zoomRange } from './math/scale';
+import {
+  candleExtent,
+  detectInterval,
+  indexAtTime,
+  mergeExtent,
+  nearestIndex,
+  seriesExtent,
+  visibleRange,
+} from './math/range';
+import {
+  PriceScale,
+  formatPercent,
+  priceScaleTicks,
+  scaleRangeAround,
+  toScaleSpace,
+  type ScaleMode,
+} from './math/price-scale';
+import { formatCrosshairTime, timeTicks } from './math/time-ticks';
+import { formatCompact, formatCountdown, formatValue, pricePrecision } from './math/format';
+import { heikinAshi, heikinAshiBar } from './math/heikin-ashi';
+import type { Pt } from './math/geometry';
+import {
+  ANCHOR_COUNT,
+  hitTestDrawing,
+  newDrawingId,
+  resolveDrawing,
+  type DrawingGeom,
+  type DrawingHit,
+} from './drawings';
+import { attachInput, type PointerInfo } from './input';
+
+export interface ChartOptions {
+  theme?: Partial<Theme>;
+  /** Provide a custom backend (e.g. a future WebGL renderer). Defaults to Canvas2D. */
+  renderer?: Renderer;
+  /** Height of the time axis in CSS px. */
+  timeAxisHeight?: number;
+}
+
+export interface ChartEvents {
+  crosshair: CrosshairInfo;
+  layout: ChartLayout;
+  /** Committed drawing changes (create, move end, delete). Not emitted for `setDrawings`. */
+  drawings: Drawing[];
+  selection: string | null;
+  /** The chart changed the active tool itself (e.g. back to crosshair after placing). */
+  tool: DrawingTool;
+  /** A text drawing needs its text (new or double-clicked). */
+  textRequest: { id: string; text: string };
+  paneWeights: Record<string, number>;
+  scale: { mode: ScaleMode; auto: boolean };
+  markerHover: Marker | null;
+}
+
+type Listener<K extends keyof ChartEvents> = (v: ChartEvents[K]) => void;
+
+/** Bars of empty space kept to the right of the newest candle by `fitContent`. */
+const RIGHT_PADDING_BARS = 8;
+const DEFAULT_VISIBLE_BARS = 150;
+const MIN_VISIBLE_BARS = 5;
+const MIN_PANE_H = 48;
+const MAIN_PANE_WEIGHT = 3;
+const DIVIDER_HIT = 4;
+const DEFAULT_DRAWING_COLOR = '#5d9cff';
+const MAIN = 'price';
+
+interface PaneState {
+  auto: boolean;
+  /** Last domain in scale space (kept so switching to manual starts from what is visible). */
+  t0: number;
+  t1: number;
+}
+
+type Drag =
+  | { kind: 'pan'; lastX: number; lastY: number; paneId: string }
+  | { kind: 'priceAxis'; paneId: string; lastY: number }
+  | { kind: 'timeAxis'; lastX: number }
+  | { kind: 'divider'; upper: string; lower: string; lastY: number }
+  | { kind: 'handle'; id: string; index: number; before: Drawing }
+  | { kind: 'move'; id: string; x0: number; y0: number; origPx: Pt[]; before: Drawing }
+  | { kind: 'create'; x0: number; y0: number };
+
+const isDrawingTool = (t: DrawingTool): t is DrawingType => t !== 'cursor' && t !== 'crosshair';
+
+/**
+ * Framework-agnostic chart controller. Owns the DOM canvas, view state (visible time window,
+ * panes, price scales), drawings, input and the rAF render loop. Rendering is demand-driven: any
+ * state change calls `invalidate()`, which schedules at most one frame.
+ */
+export class Chart {
+  private readonly container: HTMLElement;
+  private readonly renderer: Renderer;
+  private readonly canvas: HTMLCanvasElement | null;
+  private theme: Theme;
+  private readonly axisH: number;
+  private axisW = 64;
+
+  private candles: Candle[] = [];
+  private ha: Candle[] | null = null;
+  private interval = 60_000;
+  private view: TimeRange = { from: 0, to: 1 };
+  private width = 0;
+  private height = 0;
+  private dpr = 1;
+  private pointer: PointerInfo | null = null;
+
+  private chartType: ChartType = 'candles';
+  private scaleMode: ScaleMode = 'linear';
+  private showVolume = true;
+  private precisionOverride: number | null = null;
+  private watermark = '';
+  private studies: StudySpec[] = [];
+  private markers: Marker[] = [];
+  private paneWeights = new Map<string, number>();
+  private paneStates = new Map<string, PaneState>();
+
+  private drawings: Drawing[] = [];
+  private tool: DrawingTool = 'crosshair';
+  private magnet = false;
+  private stayInDrawing = true;
+  private locked = false;
+  private drawingsHidden = false;
+  private selectedId: string | null = null;
+  private hoveredId: string | null = null;
+  private hoveredMarker: string | null = null;
+  private creating: Drawing | null = null;
+  private measureDrawing: Drawing | null = null;
+  private drag: Drag | null = null;
+  private drawingColor = DEFAULT_DRAWING_COLOR;
+
+  private scene: Scene | null = null;
+  private lastLayoutKey = '';
+  private lastCrosshairKey = '';
+  private readonly listeners = new Map<keyof ChartEvents, Set<(v: never) => void>>();
+
+  private raf = 0;
+  private dirty = false;
+  private destroyed = false;
+  private readonly resizeObserver: ResizeObserver;
+  private readonly detachInput: () => void;
+  private readonly clock: ReturnType<typeof setInterval>;
+
+  constructor(container: HTMLElement, options: ChartOptions = {}) {
+    this.container = container;
+    this.theme = { ...darkTheme, ...options.theme };
+    this.axisH = options.timeAxisHeight ?? 28;
+    this.renderer = options.renderer ?? new Canvas2DRenderer();
+    this.canvas = (this.renderer as { canvas?: HTMLCanvasElement }).canvas ?? null;
+    const el = this.canvas;
+    if (el) {
+      container.appendChild(el);
+      el.style.touchAction = 'none';
+      el.style.outline = 'none';
+      el.tabIndex = 0;
+      el.setAttribute('aria-label', 'Price chart');
+    }
+    this.resizeObserver = new ResizeObserver(() => this.measure());
+    this.resizeObserver.observe(container);
+    this.detachInput = attachInput(el ?? container, {
+      onDown: (p) => this.onDown(p),
+      onMove: (p, pressed) => this.onMove(p, pressed),
+      onUp: (p) => this.onUp(p),
+      onCancel: () => this.cancelGesture(),
+      onLeave: () => {
+        this.pointer = null;
+        this.setHoveredMarker(null);
+        this.emitCrosshair();
+        this.invalidate();
+      },
+      onZoom: (factor, anchorX) => this.zoomAt(factor, anchorX),
+      onScroll: (dx) => this.panBy(dx),
+      onDblClick: (p) => this.onDblClick(p),
+      onKey: (e) => {
+        if (this.handleKey(e)) e.preventDefault();
+      },
+    });
+    // Re-render once a second while live so the bar countdown ticks.
+    this.clock = setInterval(() => {
+      if (this.countdownText()) this.invalidate();
+    }, 1000);
+    this.updateCursor();
+    this.measure();
+  }
+
+  // ---------------------------------------------------------------- events
+
+  on<K extends keyof ChartEvents>(event: K, fn: Listener<K>): () => void {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(fn as (v: never) => void);
+    return () => set.delete(fn as (v: never) => void);
+  }
+
+  private emit<K extends keyof ChartEvents>(event: K, value: ChartEvents[K]): void {
+    const set = this.listeners.get(event);
+    if (!set) return;
+    for (const fn of set) (fn as Listener<K>)(value);
+  }
+
+  // ---------------------------------------------------------------- data
+
+  /** Replace the dataset (must be sorted ascending by time) and fit it to the view. */
+  setData(candles: readonly Candle[], intervalMs?: number): void {
+    this.candles = candles.slice();
+    this.ha = null;
+    this.interval = intervalMs && intervalMs > 0 ? intervalMs : detectInterval(candles) || 60_000;
+    this.creating = null;
+    this.measureDrawing = null;
+    this.fitContent();
+    this.emitCrosshair();
+  }
+
+  /**
+   * Live update: replaces the last bar when `c.time` equals its time, appends when newer. When
+   * the newest bar is in view the window follows new bars.
+   */
+  update(c: Candle): void {
+    const n = this.candles.length;
+    const last = this.candles[n - 1];
+    if (!last) {
+      this.setData([c], this.interval);
+      return;
+    }
+    if (c.time < last.time) return;
+    if (c.time === last.time) {
+      this.candles[n - 1] = c;
+      if (this.ha) {
+        const prev = n >= 2 ? (this.ha[n - 2] as Candle) : null;
+        this.ha[n - 1] = heikinAshiBar(c, prev);
+      }
+    } else {
+      const following = this.view.to >= last.time + this.interval * 0.5;
+      this.candles.push(c);
+      if (this.ha) this.ha.push(heikinAshiBar(c, this.ha[n - 1] ?? null));
+      if (following) {
+        const dt = c.time - last.time;
+        this.view = { from: this.view.from + dt, to: this.view.to + dt };
+      }
+    }
+    if (!this.pointer) this.emitCrosshair();
+    this.invalidate();
+  }
+
+  getCandles(): readonly Candle[] {
+    return this.candles;
+  }
+
+  /** Show the most recent bars with some empty space on the right. */
+  fitContent(): void {
+    const n = this.candles.length;
+    if (n === 0) {
+      this.view = { from: 0, to: this.interval * DEFAULT_VISIBLE_BARS };
+    } else {
+      const last = (this.candles[n - 1] as Candle).time + this.interval;
+      const bars = Math.min(n, DEFAULT_VISIBLE_BARS);
+      const first = (this.candles[n - bars] as Candle).time;
+      this.view = { from: first, to: last + RIGHT_PADDING_BARS * this.interval };
+    }
+    this.invalidate();
+  }
+
+  getVisibleTimeRange(): TimeRange {
+    return { ...this.view };
+  }
+
+  // ---------------------------------------------------------------- appearance
+
+  setTheme(theme: Partial<Theme>): void {
+    this.theme = { ...darkTheme, ...theme };
+    this.invalidate();
+  }
+
+  /** Re-measure and repaint text, e.g. after the web fonts used by the theme have loaded. */
+  refreshFonts(): void {
+    this.renderer.clearTextCache?.();
+    this.invalidate();
+  }
+
+  setChartType(t: ChartType): void {
+    this.chartType = t;
+    this.invalidate();
+  }
+
+  setScaleMode(mode: ScaleMode): void {
+    this.scaleMode = mode;
+    this.paneState(MAIN).auto = true;
+    this.emit('scale', { mode, auto: true });
+    this.invalidate();
+  }
+
+  setAutoScale(auto: boolean, paneId = MAIN): void {
+    this.paneState(paneId).auto = auto;
+    if (paneId === MAIN) this.emit('scale', { mode: this.scaleMode, auto });
+    this.invalidate();
+  }
+
+  setVolumeVisible(v: boolean): void {
+    this.showVolume = v;
+    this.invalidate();
+  }
+
+  /** Fixed price decimals, or null to derive from the price magnitude. */
+  setPrecision(decimals: number | null): void {
+    this.precisionOverride = decimals;
+    this.invalidate();
+  }
+
+  getPrecision(): number {
+    if (this.precisionOverride !== null) return this.precisionOverride;
+    const last = this.candles[this.candles.length - 1];
+    return pricePrecision(last ? last.close : 0);
+  }
+
+  setWatermark(text: string): void {
+    this.watermark = text;
+    this.invalidate();
+  }
+
+  setStudies(studies: StudySpec[]): void {
+    this.studies = studies;
+    for (const s of studies) {
+      if (s.pane === 'own' && !this.paneWeights.has(s.id)) this.paneWeights.set(s.id, 1);
+    }
+    this.invalidate();
+  }
+
+  setMarkers(markers: Marker[]): void {
+    this.markers = markers;
+    this.invalidate();
+  }
+
+  getPaneWeights(): Record<string, number> {
+    return Object.fromEntries(this.paneWeights);
+  }
+
+  setPaneWeights(w: Record<string, number>): void {
+    for (const [k, v] of Object.entries(w))
+      if (v > 0 && Number.isFinite(v)) this.paneWeights.set(k, v);
+    this.invalidate();
+  }
+
+  // ---------------------------------------------------------------- drawings
+
+  setTool(tool: DrawingTool): void {
+    this.tool = tool;
+    this.creating = null;
+    this.updateCursor();
+    this.invalidate();
+  }
+
+  getTool(): DrawingTool {
+    return this.tool;
+  }
+
+  setMagnet(on: boolean): void {
+    this.magnet = on;
+  }
+
+  /**
+   * Keep the drawing tool active after a drawing is finished (default), so several lines can be drawn in a row.
+   * Off: return to the crosshair after each drawing. Escape always leaves the tool. Measure is always one-shot.
+   */
+  setStayInDrawingMode(on: boolean): void {
+    this.stayInDrawing = on;
+  }
+
+  setDrawingsLocked(on: boolean): void {
+    this.locked = on;
+  }
+
+  setDrawingsHidden(on: boolean): void {
+    this.drawingsHidden = on;
+    if (on) this.select(null);
+    this.invalidate();
+  }
+
+  setDrawingColor(color: string): void {
+    this.drawingColor = color;
+  }
+
+  /** Replace all drawings (e.g. loaded for a symbol, undo/redo). Does not emit `drawings`. */
+  setDrawings(list: Drawing[]): void {
+    this.drawings = list.map((d) => ({ ...d, points: d.points.map((p) => ({ ...p })) }));
+    if (this.selectedId && !this.drawings.some((d) => d.id === this.selectedId)) this.select(null);
+    this.invalidate();
+  }
+
+  getDrawings(): Drawing[] {
+    return this.drawings.slice();
+  }
+
+  updateDrawing(id: string, patch: Partial<Omit<Drawing, 'id' | 'type'>>): void {
+    const i = this.drawings.findIndex((d) => d.id === id);
+    if (i < 0) return;
+    this.drawings[i] = { ...(this.drawings[i] as Drawing), ...patch };
+    this.commitDrawings();
+  }
+
+  removeDrawing(id: string): void {
+    const before = this.drawings.length;
+    this.drawings = this.drawings.filter((d) => d.id !== id);
+    if (this.selectedId === id) this.select(null);
+    if (this.drawings.length !== before) this.commitDrawings();
+  }
+
+  removeAllDrawings(): void {
+    this.select(null);
+    this.measureDrawing = null;
+    this.creating = null;
+    if (this.drawings.length === 0) return this.invalidate();
+    this.drawings = [];
+    this.commitDrawings();
+  }
+
+  select(id: string | null): void {
+    if (this.selectedId === id) return;
+    this.selectedId = id;
+    this.emit('selection', id);
+    this.invalidate();
+  }
+
+  getSelected(): string | null {
+    return this.selectedId;
+  }
+
+  private commitDrawings(): void {
+    this.emit('drawings', this.getDrawings());
+    this.invalidate();
+  }
+
+  // ---------------------------------------------------------------- misc
+
+  /**
+   * Keyboard shortcuts (also callable by the host for global key handling). Arrows pan, +/-
+   * and up/down zoom, Del removes the selected drawing, Esc cancels. Returns true if handled.
+   */
+  handleKey(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>): boolean {
+    const w = this.plotWidth();
+    switch (e.key) {
+      case 'ArrowLeft':
+        this.panBy(w * 0.08);
+        return true;
+      case 'ArrowRight':
+        this.panBy(-w * 0.08);
+        return true;
+      case 'ArrowUp':
+      case '+':
+      case '=':
+        this.zoomAt(1.2, w);
+        return true;
+      case 'ArrowDown':
+      case '-':
+      case '_':
+        this.zoomAt(1 / 1.2, w);
+        return true;
+      case 'Delete':
+      case 'Backspace':
+        if (this.selectedId) {
+          this.removeDrawing(this.selectedId);
+          return true;
+        }
+        return false;
+      case 'Escape':
+        if (this.creating) {
+          this.creating = null;
+        } else if (this.measureDrawing) {
+          this.measureDrawing = null;
+        } else if (this.selectedId) {
+          this.select(null);
+        } else if (isDrawingTool(this.tool)) {
+          this.setToolInternal('crosshair');
+        } else return false;
+        this.invalidate();
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /** Focus the canvas so keyboard shortcuts reach the chart. */
+  focus(): void {
+    this.canvas?.focus({ preventScroll: true });
+  }
+
+  /**
+   * Render the current frame into a new canvas with an optional title band on top (symbol,
+   * interval, OHLC...). Returns null for backends without a canvas.
+   */
+  screenshot(title?: string, subtitle?: string): HTMLCanvasElement | null {
+    if (!this.canvas || this.width <= 0) return null;
+    this.renderer.render(this.buildScene());
+    const dpr = this.dpr;
+    const band = title ? 40 : 0;
+    const out = document.createElement('canvas');
+    out.width = Math.round(this.width * dpr);
+    out.height = Math.round((this.height + band) * dpr);
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = this.theme.background;
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(this.canvas, 0, Math.round(band * dpr));
+    if (title) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = this.theme.text;
+      ctx.font = `600 14px ${this.theme.fontFamily}`;
+      ctx.fillText(title, 12, band / 2);
+      const tw = ctx.measureText(title).width;
+      if (subtitle) {
+        ctx.font = `12px ${this.theme.fontFamily}`;
+        ctx.fillStyle = this.theme.textMuted;
+        ctx.fillText(subtitle, 24 + tw, band / 2);
+      }
+      ctx.textAlign = 'right';
+      ctx.font = `600 12px ${this.theme.fontFamily}`;
+      ctx.fillStyle = this.theme.accent;
+      ctx.fillText('openwick', this.width - 12, band / 2);
+      ctx.fillStyle = this.theme.axisBorder;
+      ctx.fillRect(0, band - 1, this.width, 1);
+    }
+    this.invalidate();
+    return out;
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    cancelAnimationFrame(this.raf);
+    clearInterval(this.clock);
+    this.resizeObserver.disconnect();
+    this.detachInput();
+    this.renderer.destroy();
+    this.listeners.clear();
+  }
+
+  // ---------------------------------------------------------------- layout & view
+
+  private plotWidth(): number {
+    return Math.max(1, this.width - this.axisW);
+  }
+
+  private measure(): void {
+    const w = Math.floor(this.container.clientWidth);
+    const h = Math.floor(this.container.clientHeight);
+    const dpr = window.devicePixelRatio || 1;
+    if (w === this.width && h === this.height && dpr === this.dpr) return;
+    this.width = w;
+    this.height = h;
+    this.dpr = dpr;
+    this.renderer.resize(Math.max(1, w), Math.max(1, h), dpr);
+    this.invalidate();
+  }
+
+  private clampView(from: number, to: number): TimeRange {
+    const n = this.candles.length;
+    const dataStart = n ? (this.candles[0] as Candle).time : 0;
+    const dataEnd = n ? (this.candles[n - 1] as Candle).time + this.interval : this.interval;
+    const [f, t] = clampRange(from, to, {
+      minSpan: this.interval * MIN_VISIBLE_BARS,
+      maxSpan: Math.max((dataEnd - dataStart) * 1.5, this.interval * 60),
+      dataStart,
+      dataEnd,
+    });
+    return { from: f, to: t };
+  }
+
+  private panBy(dxPx: number): void {
+    const span = this.view.to - this.view.from;
+    const dt = -(dxPx / this.plotWidth()) * span;
+    const [f, t] = panRange(this.view.from, this.view.to, dt);
+    this.view = this.clampView(f, t);
+    this.emitCrosshair();
+    this.invalidate();
+  }
+
+  private zoomAt(factor: number, anchorX: number): void {
+    const anchor = this.view.from + (anchorX / this.plotWidth()) * (this.view.to - this.view.from);
+    const [f, t] = zoomRange(this.view.from, this.view.to, anchor, factor);
+    this.view = this.clampView(f, t);
+    this.invalidate();
+  }
+
+  private paneState(id: string): PaneState {
+    let s = this.paneStates.get(id);
+    if (!s) {
+      s = { auto: true, t0: 0, t1: 1 };
+      this.paneStates.set(id, s);
+    }
+    return s;
+  }
+
+  private paneIds(): string[] {
+    return [MAIN, ...this.studies.filter((s) => s.pane === 'own').map((s) => s.id)];
+  }
+
+  /** Vertical layout of panes (top/height in CSS px). */
+  private layoutPanes(): PaneLayout[] {
+    const ids = this.paneIds();
+    const avail = Math.max(1, this.height - this.axisH);
+    const weights = ids.map(
+      (id) => this.paneWeights.get(id) ?? (id === MAIN ? MAIN_PANE_WEIGHT : 1),
+    );
+    const total = weights.reduce((a, b) => a + b, 0) || 1;
+    let heights = weights.map((w) => (w / total) * avail);
+    // enforce a minimum height by taking from the main pane
+    const minH = Math.min(MIN_PANE_H, avail / ids.length);
+    heights = heights.map((h) => Math.max(h, minH));
+    const over = heights.reduce((a, b) => a + b, 0) - avail;
+    if (over > 0 && heights[0] !== undefined) heights[0] = Math.max(minH, heights[0] - over);
+    const out: PaneLayout[] = [];
+    let top = 0;
+    ids.forEach((id, i) => {
+      const h = Math.round(i === ids.length - 1 ? avail - top : (heights[i] as number));
+      out.push({ id, top, height: Math.max(1, h) });
+      top += h;
+    });
+    return out;
+  }
+
+  private displayCandles(): Candle[] {
+    if (this.chartType !== 'heikin-ashi') return this.candles;
+    if (!this.ha || this.ha.length !== this.candles.length) this.ha = heikinAshi(this.candles);
+    return this.ha;
+  }
+
+  // ---------------------------------------------------------------- rendering
+
+  private invalidate(): void {
+    this.dirty = true;
+    if (this.raf || this.destroyed) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0;
+      if (this.destroyed || !this.dirty) return;
+      this.dirty = false;
+      if (this.width > 0 && this.height > 0) {
+        const scene = this.buildScene();
+        this.renderer.render(scene);
+        this.emitLayout(scene);
+      }
+    });
+  }
+
+  private emitLayout(s: Scene): void {
+    const layout: ChartLayout = {
+      width: s.width,
+      height: s.height,
+      plotWidth: s.axisX,
+      axisWidth: s.width - s.axisX,
+      timeAxisHeight: s.timeAxis.h,
+      panes: s.panes.map((p) => ({ id: p.id, top: p.rect.y, height: p.rect.h })),
+    };
+    const key = JSON.stringify(layout);
+    if (key === this.lastLayoutKey) return;
+    this.lastLayoutKey = key;
+    this.emit('layout', layout);
+  }
+
+  private countdownText(): string | undefined {
+    const last = this.candles[this.candles.length - 1];
+    if (!last) return undefined;
+    const remaining = last.time + this.interval - Date.now();
+    if (remaining <= 0 || remaining > this.interval) return undefined;
+    return formatCountdown(remaining);
+  }
+
+  private buildScene(): Scene {
+    const t = this.theme;
+    const { from, to } = this.view;
+    const candles = this.displayCandles();
+    const raw = this.candles;
+    const visible = visibleRange(candles, from, to, this.interval);
+    const precision = this.getPrecision();
+    const layouts = this.layoutPanes();
+    const measureText = (s: string) => this.renderer.measureText(s);
+
+    // --- y scales, ticks and axis tags per pane (independent of plot width)
+    const panes: PaneScene[] = [];
+    let volume: PriceScale | null = null;
+    let maxLabel = 0;
+    for (const L of layouts) {
+      const rect: Rect = { x: 0, y: L.top, w: 0, h: L.height };
+      const main = L.id === MAIN;
+      const st = this.paneState(L.id);
+      const studies = main
+        ? this.studies.filter((s) => s.pane === 'price' && s.visible)
+        : this.studies.filter((s) => s.id === L.id && s.visible);
+      const own = main ? undefined : this.studies.find((s) => s.id === L.id);
+      const mode: ScaleMode = main ? this.scaleMode : 'linear';
+      const bottomPx = rect.y + rect.h;
+      const topPx = rect.y;
+      let base = 1;
+      if (main) {
+        const first = candles[visible.start] ?? candles[candles.length - 1];
+        base = first ? first.close : 1;
+      }
+      if (st.auto) {
+        let ext: PriceRange | null = null;
+        let pad = 0.1;
+        if (main) {
+          const closeOnly = this.chartType === 'line' || this.chartType === 'area';
+          ext = candleExtent(candles, visible, closeOnly);
+          for (const s of studies)
+            for (const p of s.plots)
+              if (p.kind === 'line')
+                ext = mergeExtent(ext, seriesExtent(p.values, visible.start, visible.end));
+        } else if (own?.range) {
+          ext = { ...own.range };
+          pad = 0.06;
+        } else {
+          for (const s of studies) {
+            for (const p of s.plots) {
+              const e = seriesExtent(p.values, visible.start, visible.end);
+              ext = mergeExtent(ext, e);
+              if (e && p.kind !== 'line') ext = mergeExtent(ext, { min: 0, max: 0 });
+            }
+            for (const h of s.hlines ?? []) ext = mergeExtent(ext, { min: h.value, max: h.value });
+          }
+        }
+        ext ??= { min: 0, max: 1 };
+        let t0 = toScaleSpace(ext.min, mode, base);
+        let t1 = toScaleSpace(ext.max, mode, base);
+        if (t1 === t0) {
+          const d = Math.abs(t0) * 0.01 || 1;
+          t0 -= d;
+          t1 += d;
+        }
+        const span = t1 - t0;
+        const padBottom = main && this.showVolume ? 0.16 : pad;
+        st.t0 = t0 - span * padBottom;
+        st.t1 = t1 + span * pad;
+      }
+      const yScale = new PriceScale(mode, st.t0, st.t1, bottomPx, topPx, base);
+      let ticks = priceScaleTicks(yScale, L.height < 120 ? 22 : 34);
+      const prec = own?.precision ?? 'price';
+      if (!main && prec === 'volume')
+        ticks = ticks.map((k) => ({ ...k, label: formatCompact(k.value) }));
+      const tags: AxisTag[] = [];
+      const lastIdx = raw.length - 1;
+      for (const s of studies) {
+        const fmt = this.studyFormatter(s.precision ?? (main ? 'price' : prec), precision);
+        for (const p of s.plots) {
+          if (p.kind !== 'line') continue;
+          const v = p.values[lastIdx];
+          if (v === undefined || !Number.isFinite(v)) continue;
+          tags.push({ y: yScale.toPx(v), text: fmt(v), bg: p.color, fg: '#ffffff' });
+        }
+      }
+      if (main) {
+        const last = raw[lastIdx];
+        if (last) {
+          const y = yScale.toPx(last.close);
+          const text =
+            mode === 'percent'
+              ? formatPercent(toScaleSpace(last.close, 'percent', base))
+              : formatValue(last.close, precision);
+          tags.push({
+            y,
+            text,
+            bg: last.close >= last.open ? t.up : t.down,
+            fg: '#ffffff',
+            sub: this.countdownText(),
+          });
+        }
+        if (this.showVolume) {
+          let maxVol = 0;
+          for (let i = visible.start; i < visible.end; i++) {
+            const v = (raw[i] as Candle).volume;
+            if (v > maxVol) maxVol = v;
+          }
+          volume = new PriceScale('linear', 0, maxVol || 1, bottomPx, bottomPx - rect.h * 0.18);
+        }
+      }
+      for (const k of ticks) maxLabel = Math.max(maxLabel, measureText(k.label));
+      for (const g of tags) maxLabel = Math.max(maxLabel, measureText(g.text));
+      panes.push({
+        id: L.id,
+        main,
+        rect,
+        yScale,
+        ticks,
+        studies,
+        tags,
+        crosshairTag: null,
+      });
+    }
+
+    // --- price axis width from the widest label (stepped to avoid jitter)
+    const want = Math.min(160, Math.max(56, Math.ceil((maxLabel + 22) / 8) * 8));
+    if (Math.abs(want - this.axisW) >= 8 || want > this.axisW) this.axisW = want;
+    const plotW = this.plotWidth();
+    for (const p of panes) p.rect.w = plotW;
+    const xScale = new LinearScale(from, to, 0, plotW);
+    const timeAxis: Rect = { x: 0, y: this.height - this.axisH, w: this.width, h: this.axisH };
+    const mainPane = panes[0] as PaneScene;
+
+    // --- crosshair
+    let crosshair: Scene['crosshair'] = null;
+    const p = this.pointer;
+    const dragging = this.drag && this.drag.kind !== 'pan' ? true : false;
+    if (p && p.x >= 0 && p.x < plotW && p.y >= 0 && p.y < timeAxis.y && !dragging) {
+      const pane = panes.find((q) => p.y >= q.rect.y && p.y < q.rect.y + q.rect.h);
+      const tm = xScale.fromPx(p.x);
+      const idx = nearestIndex(candles, tm - this.interval / 2);
+      const snapT = idx >= 0 ? (candles[idx] as Candle).time : tm;
+      const x = idx >= 0 ? xScale.toPx(snapT + this.interval / 2) : p.x;
+      crosshair = {
+        x,
+        y: pane ? p.y : null,
+        timeLabel: formatCrosshairTime(snapT, this.interval),
+        lines: !p.touch || this.drag !== null,
+      };
+      if (pane) {
+        const v = pane.yScale.fromPx(p.y);
+        let text: string;
+        if (pane.main && this.scaleMode === 'percent')
+          text = formatPercent(toScaleSpace(v, 'percent', (pane.yScale as PriceScale).base));
+        else if (pane.main) text = formatValue(v, precision);
+        else {
+          const s = this.studies.find((q) => q.id === pane.id);
+          text = this.studyFormatter(s?.precision ?? 'price', precision)(v);
+        }
+        pane.crosshairTag = { y: p.y, text, bg: t.crosshairLabel, fg: t.onCrosshairLabel };
+      }
+    }
+
+    // --- drawings (main pane)
+    const ctx = {
+      plot: mainPane.rect,
+      xScale,
+      yScale: mainPane.yScale,
+      interval: this.interval,
+      precision,
+      measureText,
+      fontSize: t.fontSize,
+    };
+    const drawings: DrawingGeom[] = [];
+    if (!this.drawingsHidden) {
+      for (const d of this.drawings) {
+        if (d.hidden) continue;
+        drawings.push(resolveDrawing(d, ctx, d.id === this.selectedId, d.id === this.hoveredId));
+      }
+    }
+    if (this.creating) drawings.push(resolveDrawing(this.creating, ctx, true, false));
+    if (this.measureDrawing) drawings.push(resolveDrawing(this.measureDrawing, ctx, false, false));
+
+    // --- markers
+    const markers: MarkerGeom[] = [];
+    if (this.markers.length) {
+      const stack = new Map<string, number>();
+      for (const m of this.markers) {
+        if (m.time < from - this.interval || m.time > to) continue;
+        const i = indexAtTime(raw, m.time, this.interval);
+        const bar = i >= 0 ? (candles[i] as Candle) : null;
+        const x = xScale.toPx((bar ? bar.time : m.time) + this.interval / 2);
+        const key = `${i}|${m.side}`;
+        const k = stack.get(key) ?? 0;
+        stack.set(key, k + 1);
+        let y: number;
+        if (m.side === 'buy') y = mainPane.yScale.toPx(bar ? bar.low : m.price) + 12 + k * 16;
+        else if (m.side === 'sell')
+          y = mainPane.yScale.toPx(bar ? bar.high : m.price) - 12 - k * 16;
+        else y = mainPane.yScale.toPx(m.price);
+        const hovered = this.hoveredMarker === m.id;
+        markers.push({
+          marker: m,
+          x,
+          y,
+          hovered,
+          entryY: mainPane.yScale.toPx(m.price),
+          stopY: m.stop != null ? mainPane.yScale.toPx(m.stop) : null,
+          targetY: m.target != null ? mainPane.yScale.toPx(m.target) : null,
+        });
+      }
+    }
+
+    // --- last price line
+    let lastPriceLine: Scene['lastPriceLine'] = null;
+    const last = raw[raw.length - 1];
+    if (last) {
+      const y = mainPane.yScale.toPx(last.close);
+      if (y >= mainPane.rect.y && y <= mainPane.rect.y + mainPane.rect.h)
+        lastPriceLine = { y, color: last.close >= last.open ? t.up : t.down };
+    }
+
+    const xTarget = Math.max(2, Math.floor(plotW / 100));
+    const scene: Scene = {
+      width: this.width,
+      height: this.height,
+      theme: t,
+      axisX: plotW,
+      timeAxis,
+      xScale,
+      timeTicks: timeTicks(from, to, xTarget),
+      candles,
+      visible,
+      interval: this.interval,
+      chartType: this.chartType,
+      volume,
+      panes,
+      lastPriceLine,
+      crosshair,
+      drawings,
+      markers,
+      watermark: this.watermark,
+      precision,
+    };
+    this.scene = scene;
+    return scene;
+  }
+
+  private studyFormatter(
+    prec: number | 'price' | 'volume',
+    pricePrec: number,
+  ): (v: number) => string {
+    if (prec === 'volume') return formatCompact;
+    const d = prec === 'price' ? pricePrec : prec;
+    return (v: number) => formatValue(v, d);
+  }
+
+  // ---------------------------------------------------------------- interaction
+
+  private setToolInternal(tool: DrawingTool): void {
+    this.setTool(tool);
+    this.emit('tool', tool);
+  }
+
+  private paneAt(y: number): PaneScene | null {
+    const s = this.scene;
+    if (!s) return null;
+    return s.panes.find((p) => y >= p.rect.y && y < p.rect.y + p.rect.h) ?? null;
+  }
+
+  private dividerAt(y: number): { upper: string; lower: string } | null {
+    const s = this.scene;
+    if (!s) return null;
+    for (let i = 0; i < s.panes.length - 1; i++) {
+      const a = s.panes[i] as PaneScene;
+      const b = s.panes[i + 1] as PaneScene;
+      if (Math.abs(y - (a.rect.y + a.rect.h)) <= DIVIDER_HIT) return { upper: a.id, lower: b.id };
+    }
+    return null;
+  }
+
+  /** Data-space anchor for a pointer position on the main pane (magnet snaps to OHLC). */
+  private anchorAt(x: number, y: number, snap = this.magnet): Anchor | null {
+    const s = this.scene;
+    const pane = s?.panes[0];
+    if (!s || !pane) return null;
+    let time = s.xScale.fromPx(x);
+    let price = pane.yScale.fromPx(y);
+    if (snap && this.candles.length) {
+      const i = nearestIndex(this.candles, time - this.interval / 2);
+      const c = this.candles[i];
+      if (c) {
+        time = c.time + this.interval / 2;
+        let best = price;
+        let bestD = Infinity;
+        for (const v of [c.open, c.high, c.low, c.close]) {
+          const d = Math.abs(pane.yScale.toPx(v) - y);
+          if (d < bestD) {
+            bestD = d;
+            best = v;
+          }
+        }
+        price = best;
+      }
+    }
+    return { time, price };
+  }
+
+  private hitDrawing(p: Pt): { geom: DrawingGeom; hit: DrawingHit } | null {
+    const s = this.scene;
+    if (!s || this.drawingsHidden) return null;
+    // topmost first; the selected drawing's handles take priority
+    const list = s.drawings.filter(
+      (g) => g.drawing !== this.creating && g.drawing !== this.measureDrawing,
+    );
+    const sel = list.find((g) => g.drawing.id === this.selectedId);
+    if (sel) {
+      const hit = hitTestDrawing(sel, p, true);
+      if (hit) return { geom: sel, hit };
+    }
+    for (let i = list.length - 1; i >= 0; i--) {
+      const g = list[i] as DrawingGeom;
+      const hit = hitTestDrawing(g, p, false);
+      if (hit) return { geom: g, hit };
+    }
+    return null;
+  }
+
+  private markerAt(p: Pt): MarkerGeom | null {
+    const s = this.scene;
+    if (!s) return null;
+    for (let i = s.markers.length - 1; i >= 0; i--) {
+      const m = s.markers[i] as MarkerGeom;
+      if (Math.abs(m.x - p.x) <= 8 && Math.abs(m.y - p.y) <= 9) return m;
+    }
+    return null;
+  }
+
+  private setHoveredMarker(id: string | null): void {
+    if (this.hoveredMarker === id) return;
+    this.hoveredMarker = id;
+    this.emit('markerHover', id ? (this.markers.find((m) => m.id === id) ?? null) : null);
+    this.invalidate();
+  }
+
+  private startCreate(type: DrawingType, p: PointerInfo, a: Anchor): void {
+    const d: Drawing = {
+      id: newDrawingId(),
+      type,
+      points: ANCHOR_COUNT[type] === 1 ? [a] : [a, { ...a }],
+      color: type === 'measure' ? this.theme.line : this.drawingColor,
+    };
+    if (ANCHOR_COUNT[type] === 1) {
+      this.finishCreate(d);
+      return;
+    }
+    this.creating = d;
+    this.drag = { kind: 'create', x0: p.x, y0: p.y };
+  }
+
+  private finishCreate(d: Drawing): void {
+    this.creating = null;
+    if (d.type === 'measure') {
+      this.measureDrawing = d;
+    } else {
+      this.drawings.push(d);
+      this.select(d.id);
+      this.commitDrawings();
+      if (d.type === 'text') this.emit('textRequest', { id: d.id, text: d.text ?? '' });
+    }
+    if (isDrawingTool(this.tool) && (!this.stayInDrawing || d.type === 'measure')) {
+      this.setToolInternal('crosshair');
+    }
+    this.invalidate();
+  }
+
+  private onDown(p: PointerInfo): void {
+    this.pointer = p;
+    const s = this.scene;
+    if (!s) return;
+    this.measureDrawing = this.creating?.type === 'measure' ? this.measureDrawing : null;
+
+    if (p.y >= s.timeAxis.y) {
+      this.drag = { kind: 'timeAxis', lastX: p.x };
+      return;
+    }
+    if (p.x >= s.axisX) {
+      const pane = this.paneAt(p.y);
+      if (pane) this.drag = { kind: 'priceAxis', paneId: pane.id, lastY: p.y };
+      return;
+    }
+    const div = this.dividerAt(p.y);
+    if (div) {
+      this.drag = { kind: 'divider', ...div, lastY: p.y };
+      return;
+    }
+    const pane = this.paneAt(p.y);
+    if (!pane) return;
+
+    // second click of a click-click drawing
+    if (this.creating) {
+      const a = this.anchorAt(p.x, p.y);
+      if (a) this.creating.points[1] = a;
+      this.finishCreate(this.creating);
+      return;
+    }
+    if (pane.main && (isDrawingTool(this.tool) || (p.shift && !p.touch))) {
+      const a = this.anchorAt(p.x, p.y);
+      if (a) {
+        const type: DrawingType = isDrawingTool(this.tool) ? this.tool : 'measure';
+        this.select(null);
+        this.startCreate(type, p, a);
+        this.invalidate();
+        return;
+      }
+    }
+    if (pane.main) {
+      const hit = this.hitDrawing(p);
+      if (hit) {
+        const d = hit.geom.drawing;
+        this.select(d.id);
+        if (!this.locked) {
+          if (hit.hit.kind === 'handle')
+            this.drag = { kind: 'handle', id: d.id, index: hit.hit.index, before: d };
+          else
+            this.drag = {
+              kind: 'move',
+              id: d.id,
+              x0: p.x,
+              y0: p.y,
+              origPx: d.points.map((q) => ({
+                x: s.xScale.toPx(q.time),
+                y: pane.yScale.toPx(q.price),
+              })),
+              before: d,
+            };
+        }
+        this.invalidate();
+        return;
+      }
+    }
+    this.select(null);
+    this.drag = { kind: 'pan', lastX: p.x, lastY: p.y, paneId: pane.id };
+    this.updateCursor('grabbing');
+  }
+
+  private onMove(p: PointerInfo, pressed: boolean): void {
+    this.pointer = p;
+    const s = this.scene;
+    if (this.creating) {
+      const a = this.anchorAt(p.x, p.y);
+      if (a) this.creating.points[1] = a;
+    }
+    const drag = this.drag;
+    if (drag && pressed && s) {
+      switch (drag.kind) {
+        case 'pan': {
+          this.panBy(p.x - drag.lastX);
+          const st = this.paneState(drag.paneId);
+          const pane = s.panes.find((q) => q.id === drag.paneId);
+          if (!st.auto && pane) {
+            const dt = ((p.y - drag.lastY) / pane.rect.h) * (st.t1 - st.t0);
+            st.t0 += dt;
+            st.t1 += dt;
+          }
+          drag.lastX = p.x;
+          drag.lastY = p.y;
+          break;
+        }
+        case 'priceAxis': {
+          const st = this.paneState(drag.paneId);
+          if (st.auto) {
+            st.auto = false;
+            if (drag.paneId === MAIN) this.emit('scale', { mode: this.scaleMode, auto: false });
+          }
+          const factor = Math.exp(-(p.y - drag.lastY) * 0.006);
+          [st.t0, st.t1] = scaleRangeAround(st.t0, st.t1, (st.t0 + st.t1) / 2, factor);
+          drag.lastY = p.y;
+          break;
+        }
+        case 'timeAxis':
+          this.zoomAt(Math.exp((p.x - drag.lastX) * 0.005), this.plotWidth());
+          drag.lastX = p.x;
+          break;
+        case 'divider': {
+          const a = s.panes.find((q) => q.id === drag.upper);
+          const b = s.panes.find((q) => q.id === drag.lower);
+          if (a && b) {
+            const dy = p.y - drag.lastY;
+            const ha = Math.max(MIN_PANE_H, a.rect.h + dy);
+            const hb = Math.max(MIN_PANE_H, a.rect.h + b.rect.h - ha);
+            const ids = this.paneIds();
+            const layouts = this.layoutPanes();
+            // convert current pixel heights into weights so only these two panes change
+            for (const L of layouts) this.paneWeights.set(L.id, L.height);
+            this.paneWeights.set(a.id, ha);
+            this.paneWeights.set(b.id, hb);
+            for (const id of [...this.paneWeights.keys()])
+              if (!ids.includes(id)) this.paneWeights.delete(id);
+            a.rect.h = ha;
+            b.rect.y = a.rect.y + ha;
+            b.rect.h = hb;
+            drag.lastY = p.y;
+          }
+          break;
+        }
+        case 'handle': {
+          const d = this.drawings.find((q) => q.id === drag.id);
+          const a = this.anchorAt(p.x, p.y);
+          if (d && a) {
+            const pts = d.points.slice();
+            pts[drag.index] = a;
+            this.replaceDrawing({ ...d, points: pts });
+          }
+          break;
+        }
+        case 'move': {
+          const d = this.drawings.find((q) => q.id === drag.id);
+          if (d) {
+            const dx = p.x - drag.x0;
+            const dy = p.y - drag.y0;
+            const pts = drag.origPx
+              .map((q) => this.anchorAt(q.x + dx, q.y + dy, false))
+              .filter((q): q is Anchor => q !== null);
+            if (pts.length === d.points.length) this.replaceDrawing({ ...d, points: pts });
+          }
+          break;
+        }
+        case 'create':
+          break;
+      }
+    } else {
+      this.updateHover(p);
+    }
+    this.emitCrosshair();
+    this.invalidate();
+  }
+
+  private replaceDrawing(d: Drawing): void {
+    const i = this.drawings.findIndex((q) => q.id === d.id);
+    if (i >= 0) this.drawings[i] = d;
+  }
+
+  private onUp(p: PointerInfo): void {
+    const drag = this.drag;
+    this.drag = null;
+    if (!drag) return;
+    switch (drag.kind) {
+      case 'create':
+        if (this.creating && Math.hypot(p.x - drag.x0, p.y - drag.y0) >= 4)
+          this.finishCreate(this.creating);
+        break;
+      case 'handle':
+      case 'move': {
+        const d = this.drawings.find((q) => q.id === drag.id);
+        if (d && JSON.stringify(d.points) !== JSON.stringify(drag.before.points))
+          this.commitDrawings();
+        break;
+      }
+      case 'divider':
+        this.emit('paneWeights', this.getPaneWeights());
+        break;
+      default:
+        break;
+    }
+    this.updateHover(p);
+    this.invalidate();
+  }
+
+  private cancelGesture(): void {
+    if (this.drag?.kind === 'create') this.creating = null;
+    this.drag = null;
+    this.invalidate();
+  }
+
+  private onDblClick(p: PointerInfo): void {
+    const s = this.scene;
+    if (!s) return;
+    if (p.y >= s.timeAxis.y) {
+      this.fitContent();
+      return;
+    }
+    if (p.x >= s.axisX) {
+      const pane = this.paneAt(p.y);
+      if (pane) this.setAutoScale(true, pane.id);
+      return;
+    }
+    const hit = this.hitDrawing(p);
+    if (hit?.geom.drawing.type === 'text' && !this.locked) {
+      this.emit('textRequest', { id: hit.geom.drawing.id, text: hit.geom.drawing.text ?? '' });
+    }
+  }
+
+  private updateHover(p: PointerInfo): void {
+    const s = this.scene;
+    if (!s) return;
+    let cursor: string | undefined;
+    let hovered: string | null = null;
+    let marker: string | null = null;
+    if (p.y >= s.timeAxis.y) cursor = 'ew-resize';
+    else if (p.x >= s.axisX) cursor = 'ns-resize';
+    else if (this.dividerAt(p.y)) cursor = 'row-resize';
+    else if (!isDrawingTool(this.tool) && !this.creating) {
+      const pane = this.paneAt(p.y);
+      if (pane?.main) {
+        const hit = this.hitDrawing(p);
+        if (hit) {
+          hovered = hit.geom.drawing.id;
+          cursor = this.locked ? 'pointer' : hit.hit.kind === 'handle' ? 'grab' : 'move';
+        } else {
+          const m = this.markerAt(p);
+          if (m) {
+            marker = m.marker.id;
+            cursor = 'pointer';
+          }
+        }
+      }
+    }
+    if (hovered !== this.hoveredId) {
+      this.hoveredId = hovered;
+      this.invalidate();
+    }
+    this.setHoveredMarker(marker);
+    this.updateCursor(cursor);
+  }
+
+  private updateCursor(override?: string): void {
+    if (!this.canvas) return;
+    const base = this.tool === 'cursor' ? 'default' : 'crosshair';
+    this.canvas.style.cursor = override ?? base;
+  }
+
+  private emitCrosshair(): void {
+    const s = this.scene;
+    const p = this.pointer;
+    let info: CrosshairInfo = { index: null, time: null, value: null, paneId: null };
+    if (s && p && p.x >= 0 && p.x < s.axisX && p.y < s.timeAxis.y) {
+      const tm = s.xScale.fromPx(p.x);
+      const n = this.candles.length;
+      const first = this.candles[0];
+      const last = this.candles[n - 1];
+      let index: number | null = null;
+      if (first && last && tm >= first.time && tm < last.time + this.interval)
+        index = nearestIndex(this.candles, tm - this.interval / 2);
+      const pane = this.paneAt(p.y);
+      info = {
+        index,
+        time: index !== null ? (this.candles[index] as Candle).time : tm,
+        value: pane ? pane.yScale.fromPx(p.y) : null,
+        paneId: pane?.id ?? null,
+      };
+    }
+    const key = `${info.index}|${info.paneId}|${this.candles.length}|${this.candles[this.candles.length - 1]?.close}`;
+    if (key === this.lastCrosshairKey && info.index !== null) return;
+    this.lastCrosshairKey = key;
+    this.emit('crosshair', info);
+  }
+}
