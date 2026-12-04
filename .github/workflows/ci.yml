@@ -42,6 +42,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The Cargo workspace includes the Tauri app, which depends on crates in vendor/openwick-engine:
+          # cargo can't load the workspace without it, even for openwick-core alone.
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
