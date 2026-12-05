@@ -19,8 +19,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 openwick-core = { path = "../../../crates/core" }
-# The script engine, vendored in engine/ (its own Cargo workspace, see the root Cargo.toml `exclude`).
-openwick-script = { path = "../../../engine/crates/openwick-script" }
+# The script engine, a submodule in openwick-engine/ (its own Cargo workspace, see the root Cargo.toml `exclude`).
+openwick-script = { path = "../../../openwick-engine/crates/openwick-script" }
 
 opener = "0.7"
 serde = { version = "1", features = ["derive"] }

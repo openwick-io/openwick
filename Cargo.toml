@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "apps/app/src-tauri"]
-# engine/ has its own Cargo workspace (script, backtest, sandbox, wasm crates); the Tauri shell uses it as a path dependency.
-exclude = ["engine", "vendor"]
+# openwick-engine/ (submodule) has its own Cargo workspace (script, backtest, sandbox, wasm crates); the Tauri shell uses it as a path dependency.
+exclude = ["openwick-engine", "vendor"]
 # `cargo test` / `cargo clippy` at the root only build the pure-Rust crate, so they work
 # without the Linux webkit2gtk system libraries that the Tauri shell needs.
 default-members = ["crates/core"]

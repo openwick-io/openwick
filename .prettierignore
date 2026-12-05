@@ -6,5 +6,5 @@ apps/app/src-tauri/gen
 apps/app/src-tauri/icons
 Cargo.lock
 vendor
-engine
+openwick-engine
 apps/app/src/generated

@@ -20,13 +20,13 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   colour, width, dash, extend, fib levels and per-level colours, fill opacity, font size, label visibility, lock;
   named style templates and per-tool defaults; tool search (Ctrl+Shift+D) and favourites; magnet off/weak/strong.
 - **Indicators:** built-in TypeScript set + community library (Starlark scripts).
-- **Scripts & backtesting:** the engine in `engine/` (Starlark dialect, sandbox, backtester; Rust, runs as
+- **Scripts & backtesting:** the engine in `openwick-engine/` (Starlark dialect, sandbox, backtester; Rust, runs as
   wasm in the browser and natively in the desktop app). Everything runs on the user's device.
 - **Studio** (top bar "Studio" or Alt+S; local only, **no login, nothing is sent anywhere**): a full-height
   strategy lab over the chart. Editor with line numbers, Starlark syntax highlighting, engine diagnostics with
   line and column (live, from the engine's `compileProject`), autocomplete for every engine builtin with
   signatures (Ctrl+Space), snippets, auto-indent, multi-file projects (`main.star` + `lib/*.star`, `load()`),
-  eight bundled templates (seven `engine/examples` strategies and the three-file trend-filter project) and
+  eight bundled templates (seven `openwick-engine/examples` strategies and the three-file trend-filter project) and
   project save/rename/delete in localStorage. A parameters panel is generated from `param()` calls and re-runs
   live. Backtests run on the candles of the current chart (symbol, timeframe, replay prefix, newest 5000 bars) with
   initial capital, fee and slippage per fill, position size (% of equity, fixed cash, fixed units), fill at the

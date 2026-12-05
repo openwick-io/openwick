@@ -10,7 +10,7 @@ pnpm install && npx playwright install chromium
 pnpm dev                                   # http://localhost:5173  (add ?demo=1 for offline data)
 pnpm typecheck && pnpm lint && pnpm test && pnpm build
 pnpm e2e                                   # Playwright against the real app
-pnpm engine:wasm                           # build engine/ to wasm (needs wasm-pack)
+pnpm engine:wasm                           # build openwick-engine/ to wasm (needs wasm-pack)
 cargo test -p openwick-core                # Rust core; engine: (cd engine && cargo test --workspace)
 ```
 
