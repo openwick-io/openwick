@@ -1,6 +1,6 @@
 [submodule "vendor/openwick-library"]
 	path = vendor/openwick-library
 	url = https://github.com/openwick-io/openwick-library.git
-[submodule "engine"]
+[submodule "openwick-engine"]
 	path = openwick-engine
 	url = https://github.com/openwick-io/openwick-engine.git
