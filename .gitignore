@@ -42,3 +42,6 @@ apps/app/src-tauri/target/
 
 # Local screenshots
 .screenshots/
+test-results/
+playwright-report/
+e2e/trader-scratch/

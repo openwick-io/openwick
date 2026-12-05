@@ -7,8 +7,16 @@ import type { FeedItem, RunResult, SignalEvent, User } from './types';
 export interface HttpMarketplaceOptions {
   /** Website origin, e.g. `https://openwick.io`; '' = same origin (embedded web app). */
   siteUrl: string;
-  /** `owk_…` API token (desktop/standalone). Without it the session cookie is used. */
-  token?: string;
+  /**
+   * `owk_…` access token (desktop/standalone). Pass a getter so refreshed tokens are picked up on
+   * every request. Without it the session cookie is used.
+   */
+  token?: string | (() => string | null | undefined);
+  /**
+   * Called once after a 401 in token mode. Return true when the token was refreshed: the request
+   * is then retried exactly once. Never loops.
+   */
+  onUnauthorized?: () => Promise<boolean>;
   fetchImpl?: typeof fetch;
 }
 
@@ -43,29 +51,48 @@ function qs(params: Record<string, string | number | undefined>): string {
 export class HttpMarketplaceClient implements MarketplaceClient {
   readonly mode: MarketMode;
   readonly siteUrl: string;
-  readonly #token: string | undefined;
+  readonly #token: () => string | undefined;
+  readonly #tokenMode: boolean;
+  readonly #onUnauthorized: (() => Promise<boolean>) | undefined;
   readonly #fetch: typeof fetch;
 
   constructor(opts: HttpMarketplaceOptions) {
     this.siteUrl = normalizeSiteUrl(opts.siteUrl);
-    this.#token = opts.token || undefined;
-    this.mode = this.#token ? 'token' : 'web';
+    const t = opts.token;
+    this.#token = typeof t === 'function' ? () => t() || undefined : () => t || undefined;
+    this.#tokenMode = typeof t === 'function' || !!t;
+    this.#onUnauthorized = opts.onUnauthorized;
+    this.mode = this.#tokenMode ? 'token' : 'web';
     this.#fetch = opts.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   }
 
   private init(accept: string, signal?: AbortSignal): RequestInit {
     const headers: Record<string, string> = { Accept: accept };
-    if (this.#token) headers.Authorization = `Bearer ${this.#token}`;
-    return { headers, credentials: this.#token ? 'omit' : 'include', signal };
+    const token = this.#token();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    return { headers, credentials: this.#tokenMode ? 'omit' : 'include', signal };
+  }
+
+  /** fetch with one refresh+retry on 401 (token mode only). */
+  private async fetchAuthed(path: string, accept: string, signal?: AbortSignal): Promise<Response> {
+    const go = () => this.#fetch(`${this.siteUrl}/api/v1${path}`, this.init(accept, signal));
+    let res = await go();
+    if (res.status === 401 && this.#tokenMode && this.#onUnauthorized) {
+      let refreshed = false;
+      try {
+        refreshed = await this.#onUnauthorized();
+      } catch {
+        refreshed = false;
+      }
+      if (refreshed) res = await go();
+    }
+    return res;
   }
 
   private async request<T>(path: string, signal?: AbortSignal): Promise<T> {
     let res: Response;
     try {
-      res = await this.#fetch(
-        `${this.siteUrl}/api/v1${path}`,
-        this.init('application/json', signal),
-      );
+      res = await this.fetchAuthed(path, 'application/json', signal);
     } catch (e) {
       if (signal?.aborted) throw e;
       throw new MarketError('Could not reach the Openwick marketplace', { cause: e });
@@ -139,10 +166,7 @@ export class HttpMarketplaceClient implements MarketplaceClient {
       if (stopped) return;
       onStatus?.(attempt === 0 ? 'connecting' : 'reconnecting');
       try {
-        const res = await this.#fetch(
-          `${this.siteUrl}/api/v1/signals/stream`,
-          this.init('text/event-stream', ctrl.signal),
-        );
+        const res = await this.fetchAuthed('/signals/stream', 'text/event-stream', ctrl.signal);
         if (!res.ok) throw await errorFrom(res);
         if (!res.body) throw new MarketError('Signal stream has no body');
         onStatus?.('open');

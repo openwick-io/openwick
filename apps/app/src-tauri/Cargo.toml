@@ -19,8 +19,19 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 openwick-core = { path = "../../../crates/core" }
-# The script engine, vendored as a git submodule (its own Cargo workspace, see the root Cargo.toml `exclude`).
-openwick-script = { path = "../../../vendor/openwick-engine/crates/openwick-script" }
+# The script engine, vendored in engine/ (its own Cargo workspace, see the root Cargo.toml `exclude`).
+openwick-script = { path = "../../../engine/crates/openwick-script" }
+
+opener = "0.7"
+serde = { version = "1", features = ["derive"] }
+
+# OS keychain. Linux: Secret Service over libdbus (pure-Rust crypto, no libsecret/openssl needed).
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 [dev-dependencies]
 serde_json = "1"

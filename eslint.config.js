@@ -12,6 +12,8 @@ export default tseslint.config(
       '**/gen/**',
       'apps/app/src-tauri/**',
       'vendor/**',
+      'engine/**',
+      'e2e/trader-scratch/**',
       'apps/app/src/generated/**',
     ],
   },

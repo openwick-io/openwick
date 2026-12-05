@@ -22,8 +22,7 @@ In scope, and treated as high severity:
 - abusing the desktop shell: calling Tauri commands or capabilities the app doesn't need, or reaching the local file
   system or network through them.
 
-Out of scope: bugs in the script engine's sandbox itself (report those to
-[openwick-engine](https://github.com/openwick-io/openwick-engine/security/policy)), data or availability problems of
+Out of scope: data or availability problems of
 Binance's public API, denial of service by feeding the app very large inputs on your own machine, and issues that
 need an already compromised device or browser.
 

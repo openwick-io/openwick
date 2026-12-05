@@ -1,18 +1,21 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  darkTheme,
   formatValue,
-  lightTheme,
   pricePrecision,
   type Candle,
-  type Chart,
-  type ChartLayout,
   type Drawing,
   type DrawingTool,
+  type Marker,
 } from '@openwick/chart';
 import type { IndicatorId } from '@openwick/indicators';
+import { AlertAxisMenu } from './components/AlertAxisMenu';
+import { AlertDialog } from './components/AlertDialog';
+import { AlertsPanel } from './components/AlertsPanel';
+import { isAlertableDrawing } from './alerts/evaluate';
+import { alertStore } from './alerts/store';
+import { useAlerts } from './alerts/useAlerts';
 import { BottomPanel } from './components/BottomPanel';
-import { ChartView } from './components/ChartView';
+import { ChartCell } from './components/ChartCell';
 import {
   ScriptSettingsDialog,
   SettingsDialog,
@@ -20,28 +23,37 @@ import {
   TextDialog,
 } from './components/Dialogs';
 import { StrategyPanel } from './components/StrategyPanel';
+import { DrawingSettings } from './components/DrawingSettings';
+import { DrawingOverlay } from './components/DrawingOverlay';
 import { DrawingToolbar } from './components/DrawingToolbar';
-import { Legend } from './components/Legend';
+import { useDrawingPrefs } from './state/drawingPrefs';
+import { LayoutGrid, LayoutMenu } from './components/Layouts';
+import { ReplayBar, ReplayButton } from './components/Replay';
 import { DataWindow, ObjectTree, SidebarTabs, SignalsPanel, Watchlist } from './components/Sidebar';
 import { Toasts, useToasts } from './components/Toasts';
-import { TF_LABEL, TopBar } from './components/TopBar';
+import { TopBar } from './components/TopBar';
 import {
-  TIMEFRAMES,
+  TF_LABEL,
+  isTimeframe,
   TIMEFRAME_MS,
+  coerceTimeframe,
   createFallbackProvider,
   createPrimaryProvider,
-  type Timeframe,
+  displaySymbol,
+  normalizeSymbolId,
+  timeframesFor,
 } from './data';
+import { candlesToCsv, downloadText } from './data/csv-export';
 import {
-  HttpMarketplaceClient,
-  clearConnection,
+  createAuthSession,
   createMarketplaceClient,
   isEmbedded,
-  loadConnection,
-  saveConnection,
-  type MarketConnection,
+  loadPlatformUrl,
+  savePlatformUrl,
   type SignalEvent,
 } from './market';
+import { AuthDialog } from './components/AuthDialog';
+import { useAuth } from './state/useAuth';
 import { readJson, writeJson } from './lib/storage';
 import { resolveKind, type EditorDraft } from './scripts/draft';
 import { parseHeader, extractParams } from './scripts/header';
@@ -50,24 +62,35 @@ import { coerceParams } from './scripts/params';
 import { newScriptId, scriptStore, useScriptStore } from './scripts/store';
 import { STARTER_SCRIPT } from './scripts/template';
 import type { MyScript } from './scripts/types';
-import { useScripts } from './state/useScripts';
-import { setCrosshair } from './state/crosshair';
+import { setSyncedCrosshair } from './state/crosshair';
+import {
+  applyCellPatch,
+  applyPatch,
+  deletePreset,
+  focusCell,
+  loadPreset,
+  renamePreset,
+  savePreset,
+  setLayoutId,
+  setSplits,
+  setSync,
+} from './state/layouts';
 import { History } from './state/history';
-import { useMarketData } from './state/useMarketData';
+import { useCell, type Cell } from './state/useCell';
 import { useMarketplace } from './state/useMarketplace';
 import {
   WORKSPACE_KEY,
   applyUrlParams,
-  drawingsKey,
   makeStudy,
   newScriptStudyId,
   sanitizeWorkspace,
+  type CellConfig,
   type ScriptStudyConfig,
   type StudyConfig,
   type Workspace,
 } from './state/workspace';
 import type { AddScriptSpec } from './components/Library';
-import { buildIndicatorStudy, type ComputedStudy } from './studies/build';
+import type { ComputedStudy } from './studies/build';
 
 const LibraryDialog = lazy(() =>
   import('./components/Library').then((m) => ({ default: m.LibraryDialog })),
@@ -75,6 +98,11 @@ const LibraryDialog = lazy(() =>
 const EditorPanel = lazy(() =>
   import('./components/EditorPanel').then((m) => ({ default: m.EditorPanel })),
 );
+const StudioView = lazy(() =>
+  import('./components/StudioView').then((m) => ({ default: m.StudioView })),
+);
+
+type CellTick = NonNullable<Parameters<typeof useCell>[0]['onTick']>;
 
 interface Snapshot {
   drawings: Drawing[];
@@ -93,42 +121,28 @@ function boot() {
   };
 }
 
-function loadDrawings(symbol: string): Drawing[] {
-  const raw = readJson<unknown>(drawingsKey(symbol));
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (d): d is Drawing =>
-      typeof d === 'object' &&
-      d !== null &&
-      typeof (d as Drawing).id === 'string' &&
-      typeof (d as Drawing).type === 'string' &&
-      Array.isArray((d as Drawing).points) &&
-      (d as Drawing).points.every((p) => Number.isFinite(p?.time) && Number.isFinite(p?.price)),
-  );
-}
-
 export function App() {
   const init = useMemo(boot, []);
   const [ws, setWs] = useState<Workspace>(init.ws);
-  const update = useCallback((patch: Partial<Workspace>) => setWs((w) => ({ ...w, ...patch })), []);
+  const update = useCallback((patch: Partial<Workspace>) => setWs((w) => applyPatch(w, patch)), []);
   useEffect(() => writeJson(WORKSPACE_KEY, ws), [ws]);
 
-  const [chart, setChart] = useState<Chart | null>(null);
   const [forceDemo, setForceDemo] = useState(init.demo);
-  const [layout, setLayout] = useState<ChartLayout | null>(null);
   const [tool, setTool] = useState<DrawingTool>('crosshair');
-  const [drawings, setDrawings] = useState<Drawing[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [autoScale, setAutoScale] = useState(true);
   const [dialog, setDialog] = useState<
     | null
     | { kind: 'indicators' }
     | { kind: 'study'; id: string }
     | { kind: 'script'; id: string }
     | { kind: 'settings'; market?: boolean }
+    | { kind: 'auth' }
     | { kind: 'text'; id: string; text: string }
+    | { kind: 'alert'; alertId?: string; price?: number; drawingId?: string }
   >(null);
   const [fullscreen, setFullscreen] = useState(false);
+  // Studio (local strategy lab): a full-height view over the workspace; trades it marks land on the chart.
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioMarkers, setStudioMarkers] = useState<Marker[]>([]);
   const [unseen, setUnseen] = useState(0);
   const [hiddenMarket, setHiddenMarket] = useState<Record<string, boolean>>({});
   const { toasts, push: toast, dismiss } = useToasts();
@@ -142,66 +156,20 @@ export function App() {
   const [, setHistoryTick] = useState(0);
   const wsRef = useRef(ws);
   wsRef.current = ws;
-  const drawingsRef = useRef(drawings);
-  drawingsRef.current = drawings;
+  const drawingsRef = useRef<Drawing[]>([]);
+  const [marketExtras, setMarketExtras] = useState<{
+    studies: ComputedStudy[];
+    markers: Marker[];
+  } | null>(null);
 
-  const data = useMarketData({
-    symbol: ws.symbol,
-    timeframe: ws.timeframe,
-    demo: forceDemo,
-    chart,
-  });
-  const ready = data.state.status === 'ready';
-
-  // ---------------------------------------------------------------- chart settings
-  useEffect(() => {
-    document.documentElement.dataset.theme = ws.theme;
-    chart?.setTheme(ws.theme === 'light' ? lightTheme : darkTheme);
-  }, [chart, ws.theme]);
-  // Canvas text is measured with the bundled Geist Mono: repaint once the web fonts are in.
-  useEffect(() => {
-    if (!chart || !document.fonts) return;
-    let live = true;
-    const done = () => live && chart.refreshFonts();
-    void Promise.all([
-      document.fonts.load('11px "Geist Mono"'),
-      document.fonts.load('600 12px "Geist Mono"'),
-    ]).then(done, done);
-    void document.fonts.ready.then(done);
-    return () => {
-      live = false;
-    };
-  }, [chart]);
-  useEffect(() => chart?.setChartType(ws.chartType), [chart, ws.chartType]);
-  useEffect(() => chart?.setScaleMode(ws.scaleMode), [chart, ws.scaleMode]);
-  useEffect(() => chart?.setVolumeVisible(ws.showVolume), [chart, ws.showVolume]);
-  useEffect(() => chart?.setMagnet(ws.magnet), [chart, ws.magnet]);
-  useEffect(() => chart?.setStayInDrawingMode(ws.stayInDrawing), [chart, ws.stayInDrawing]);
-  useEffect(() => chart?.setDrawingsLocked(ws.drawingsLocked), [chart, ws.drawingsLocked]);
-  useEffect(() => chart?.setDrawingsHidden(ws.drawingsHidden), [chart, ws.drawingsHidden]);
-  useEffect(() => chart?.setTool(tool), [chart, tool]);
-  useEffect(
-    () => chart?.setWatermark(`${ws.symbol.replace(/USDT$/, '/USDT')} · ${TF_LABEL[ws.timeframe]}`),
-    [chart, ws.symbol, ws.timeframe],
-  );
-  useEffect(() => {
-    if (chart) chart.setPaneWeights(wsRef.current.paneWeights);
-  }, [chart]);
-
-  // ---------------------------------------------------------------- drawings per symbol
-  useEffect(() => {
-    if (!chart) return;
-    const list = loadDrawings(ws.symbol);
-    chart.setDrawings(list);
-    setDrawings(list);
-    history.current.clear();
-    setHistoryTick((t) => t + 1);
-  }, [chart, ws.symbol]);
-
-  const persistDrawings = useCallback((list: Drawing[]) => {
-    setDrawings(list);
-    writeJson(drawingsKey(wsRef.current.symbol), list);
-  }, []);
+  // ---------------------------------------------------------------- cells (one chart each)
+  const focusedRef = useRef(ws.focused);
+  focusedRef.current = ws.focused;
+  const syncRef = useRef(ws.sync);
+  syncRef.current = ws.sync;
+  /** The cell the pointer is in: only its pan / zoom is mirrored when the time range is synced. */
+  const leaderRef = useRef(ws.focused);
+  const tickRef = useRef<CellTick | null>(null);
 
   const pushHistory = useCallback(() => {
     history.current.push({
@@ -211,37 +179,160 @@ export function App() {
     });
     setHistoryTick((t) => t + 1);
   }, []);
+  const globals = useMemo(
+    () => ({
+      theme: ws.theme,
+      showVolume: ws.showVolume,
+      stayInDrawing: ws.stayInDrawing,
+      drawingsLocked: ws.drawingsLocked,
+      drawingsHidden: ws.drawingsHidden,
+      tool,
+    }),
+    [ws.theme, ws.showVolume, ws.stayInDrawing, ws.drawingsLocked, ws.drawingsHidden, tool],
+  );
+  const cellHandlers = useMemo(
+    () => ({
+      onPaneWeights: (i: number, w: Record<string, number>) =>
+        setWs((x) => applyCellPatch(x, i, { paneWeights: w })),
+      onTool: setTool,
+      onTextRequest: (r: { id: string; text: string }) => setDialog({ kind: 'text', ...r }),
+      onDrawingsCommit: () => pushHistory(),
+      onDrawingsReset: (i: number) => {
+        if (i !== focusedRef.current) return;
+        history.current.clear();
+        setHistoryTick((t) => t + 1);
+      },
+      onCrosshair: (i: number, info: { time: number | null }) => {
+        if (syncRef.current.crosshair) setSyncedCrosshair(i, info.time);
+      },
+      onTick: ((...a: Parameters<CellTick>) => tickRef.current?.(...a)) as CellTick,
+    }),
+    [pushHistory],
+  );
+  const cellOpts = (i: number) => ({
+    index: i,
+    cfg: ws.cells[i] as CellConfig,
+    demo: forceDemo,
+    globals,
+    extras: i === ws.focused ? marketExtras : null,
+    ...cellHandlers,
+  });
+  // A fixed number of slots (hook order must be stable); slots outside the layout have no chart and stay idle.
+  const cells: [Cell, Cell, Cell, Cell] = [
+    useCell(cellOpts(0)),
+    useCell(cellOpts(1)),
+    useCell(cellOpts(2)),
+    useCell(cellOpts(3)),
+  ];
+  const fc = cells[ws.focused] as Cell;
+  const fcRef = useRef(fc);
+  fcRef.current = fc;
+  const chart = fc.chart;
+  const drawings = fc.drawings;
+  drawingsRef.current = drawings;
+  const selected = fc.selected;
+  const autoScale = fc.autoScale;
+  // The focused cell's data. `candlesRef` / `version` / `barCount` are what the cell shows (the visible prefix in replay).
+  const data = {
+    ...fc.data,
+    candlesRef: fc.candlesRef,
+    version: fc.version,
+    barCount: fc.barCount,
+  };
+  const ready = fc.ready;
+  const persistDrawings = fc.persistDrawings;
+  const selectedDrawing = useMemo(
+    () => drawings.find((d) => d.id === selected) ?? null,
+    [drawings, selected],
+  );
 
-  // ---------------------------------------------------------------- chart events
+  const alerts = useAlerts({
+    symbol: ws.symbol,
+    timeframe: ws.timeframe,
+    demo: forceDemo,
+    chart,
+    drawings,
+    toast,
+    panelOpen: ws.sidebarTab === 'alerts',
+    onOpenPanel: () => update({ sidebarTab: 'alerts' }),
+  });
+  tickRef.current = alerts.chartTick;
+
   useEffect(() => {
-    if (!chart) return;
-    const offs = [
-      chart.on('crosshair', setCrosshair),
-      chart.on('layout', setLayout),
-      chart.on('selection', setSelected),
-      chart.on('tool', setTool),
-      chart.on('scale', (s) => setAutoScale(s.auto)),
-      chart.on('paneWeights', (w) => update({ paneWeights: w })),
-      chart.on('drawings', (list) => {
-        pushHistory();
-        persistDrawings(list);
+    document.documentElement.dataset.theme = ws.theme;
+  }, [ws.theme]);
+  const dp = useDrawingPrefs(chart, ws.magnet, (on) => update({ magnet: on }));
+  // Undo history belongs to the focused cell.
+  useEffect(() => {
+    history.current.clear();
+    setHistoryTick((t) => t + 1);
+  }, [ws.focused]);
+
+  // Layout "sync time range": the cell under the pointer drives the others.
+  const [c0, c1, c2, c3] = [cells[0].chart, cells[1].chart, cells[2].chart, cells[3].chart];
+  useEffect(() => {
+    if (!ws.sync.time) return;
+    const charts = [c0, c1, c2, c3];
+    const offs = charts.map((c, i) =>
+      c?.on('view', (r) => {
+        if (leaderRef.current !== i) return;
+        charts.forEach((o, j) => j !== i && o?.setVisibleTimeRange(r));
       }),
-      chart.on('textRequest', ({ id, text }) => setDialog({ kind: 'text', id, text })),
-    ];
-    return () => offs.forEach((off) => off());
-  }, [chart, update, pushHistory, persistDrawings]);
+    );
+    const lead = charts[ws.focused];
+    if (lead) {
+      const r = lead.getVisibleTimeRange();
+      charts.forEach((o, j) => j !== ws.focused && o?.setVisibleTimeRange(r));
+    }
+    return () => offs.forEach((off) => off?.());
+  }, [ws.sync.time, ws.focused, c0, c1, c2, c3]);
+
+  // Replay keys (capture phase: they win over the chart's own arrow-key handling while replaying).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const c = fcRef.current;
+      if (!c.replay.active && !c.replay.picking) return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === 'INPUT' ||
+          t.tagName === 'TEXTAREA' ||
+          t.tagName === 'SELECT' ||
+          t.isContentEditable)
+      )
+        return;
+      if (document.querySelector('.modal')) return;
+      const stop = () => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      if (e.key === 'Escape') {
+        const tl = c.chart?.getTool();
+        if (tl && tl !== 'crosshair' && tl !== 'cursor') return; // first Esc leaves the drawing tool
+        stop();
+        if (c.replay.picking) c.replay.cancelPick();
+        else c.replay.exit();
+        return;
+      }
+      const eng = c.replay.engine.current;
+      if (!c.replay.active || !eng || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === ' ') {
+        if (t?.tagName === 'BUTTON') t.blur();
+        stop();
+        eng.toggle();
+      } else if (e.shiftKey && e.key === 'ArrowRight') {
+        stop();
+        eng.step(1);
+      } else if (e.shiftKey && e.key === 'ArrowLeft') {
+        stop();
+        eng.step(-1);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
 
   // ---------------------------------------------------------------- studies
-  const builtin = useMemo<ComputedStudy[]>(() => {
-    if (!ready) return [];
-    const candles = data.candlesRef.current;
-    return ws.studies
-      .map((s) => buildIndicatorStudy(s, candles))
-      .filter((s): s is ComputedStudy => s !== null);
-    // data.version: recompute on live ticks
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ws.studies, data.version, ready]);
-
   const setStudies = useCallback(
     (studies: StudyConfig[]) => {
       pushHistory();
@@ -251,7 +342,26 @@ export function App() {
   );
 
   // ---------------------------------------------------------------- marketplace
-  const [connection, setConnection] = useState<MarketConnection | null>(() => loadConnection());
+  const [platformUrl, setPlatformUrl] = useState(() => loadPlatformUrl(window.location.search));
+  const auth = useMemo(
+    () => (init.mock ? null : createAuthSession({ platformUrl, embedded: init.embedded })),
+    [init.mock, init.embedded, platformUrl],
+  );
+  const authState = useAuth(auth);
+  // A sign-in that failed while the page was away (tampered state, denied) must be visible.
+  useEffect(() => {
+    if (authState.status === 'error') setDialog({ kind: 'auth' });
+  }, [authState.status]);
+  // A forced sign-out (refresh token rejected) is announced once; local data is untouched.
+  const lastAuthNotice = useRef<string | null>(null);
+  useEffect(() => {
+    if (authState.status === 'signed-out' && authState.error && !init.embedded) {
+      if (lastAuthNotice.current !== authState.error)
+        toast({ tone: 'down', title: 'Signed out', body: authState.error });
+      lastAuthNotice.current = authState.error;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authState.status, authState.error]);
   const symbolRef = useRef(ws.symbol);
   symbolRef.current = ws.symbol;
   const forceDemoRef = useRef(forceDemo);
@@ -260,9 +370,7 @@ export function App() {
 
   const getCandles = useCallback(
     async (symbol: string, interval: string, limit: number): Promise<Candle[]> => {
-      const tf = (TIMEFRAMES as readonly string[]).includes(interval)
-        ? (interval as Timeframe)
-        : wsRef.current.timeframe;
+      const tf = isTimeframe(interval) ? interval : wsRef.current.timeframe;
       // Only the mock marketplace calls this. For the chart's own symbol it gets the chart's
       // candles whatever the listing interval, so mock signals land on the bars you see.
       if (symbol === symbolRef.current && candlesRef.current.length)
@@ -279,10 +387,12 @@ export function App() {
       createMarketplaceClient({
         mock: init.mock,
         embedded: init.embedded,
-        connection,
+        session: auth,
+        signedIn: authState.status === 'signed-in' || authState.status === 'refreshing',
+        platformUrl,
         getCandles,
       }),
-    [init.mock, init.embedded, connection, getCandles],
+    [init.mock, init.embedded, auth, authState.status, platformUrl, getCandles],
   );
 
   const onSignal = useCallback(
@@ -313,6 +423,7 @@ export function App() {
     barCount: data.barCount,
     dataVersion: data.version,
     onSignal,
+    auth: auth ? authState : null,
   });
 
   const marketStudies = useMemo(
@@ -322,48 +433,32 @@ export function App() {
       ),
     [market.studies, hiddenMarket],
   );
-  const scriptRun = useScripts({
-    scripts: ws.scripts,
-    candlesRef,
-    symbol: ws.symbol,
-    timeframe: ws.timeframe,
-    barCount: data.barCount,
-    ready,
-  });
-  const allStudies = useMemo(
-    () => [...builtin, ...scriptRun.studies, ...marketStudies],
-    [builtin, scriptRun.studies, marketStudies],
-  );
-
+  const scriptRun = useMemo(() => ({ ...fc.scriptRun, runs: fc.runs }), [fc.scriptRun, fc.runs]);
+  const allStudies = useMemo(() => [...fc.studies, ...marketStudies], [fc.studies, marketStudies]);
+  // Marketplace overlays are drawn on the focused cell only.
   useEffect(() => {
-    chart?.setStudies(allStudies.map((s) => s.spec));
-  }, [chart, allStudies]);
+    setMarketExtras({
+      studies: marketStudies,
+      markers: studioMarkers.length ? [...market.markers, ...studioMarkers] : market.markers,
+    });
+  }, [marketStudies, market.markers, studioMarkers]);
+  // Alt+S toggles the Studio (also while typing in its editor).
   useEffect(() => {
-    chart?.setMarkers(
-      scriptRun.markers.length ? [...market.markers, ...scriptRun.markers] : market.markers,
-    );
-  }, [chart, market.markers, scriptRun.markers]);
-
-  const connect = useCallback(async (c: MarketConnection): Promise<string | null> => {
-    try {
-      const test = new HttpMarketplaceClient({ siteUrl: c.siteUrl, token: c.token });
-      const user = await test.me();
-      if (!user)
-        return 'The website rejected this token (401). Check that it is valid and has signals:read.';
-      saveConnection(c);
-      setConnection(c);
-      setDialog(null);
-      return null;
-    } catch (e) {
-      return e instanceof Error ? e.message : 'Could not reach the website.';
-    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyS') {
+        e.preventDefault();
+        setStudioOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
+
   const disconnect = useCallback(() => {
-    clearConnection();
-    setConnection(null);
-  }, []);
+    void auth?.signOut();
+  }, [auth]);
 
-  const siteUrl = client?.siteUrl ?? (init.embedded ? '' : 'https://openwick.io');
+  const siteUrl = client?.siteUrl ?? (init.embedded ? '' : platformUrl);
   const loginUrl = client && client.mode === 'web' ? client.loginUrl('/app/') : null;
   const browseUrl = client ? client.browseUrl() : `${siteUrl}/strategies`;
 
@@ -400,14 +495,14 @@ export function App() {
     const sub = c
       ? `O ${formatValue(c.open, prec)}  H ${formatValue(c.high, prec)}  L ${formatValue(c.low, prec)}  C ${formatValue(c.close, prec)}`
       : '';
-    const canvas = chart.screenshot(`${ws.symbol} · ${TF_LABEL[ws.timeframe]}`, sub);
+    const canvas = chart.screenshot(`${displaySymbol(ws.symbol)} · ${TF_LABEL[ws.timeframe]}`, sub);
     canvas?.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
       a.href = url;
-      a.download = `openwick-${ws.symbol}-${ws.timeframe}-${stamp}.png`;
+      a.download = `openwick-${displaySymbol(ws.symbol).replace(/[^A-Za-z0-9._-]+/g, '_')}-${ws.timeframe}-${stamp}.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast({ title: 'Snapshot saved', body: a.download });
@@ -601,7 +696,34 @@ export function App() {
     [],
   );
 
-  const setSymbol = useCallback((s: string) => update({ symbol: s }), [update]);
+  // A source may lack the current bar size (Coinbase has no 4h): move to the closest one it has.
+  const setSymbol = useCallback(
+    (raw: string) => {
+      const s = normalizeSymbolId(raw) ?? raw; // e.g. a plain `BTCUSDT` from a marketplace signal
+      update({ symbol: s, timeframe: coerceTimeframe(s, wsRef.current.timeframe) });
+    },
+    [update],
+  );
+  const toggleWatch = useCallback(
+    (id: string) =>
+      update({
+        watchlist: wsRef.current.watchlist.includes(id)
+          ? wsRef.current.watchlist.filter((x) => x !== id)
+          : [...wsRef.current.watchlist, id],
+      }),
+    [update],
+  );
+  /** Download the bars currently visible on the chart as CSV. */
+  const exportCsv = useCallback(() => {
+    if (!chart) return;
+    const range = chart.getVisibleTimeRange();
+    const csv = candlesToCsv(candlesRef.current, range);
+    if (csv.split('\n').length <= 2)
+      return toast({ title: 'Nothing to export', body: 'No bars are visible.' });
+    const name = `openwick-${displaySymbol(wsRef.current.symbol).replace(/[^A-Za-z0-9._-]+/g, '_')}-${wsRef.current.timeframe}.csv`;
+    downloadText(name, csv);
+    toast({ title: 'CSV exported', body: name });
+  }, [chart, candlesRef, toast]);
 
   // ---------------------------------------------------------------- keyboard
   useEffect(() => {
@@ -656,12 +778,7 @@ export function App() {
   }, [chart, undo, redo]);
 
   // ---------------------------------------------------------------- render
-  const lastClose = data.candlesRef.current[data.candlesRef.current.length - 1]?.close ?? 0;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const pricePrec = useMemo(
-    () => pricePrecision(lastClose),
-    [ws.symbol, ready, Math.round(Math.log10(lastClose || 1))],
-  );
+  const pricePrec = fc.pricePrec;
   const strategyEntries = useMemo(
     () =>
       ws.scripts
@@ -700,7 +817,7 @@ export function App() {
             loginUrl={loginUrl}
             symbol={ws.symbol}
             onToggle={(id, on) => update({ marketOverlays: { ...ws.marketOverlays, [id]: on } })}
-            onConnect={() => setDialog({ kind: 'settings', market: true })}
+            onConnect={() => setDialog({ kind: 'auth' })}
             onRetry={market.retry}
             onSymbol={setSymbol}
           />
@@ -722,11 +839,26 @@ export function App() {
             onRemoveStudy={removeStudy}
           />
         );
+      case 'alerts':
+        return (
+          <AlertsPanel
+            state={alerts.state}
+            onNew={() => setDialog({ kind: 'alert' })}
+            onEdit={(a) => setDialog({ kind: 'alert', alertId: a.id })}
+            onToggle={(a) =>
+              alertStore.update(a.id, { status: a.status === 'active' ? 'paused' : 'active' })
+            }
+            onDelete={(a) => alertStore.remove(a.id)}
+            onClearHistory={() => alertStore.clearHistory()}
+            onSymbol={setSymbol}
+          />
+        );
       case 'data':
         return (
           <DataWindow
             candlesRef={data.candlesRef}
             version={data.version}
+            cell={ws.focused}
             interval={TIMEFRAME_MS[ws.timeframe]}
             studies={allStudies.filter((s) => s.visible)}
             pricePrec={pricePrec}
@@ -743,6 +875,7 @@ export function App() {
       <TopBar
         symbol={ws.symbol}
         timeframe={ws.timeframe}
+        favourites={ws.favouriteTimeframes}
         chartType={ws.chartType}
         canUndo={history.current.canUndo}
         canRedo={history.current.canRedo}
@@ -751,76 +884,121 @@ export function App() {
         marketMode={client?.mode ?? null}
         loginUrl={loginUrl}
         siteUrl={siteUrl}
-        live={ready ? data.live : 'offline'}
+        live={ready && !fc.replay.active ? data.live : 'offline'}
+        supportedTimeframes={timeframesFor(ws.symbol)}
+        watchlist={ws.watchlist}
+        onToggleWatch={toggleWatch}
+        onExportCsv={exportCsv}
+        tools={
+          <>
+            <LayoutMenu
+              layoutId={ws.layoutId}
+              sync={ws.sync}
+              presets={ws.presets}
+              onLayout={(id) => setWs((w) => setLayoutId(w, id))}
+              onSync={(sp) => setWs((w) => setSync(w, sp))}
+              onSave={(name) => setWs((w) => savePreset(w, name))}
+              onLoad={(id) => setWs((w) => loadPreset(w, id))}
+              onRename={(id, name) => setWs((w) => renamePreset(w, id, name))}
+              onDelete={(id) => setWs((w) => deletePreset(w, id))}
+            />
+            <ReplayButton cell={fc} />
+          </>
+        }
         onSymbol={setSymbol}
         onTimeframe={(timeframe) => update({ timeframe })}
+        onFavourites={(favouriteTimeframes) => update({ favouriteTimeframes })}
         onChartType={(chartType) => update({ chartType })}
         onIndicators={() => setDialog({ kind: 'indicators' })}
+        onAlert={() => setDialog({ kind: 'alert' })}
         onUndo={undo}
         onRedo={redo}
         onScreenshot={screenshot}
         onFullscreen={toggleFullscreen}
         onSettings={() => setDialog({ kind: 'settings' })}
-        onConnect={() => setDialog({ kind: 'settings', market: true })}
+        studio={studioOpen}
+        onStudio={() => setStudioOpen((o) => !o)}
+        onConnect={() => setDialog({ kind: 'auth' })}
         onDisconnect={disconnect}
       />
       <div className="workspace">
         <DrawingToolbar
           tool={tool}
-          magnet={ws.magnet}
+          dp={dp}
           stay={ws.stayInDrawing}
           locked={ws.drawingsLocked}
           hidden={ws.drawingsHidden}
           onTool={setTool}
-          onMagnet={() => update({ magnet: !ws.magnet })}
           onStay={() => update({ stayInDrawing: !ws.stayInDrawing })}
           onLock={() => update({ drawingsLocked: !ws.drawingsLocked })}
           onHide={() => update({ drawingsHidden: !ws.drawingsHidden })}
           onDeleteAll={() => chart?.removeAllDrawings()}
         />
         <div className="center">
-          <ChartView onReady={setChart}>
-            {ready && (
-              <Legend
-                layout={layout}
-                studies={allStudies}
-                candlesRef={data.candlesRef}
-                version={data.version}
-                symbol={ws.symbol}
-                tfLabel={TF_LABEL[ws.timeframe]}
-                source={data.state.status === 'ready' ? data.state.source : ''}
-                synthetic={data.state.status === 'ready' && data.state.synthetic}
-                pricePrec={pricePrec}
-                showVolume={ws.showVolume}
-                onToggle={toggleStudy}
-                onSettings={studySettings}
-                onRemove={removeStudy}
-              />
-            )}
-            {data.state.status === 'loading' && (
-              <div className="overlay">
-                <span className="spinner" />
-                Loading {ws.symbol}…
-              </div>
-            )}
-            {data.state.status === 'error' && (
-              <div className="overlay error" role="alert">
-                <p className="err-title">Could not load {ws.symbol}</p>
-                <p className="err-msg">{data.state.message}</p>
-                <div className="err-actions">
-                  <button type="button" className="btn" onClick={data.reload}>
-                    Retry
-                  </button>
-                  <button type="button" className="btn primary" onClick={() => setForceDemo(true)}>
-                    Use demo data
-                  </button>
-                </div>
-                <p className="hint">
-                  Demo data is synthetic and deterministic. It is not market data.
-                </p>
-              </div>
-            )}
-          </ChartView>
+          {selectedDrawing && !ws.drawingsLocked && (
+            <DrawingSettings
+              drawing={selectedDrawing}
+              chart={chart}
+              dp={dp}
+              onChange={(patch) => chart?.updateDrawing(selectedDrawing.id, patch)}
+              onEditText={() =>
+                setDialog({
+                  kind: 'text',
+                  id: selectedDrawing.id,
+                  text: selectedDrawing.text ?? '',
+                })
+              }
+              onDelete={() => chart?.removeDrawing(selectedDrawing.id)}
+              onAlert={
+                isAlertableDrawing(selectedDrawing.type)
+                  ? () => setDialog({ kind: 'alert', drawingId: selectedDrawing.id })
+                  : undefined
+              }
+            />
+          )}
+          <DrawingOverlay
+            chart={chart}
+            dp={dp}
+            drawings={drawings}
+            onTool={setTool}
+            onEditText={(id) =>
+              setDialog({ kind: 'text', id, text: drawings.find((x) => x.id === id)?.text ?? '' })
+            }
+          />
+          <LayoutGrid
+            layoutId={ws.layoutId}
+            splits={ws.splits}
+            onSplits={(sp) => setWs((w) => setSplits(w, sp))}
+            render={(i) => {
+              const c = cells[i] as Cell;
+              const cf = ws.cells[i] as CellConfig;
+              const isFocus = i === ws.focused;
+              return (
+                <ChartCell
+                  cell={c}
+                  symbol={cf.symbol}
+                  tfLabel={TF_LABEL[cf.timeframe]}
+                  showVolume={ws.showVolume}
+                  focused={isFocus}
+                  multi={ws.layoutId !== '1'}
+                  legendStudies={isFocus ? allStudies : c.studies}
+                  syncCrosshair={ws.sync.crosshair}
+                  onFocus={() => {
+                    leaderRef.current = i;
+                    setWs((w) => focusCell(w, i));
+                  }}
+                  onHover={() => {
+                    leaderRef.current = i;
+                  }}
+                  onToggle={toggleStudy}
+                  onSettings={studySettings}
+                  onRemove={removeStudy}
+                  onUseDemo={() => setForceDemo(true)}
+                />
+              );
+            }}
+          />
+          <ReplayBar cell={fc} />
           <BottomPanel
             open={ws.bottomOpen}
             tab={ws.bottomTab}
@@ -866,8 +1044,10 @@ export function App() {
         <SidebarTabs
           tab={ws.sidebarTab}
           signalBadge={unseen}
+          alertBadge={alerts.unseen}
           onTab={(sidebarTab) => {
             if (sidebarTab === 'signals') setUnseen(0);
+            if (sidebarTab === 'alerts') alerts.clearUnseen();
             update({ sidebarTab });
           }}
         />
@@ -914,6 +1094,26 @@ export function App() {
           }}
         />
       )}
+      {dialog?.kind === 'alert' && (
+        <AlertDialog
+          alert={alerts.state.alerts.find((a) => a.id === dialog.alertId)}
+          symbol={ws.symbol}
+          timeframe={ws.timeframe}
+          lastPrice={data.candlesRef.current[data.candlesRef.current.length - 1]?.close ?? null}
+          price={dialog.price}
+          drawingId={dialog.drawingId}
+          drawings={drawings}
+          onClose={() => setDialog(null)}
+          onSave={(a, isNew) => {
+            if (isNew) alertStore.add(a);
+            else alertStore.update(a.id, a);
+            setDialog(null);
+            update({ sidebarTab: 'alerts' });
+            alerts.clearUnseen();
+          }}
+        />
+      )}
+      <AlertAxisMenu chart={chart} onAdd={(price) => setDialog({ kind: 'alert', price })} />
       {dialog?.kind === 'text' && (
         <TextDialog
           initial={dialog.text}
@@ -934,7 +1134,17 @@ export function App() {
           showVolume={ws.showVolume}
           embedded={init.embedded}
           mock={init.mock}
-          connection={connection}
+          signedIn={authState.status === 'signed-in'}
+          platformUrl={platformUrl}
+          onPlatformUrl={(u) => {
+            const n = savePlatformUrl(u);
+            if (n && n !== platformUrl) {
+              auth?.dispose(); // in-memory session only; stored credentials belong to the old URL
+              setPlatformUrl(n);
+            }
+            return n !== null;
+          }}
+          onOpenAuth={() => setDialog({ kind: 'auth' })}
           focusMarket={dialog.market === true}
           libraryUrl={libSetting}
           libraryUrlLocked={libraryUrlLocked}
@@ -944,10 +1154,32 @@ export function App() {
           }}
           onTheme={(theme) => update({ theme })}
           onVolume={(showVolume) => update({ showVolume })}
-          onConnect={connect}
           onDisconnect={disconnect}
           onClose={() => setDialog(null)}
         />
+      )}
+      {dialog?.kind === 'auth' && auth && (
+        <AuthDialog
+          session={auth}
+          state={authState}
+          platformUrl={platformUrl}
+          embedded={init.embedded}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {studioOpen && (
+        <Suspense fallback={<div className="bp-empty">Loading the Studio…</div>}>
+          <StudioView
+            candlesRef={data.candlesRef}
+            symbol={ws.symbol}
+            timeframe={ws.timeframe}
+            ready={ready}
+            barCount={data.barCount}
+            hasMarkers={studioMarkers.length > 0}
+            onMarkers={setStudioMarkers}
+            onClose={() => setStudioOpen(false)}
+          />
+        </Suspense>
       )}
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-auth-loopback-wait"
+description = "Enables the auth_loopback_wait command without any pre-configured scope."
+commands.allow = ["auth_loopback_wait"]
+
+[[permission]]
+identifier = "deny-auth-loopback-wait"
+description = "Denies the auth_loopback_wait command without any pre-configured scope."
+commands.deny = ["auth_loopback_wait"]

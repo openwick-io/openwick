@@ -12,7 +12,7 @@
     "dev": "pnpm --filter @openwick/app dev",
     "build": "pnpm --filter @openwick/app build",
     "preview": "pnpm --filter @openwick/app preview",
-    "test": "pnpm -r --if-present --filter '!@openwick/engine' test",
+    "test": "pnpm -r --if-present --filter '!@openwick/engine' test && node --test e2e/mock-platform/tokens.test.mjs",
     "engine:wasm": "node scripts/ensure-engine-wasm.mjs",
     "typecheck": "pnpm -r --if-present --filter '!@openwick/engine' typecheck",
     "lint": "eslint . && prettier --check .",
@@ -23,10 +23,13 @@
     "rust:fmt": "cargo fmt --all --check",
     "rust:lint": "cargo clippy -p openwick-core --all-targets -- -D warnings",
     "rust:test": "cargo test -p openwick-core",
-    "sync-library": "node scripts/sync-library.mjs"
+    "sync-library": "node scripts/sync-library.mjs",
+    "dev:platform": "node e2e/mock-platform/server.mjs",
+    "e2e": "playwright test"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
+    "@playwright/test": "^1.65.2",
     "eslint": "^9.0.0",
     "eslint-plugin-react-hooks": "^5.0.0",
     "globals": "^15.0.0",

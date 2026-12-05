@@ -5,17 +5,28 @@ import type {
   ChartType,
   CrosshairInfo,
   Drawing,
+  DrawingStyle,
   DrawingTool,
   DrawingType,
+  MagnetMode,
   Marker,
   PaneLayout,
   PriceRange,
   StudySpec,
   TimeRange,
 } from './types';
+import { styleOf } from './types';
 import { darkTheme, type Theme } from './theme';
 import { Canvas2DRenderer } from './canvas2d';
-import type { AxisTag, MarkerGeom, PaneScene, Rect, Renderer, Scene } from './renderer';
+import type {
+  AxisTag,
+  MarkerGeom,
+  OverlayLine,
+  PaneScene,
+  Rect,
+  Renderer,
+  Scene,
+} from './renderer';
 import { LinearScale, clampRange, panRange, zoomRange } from './math/scale';
 import {
   candleExtent,
@@ -39,7 +50,7 @@ import { formatCompact, formatCountdown, formatValue, pricePrecision } from './m
 import { heikinAshi, heikinAshiBar } from './math/heikin-ashi';
 import type { Pt } from './math/geometry';
 import {
-  ANCHOR_COUNT,
+  toolDef,
   hitTestDrawing,
   newDrawingId,
   resolveDrawing,
@@ -47,6 +58,9 @@ import {
   type DrawingHit,
 } from './drawings';
 import { attachInput, type PointerInfo } from './input';
+
+/** Drawing copied with `copyDrawing` (shared by all charts in the page). */
+let drawingClipboard: Drawing | null = null;
 
 export interface ChartOptions {
   theme?: Partial<Theme>;
@@ -69,6 +83,10 @@ export interface ChartEvents {
   paneWeights: Record<string, number>;
   scale: { mode: ScaleMode; auto: boolean };
   markerHover: Marker | null;
+  /** The visible time window changed (pan, zoom, new data). Used to sync several charts. */
+  view: TimeRange;
+  /** Right-click on a drawing (selected first). Client px; `id` null never fires (native menu is kept). */
+  drawingMenu: { id: string; x: number; y: number };
 }
 
 type Listener<K extends keyof ChartEvents> = (v: ChartEvents[K]) => void;
@@ -81,6 +99,7 @@ const MIN_PANE_H = 48;
 const MAIN_PANE_WEIGHT = 3;
 const DIVIDER_HIT = 4;
 const DEFAULT_DRAWING_COLOR = '#5d9cff';
+const WEAK_MAGNET_PX = 16;
 const MAIN = 'price';
 
 interface PaneState {
@@ -127,15 +146,17 @@ export class Chart {
   private scaleMode: ScaleMode = 'linear';
   private showVolume = true;
   private precisionOverride: number | null = null;
-  private watermark = '';
   private studies: StudySpec[] = [];
   private markers: Marker[] = [];
+  private overlayLines: OverlayLine[] = [];
   private paneWeights = new Map<string, number>();
   private paneStates = new Map<string, PaneState>();
 
   private drawings: Drawing[] = [];
   private tool: DrawingTool = 'crosshair';
-  private magnet = false;
+  private magnetMode: MagnetMode = 'off';
+  private toolDefaults: Partial<Record<string, DrawingStyle>> = {};
+  private detachMenu: () => void = () => {};
   private stayInDrawing = true;
   private locked = false;
   private drawingsHidden = false;
@@ -149,6 +170,7 @@ export class Chart {
 
   private scene: Scene | null = null;
   private lastLayoutKey = '';
+  private lastViewKey = '';
   private lastCrosshairKey = '';
   private readonly listeners = new Map<keyof ChartEvents, Set<(v: never) => void>>();
 
@@ -193,6 +215,17 @@ export class Chart {
         if (this.handleKey(e)) e.preventDefault();
       },
     });
+    const menuEl = el ?? container;
+    const onCtx = (ev: MouseEvent) => {
+      const r = menuEl.getBoundingClientRect();
+      const hit = this.hitDrawing({ x: ev.clientX - r.left, y: ev.clientY - r.top });
+      if (!hit) return;
+      ev.preventDefault();
+      this.select(hit.geom.drawing.id);
+      this.emit('drawingMenu', { id: hit.geom.drawing.id, x: ev.clientX, y: ev.clientY });
+    };
+    menuEl.addEventListener('contextmenu', onCtx);
+    this.detachMenu = () => menuEl.removeEventListener('contextmenu', onCtx);
     // Re-render once a second while live so the bar countdown ticks.
     this.clock = setInterval(() => {
       if (this.countdownText()) this.invalidate();
@@ -285,6 +318,14 @@ export class Chart {
     return { ...this.view };
   }
 
+  /** Set the visible time window (clamped like a user pan/zoom). No-op when unchanged. */
+  setVisibleTimeRange(range: TimeRange): void {
+    const v = this.clampView(range.from, range.to);
+    if (v.from === this.view.from && v.to === this.view.to) return;
+    this.view = v;
+    this.invalidate();
+  }
+
   // ---------------------------------------------------------------- appearance
 
   setTheme(theme: Partial<Theme>): void {
@@ -333,11 +374,6 @@ export class Chart {
     return pricePrecision(last ? last.close : 0);
   }
 
-  setWatermark(text: string): void {
-    this.watermark = text;
-    this.invalidate();
-  }
-
   setStudies(studies: StudySpec[]): void {
     this.studies = studies;
     for (const s of studies) {
@@ -349,6 +385,24 @@ export class Chart {
   setMarkers(markers: Marker[]): void {
     this.markers = markers;
     this.invalidate();
+  }
+
+  /** Host-owned horizontal price lines (alert levels): dashed line plus a tagged label on the price axis. */
+  setOverlayLines(lines: OverlayLine[]): void {
+    this.overlayLines = lines;
+    this.invalidate();
+  }
+
+  /** Price under a viewport point (main pane), and whether the point is on the price axis. */
+  priceAtClient(clientX: number, clientY: number): { price: number; onAxis: boolean } | null {
+    const s = this.scene;
+    const pane = s?.panes.find((p) => p.main);
+    if (!s || !pane || !this.canvas) return null;
+    const r = this.canvas.getBoundingClientRect();
+    const x = clientX - r.left;
+    const y = clientY - r.top;
+    if (y < pane.rect.y || y > pane.rect.y + pane.rect.h || x < 0 || x > s.width) return null;
+    return { price: pane.yScale.fromPx(y), onAxis: x >= s.axisX };
   }
 
   getPaneWeights(): Record<string, number> {
@@ -374,8 +428,96 @@ export class Chart {
     return this.tool;
   }
 
+  /** Boolean shorthand kept for older callers: on = strong. */
   setMagnet(on: boolean): void {
-    this.magnet = on;
+    this.magnetMode = on ? 'strong' : 'off';
+  }
+
+  /** off / weak (snap to OHLC only within ~16px) / strong (always snap to the nearest bar and OHLC value). */
+  setMagnetMode(mode: MagnetMode): void {
+    this.magnetMode = mode;
+  }
+
+  getMagnetMode(): MagnetMode {
+    return this.magnetMode;
+  }
+
+  /** Style new drawings of a tool start with (colour, width, dash, levels, ...), keyed by drawing type. */
+  setToolDefaults(map: Partial<Record<string, DrawingStyle>>): void {
+    this.toolDefaults = map;
+  }
+
+  bringToFront(id: string): void {
+    const i = this.drawings.findIndex((d) => d.id === id);
+    if (i < 0 || i === this.drawings.length - 1) return;
+    this.drawings.push(this.drawings.splice(i, 1)[0] as Drawing);
+    this.commitDrawings();
+  }
+
+  sendToBack(id: string): void {
+    const i = this.drawings.findIndex((d) => d.id === id);
+    if (i <= 0) return;
+    this.drawings.unshift(this.drawings.splice(i, 1)[0] as Drawing);
+    this.commitDrawings();
+  }
+
+  private cloneShifted(d: Drawing, bars: number): Drawing {
+    return {
+      ...d,
+      id: newDrawingId(),
+      points: d.points.map((p) => ({ time: p.time + bars * this.interval, price: p.price })),
+      levels: d.levels ? [...d.levels] : undefined,
+      levelColors: d.levelColors ? { ...d.levelColors } : undefined,
+    };
+  }
+
+  /** Duplicate a drawing a few bars to the right, select the copy and return its id. */
+  duplicateDrawing(id: string | null = this.selectedId): string | null {
+    const d = this.drawings.find((q) => q.id === id);
+    if (!d) return null;
+    const c = this.cloneShifted(d, 3);
+    this.drawings.push(c);
+    this.select(c.id);
+    this.commitDrawings();
+    return c.id;
+  }
+
+  copyDrawing(id: string | null = this.selectedId): boolean {
+    const d = this.drawings.find((q) => q.id === id);
+    if (!d) return false;
+    drawingClipboard = { ...d, points: d.points.map((p) => ({ ...p })) };
+    return true;
+  }
+
+  hasCopiedDrawing(): boolean {
+    return drawingClipboard !== null;
+  }
+
+  /** Paste the copied drawing (offset a few bars, so it is visible), select it and return its id. */
+  pasteDrawing(): string | null {
+    if (!drawingClipboard) return null;
+    const c = this.cloneShifted(drawingClipboard, 3);
+    delete c.locked;
+    this.drawings.push(c);
+    drawingClipboard = { ...c, points: c.points.map((p) => ({ ...p })) };
+    this.select(c.id);
+    this.commitDrawings();
+    return c.id;
+  }
+
+  /** Move a drawing by whole bars and screen pixels (positive px = down). */
+  nudgeDrawing(id: string, bars: number, px: number): void {
+    const d = this.drawings.find((q) => q.id === id);
+    const yScale = this.scene?.panes[0]?.yScale;
+    if (!d || !yScale) return;
+    this.replaceDrawing({
+      ...d,
+      points: d.points.map((p) => ({
+        time: p.time + bars * this.interval,
+        price: px ? yScale.fromPx(yScale.toPx(p.price) + px) : p.price,
+      })),
+    });
+    this.commitDrawings();
   }
 
   /**
@@ -456,8 +598,28 @@ export class Chart {
    * Keyboard shortcuts (also callable by the host for global key handling). Arrows pan, +/-
    * and up/down zoom, Del removes the selected drawing, Esc cancels. Returns true if handled.
    */
-  handleKey(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>): boolean {
+  handleKey(
+    e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'> & { shiftKey?: boolean },
+  ): boolean {
     const w = this.plotWidth();
+    const sel = this.drawings.find((d) => d.id === this.selectedId);
+    if (
+      sel &&
+      !this.locked &&
+      !sel.locked &&
+      !this.drawingsHidden &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      e.key.startsWith('Arrow')
+    ) {
+      // arrows nudge the selected drawing: one bar sideways, ~3px (Shift: 10x) up / down
+      const k = e.shiftKey ? 10 : 1;
+      if (e.key === 'ArrowLeft') this.nudgeDrawing(sel.id, -k, 0);
+      else if (e.key === 'ArrowRight') this.nudgeDrawing(sel.id, k, 0);
+      else this.nudgeDrawing(sel.id, 0, (e.key === 'ArrowUp' ? -3 : 3) * k);
+      return true;
+    }
     switch (e.key) {
       case 'ArrowLeft':
         this.panBy(w * 0.08);
@@ -479,6 +641,12 @@ export class Chart {
       case 'Backspace':
         if (this.selectedId) {
           this.removeDrawing(this.selectedId);
+          return true;
+        }
+        return false;
+      case 'Enter':
+        if (this.creating) {
+          this.finishPoly();
           return true;
         }
         return false;
@@ -550,6 +718,7 @@ export class Chart {
     clearInterval(this.clock);
     this.resizeObserver.disconnect();
     this.detachInput();
+    this.detachMenu();
     this.renderer.destroy();
     this.listeners.clear();
   }
@@ -670,6 +839,11 @@ export class Chart {
       timeAxisHeight: s.timeAxis.h,
       panes: s.panes.map((p) => ({ id: p.id, top: p.rect.y, height: p.rect.h })),
     };
+    const vkey = `${this.view.from}|${this.view.to}`;
+    if (vkey !== this.lastViewKey) {
+      this.lastViewKey = vkey;
+      this.emit('view', { ...this.view });
+    }
     const key = JSON.stringify(layout);
     if (key === this.lastLayoutKey) return;
     this.lastLayoutKey = key;
@@ -782,6 +956,15 @@ export class Chart {
             sub: this.countdownText(),
           });
         }
+        for (const o of this.overlayLines)
+          tags.push({
+            y: yScale.toPx(o.price),
+            text: formatValue(o.price, precision),
+            bg: o.color,
+            fg: '#1a1205',
+            icon: o.icon,
+            hideOffscreen: true,
+          });
         if (this.showVolume) {
           let maxVol = 0;
           for (let i = visible.start; i < visible.end; i++) {
@@ -792,7 +975,7 @@ export class Chart {
         }
       }
       for (const k of ticks) maxLabel = Math.max(maxLabel, measureText(k.label));
-      for (const g of tags) maxLabel = Math.max(maxLabel, measureText(g.text));
+      for (const g of tags) maxLabel = Math.max(maxLabel, measureText(g.text) + (g.icon ? 14 : 0));
       panes.push({
         id: L.id,
         main,
@@ -853,6 +1036,9 @@ export class Chart {
       precision,
       measureText,
       fontSize: t.fontSize,
+      candles: this.candles,
+      up: t.up,
+      down: t.down,
     };
     const drawings: DrawingGeom[] = [];
     if (!this.drawingsHidden) {
@@ -903,6 +1089,13 @@ export class Chart {
         lastPriceLine = { y, color: last.close >= last.open ? t.up : t.down };
     }
 
+    const overlayPx: { y: number; color: string }[] = [];
+    for (const o of this.overlayLines) {
+      const y = mainPane.yScale.toPx(o.price);
+      if (y >= mainPane.rect.y && y <= mainPane.rect.y + mainPane.rect.h)
+        overlayPx.push({ y, color: o.color });
+    }
+
     const xTarget = Math.max(2, Math.floor(plotW / 100));
     const scene: Scene = {
       width: this.width,
@@ -919,10 +1112,10 @@ export class Chart {
       volume,
       panes,
       lastPriceLine,
+      overlayLines: overlayPx,
       crosshair,
       drawings,
       markers,
-      watermark: this.watermark,
       precision,
     };
     this.scene = scene;
@@ -963,10 +1156,28 @@ export class Chart {
   }
 
   /** Data-space anchor for a pointer position on the main pane (magnet snaps to OHLC). */
-  private anchorAt(x: number, y: number, snap = this.magnet): Anchor | null {
+  private anchorAt(
+    x: number,
+    y: number,
+    snapArg: MagnetMode | boolean = this.magnetMode,
+    constrainFrom?: Anchor,
+  ): Anchor | null {
     const s = this.scene;
     const pane = s?.panes[0];
     if (!s || !pane) return null;
+    const mode: MagnetMode = snapArg === true ? 'strong' : snapArg === false ? 'off' : snapArg;
+    let snap = mode !== 'off';
+    if (constrainFrom) {
+      // Shift: keep the length from the previous anchor but snap its angle to 15 degrees
+      const ox = s.xScale.toPx(constrainFrom.time);
+      const oy = pane.yScale.toPx(constrainFrom.price);
+      const len = Math.hypot(x - ox, y - oy);
+      const step = Math.PI / 12;
+      const ang = Math.round(Math.atan2(y - oy, x - ox) / step) * step;
+      x = ox + Math.cos(ang) * len;
+      y = oy + Math.sin(ang) * len;
+      snap = false;
+    }
     let time = s.xScale.fromPx(x);
     let price = pane.yScale.fromPx(y);
     if (snap && this.candles.length) {
@@ -984,9 +1195,23 @@ export class Chart {
           }
         }
         price = best;
+        if (
+          mode === 'weak' &&
+          Math.hypot(s.xScale.toPx(time) - x, pane.yScale.toPx(price) - y) > WEAK_MAGNET_PX
+        ) {
+          time = s.xScale.fromPx(x);
+          price = pane.yScale.fromPx(y);
+        }
       }
     }
     return { time, price };
+  }
+
+  /** Previous anchor of the drawing being created when Shift is held (angle constraint), else undefined. */
+  private constrainBase(p: PointerInfo): Anchor | undefined {
+    const d = this.creating;
+    if (!p.shift || !d || toolDef(d.type).anchors === 'free') return undefined;
+    return d.points[d.points.length - 2];
   }
 
   private hitDrawing(p: Pt): { geom: DrawingGeom; hit: DrawingHit } | null {
@@ -1027,29 +1252,69 @@ export class Chart {
   }
 
   private startCreate(type: DrawingType, p: PointerInfo, a: Anchor): void {
+    const def = toolDef(type);
     const d: Drawing = {
       id: newDrawingId(),
       type,
-      points: ANCHOR_COUNT[type] === 1 ? [a] : [a, { ...a }],
+      points: [a],
       color: type === 'measure' ? this.theme.line : this.drawingColor,
+      ...(type === 'measure' ? {} : styleOf(this.toolDefaults[type] ?? {})),
     };
-    if (ANCHOR_COUNT[type] === 1) {
+    if (def.anchors === 1) {
       this.finishCreate(d);
       return;
     }
+    // the last point floats under the pointer until it is placed (freehand tools collect points instead)
+    if (def.anchors !== 'free') d.points.push({ ...a });
     this.creating = d;
     this.drag = { kind: 'create', x0: p.x, y0: p.y };
   }
 
+  /** Fix the floating point of the drawing being created and either finish it or start the next point. */
+  private placePoint(a: Anchor): void {
+    const d = this.creating;
+    if (!d) return;
+    const def = toolDef(d.type);
+    d.points[d.points.length - 1] = a;
+    if (def.anchors === 'free') {
+      this.finishCreate(d);
+      return;
+    }
+    const needed = def.anchors === 'poly' ? Infinity : (def.place ?? def.anchors);
+    if (d.points.length >= needed) this.finishCreate(d);
+    else d.points.push({ ...a });
+  }
+
+  /** Finish a polyline-style drawing (double-click / Enter): drop the floating point and duplicates. */
+  private finishPoly(): void {
+    const d = this.creating;
+    if (!d || toolDef(d.type).anchors !== 'poly') return;
+    const pts: Anchor[] = [];
+    for (const q of d.points.slice(0, -1)) {
+      const last = pts[pts.length - 1];
+      if (!last || last.time !== q.time || last.price !== q.price) pts.push(q);
+    }
+    if (pts.length < 2) {
+      this.creating = null;
+      this.drag = null;
+      this.invalidate();
+      return;
+    }
+    d.points = pts;
+    this.finishCreate(d);
+  }
+
   private finishCreate(d: Drawing): void {
     this.creating = null;
+    const def = toolDef(d.type);
+    if (def.complete) d.points = def.complete(d.points);
     if (d.type === 'measure') {
       this.measureDrawing = d;
     } else {
       this.drawings.push(d);
       this.select(d.id);
       this.commitDrawings();
-      if (d.type === 'text') this.emit('textRequest', { id: d.id, text: d.text ?? '' });
+      if (def.needsText) this.emit('textRequest', { id: d.id, text: d.text ?? '' });
     }
     if (isDrawingTool(this.tool) && (!this.stayInDrawing || d.type === 'measure')) {
       this.setToolInternal('crosshair');
@@ -1082,9 +1347,9 @@ export class Chart {
 
     // second click of a click-click drawing
     if (this.creating) {
-      const a = this.anchorAt(p.x, p.y);
-      if (a) this.creating.points[1] = a;
-      this.finishCreate(this.creating);
+      const a = this.anchorAt(p.x, p.y, this.magnetMode, this.constrainBase(p));
+      if (a) this.placePoint(a);
+      this.invalidate();
       return;
     }
     if (pane.main && (isDrawingTool(this.tool) || (p.shift && !p.touch))) {
@@ -1102,7 +1367,7 @@ export class Chart {
       if (hit) {
         const d = hit.geom.drawing;
         this.select(d.id);
-        if (!this.locked) {
+        if (!this.locked && !d.locked) {
           if (hit.hit.kind === 'handle')
             this.drag = { kind: 'handle', id: d.id, index: hit.hit.index, before: d };
           else
@@ -1131,8 +1396,21 @@ export class Chart {
     this.pointer = p;
     const s = this.scene;
     if (this.creating) {
-      const a = this.anchorAt(p.x, p.y);
-      if (a) this.creating.points[1] = a;
+      const a = this.anchorAt(p.x, p.y, this.magnetMode, this.constrainBase(p));
+      const d = this.creating;
+      if (a && toolDef(d.type).anchors === 'free') {
+        if (pressed) {
+          const last = d.points[d.points.length - 1];
+          const s2 = this.scene;
+          const lp =
+            last && s2
+              ? { x: s2.xScale.toPx(last.time), y: s2.panes[0]!.yScale.toPx(last.price) }
+              : null;
+          if (!lp || Math.hypot(lp.x - p.x, lp.y - p.y) >= 3) d.points.push(a);
+        }
+      } else if (a) {
+        d.points[d.points.length - 1] = a;
+      }
     }
     const drag = this.drag;
     if (drag && pressed && s) {
@@ -1189,7 +1467,10 @@ export class Chart {
         }
         case 'handle': {
           const d = this.drawings.find((q) => q.id === drag.id);
-          const a = this.anchorAt(p.x, p.y);
+          const base = p.shift
+            ? (d?.points[drag.index - 1] ?? d?.points[drag.index + 1])
+            : undefined;
+          const a = this.anchorAt(p.x, p.y, this.magnetMode, base);
           if (d && a) {
             const pts = d.points.slice();
             pts[drag.index] = a;
@@ -1229,10 +1510,18 @@ export class Chart {
     this.drag = null;
     if (!drag) return;
     switch (drag.kind) {
-      case 'create':
-        if (this.creating && Math.hypot(p.x - drag.x0, p.y - drag.y0) >= 4)
-          this.finishCreate(this.creating);
+      case 'create': {
+        const d = this.creating;
+        if (!d) break;
+        if (toolDef(d.type).anchors === 'free') {
+          if (d.points.length >= 2) this.finishCreate(d);
+          else this.creating = null;
+        } else if (Math.hypot(p.x - drag.x0, p.y - drag.y0) >= 4) {
+          const a = this.anchorAt(p.x, p.y, this.magnetMode, this.constrainBase(p));
+          if (a) this.placePoint(a);
+        }
         break;
+      }
       case 'handle':
       case 'move': {
         const d = this.drawings.find((q) => q.id === drag.id);
@@ -1268,8 +1557,12 @@ export class Chart {
       if (pane) this.setAutoScale(true, pane.id);
       return;
     }
+    if (this.creating) {
+      this.finishPoly();
+      return;
+    }
     const hit = this.hitDrawing(p);
-    if (hit?.geom.drawing.type === 'text' && !this.locked) {
+    if (hit && toolDef(hit.geom.drawing.type).needsText && !this.locked) {
       this.emit('textRequest', { id: hit.geom.drawing.id, text: hit.geom.drawing.text ?? '' });
     }
   }
