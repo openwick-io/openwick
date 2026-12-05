@@ -13,7 +13,7 @@ packages/chart        TypeScript chart engine (no React, no app code)
 apps/app              React 19 + Vite UI; thin wrapper around the chart
 apps/app/src-tauri    Tauri 2 shell crate (commands, config, capabilities)
 crates/core           Rust: Candle/Interval types, Binance klines client, CoreError
-engine/               Script engine: Starlark language, sandbox, backtester, wasm bindings (own Cargo workspace)
+openwick-engine/       Script engine (git submodule): Starlark language, sandbox, backtester, wasm bindings (own Cargo workspace)
 e2e/                  Playwright tests and helpers for the agent loop (docs/agents)
 ```
 
@@ -96,7 +96,7 @@ data") and always labelled synthetic, so it is never mistaken for market data.
 - `store.ts`: Installed scripts and My scripts (localStorage, synchronous, observable).
 - `runtime.ts`: the `ScriptRuntime` interface (`run(source, input, signal?)`) with a `WorkerRuntime`
   (module Web Worker around `@openwick/engine` wasm, created on the first run), a `NativeRuntime` (Tauri
-  command `run_script`, `openwick-script` crate from `engine/`, on a blocking thread) and a
+  command `run_script`, `openwick-script` crate from `openwick-engine/`, on a blocking thread) and a
   `MockRuntime` for tests. Nothing engine-related loads until a script is added to a chart.
 - `state/useScripts.ts` runs the scripts on the chart: debounced re-runs on symbol/interval/params change and on
   new bars (never per tick), at most the newest 5000 bars. Added scripts are stored in the workspace with their
@@ -121,7 +121,7 @@ mounted underneath, so markers survive closing it). No network, no account.
 - `optimize.ts`: grid generation, metrics, ranking, `runGrid` (sequential, cancellable, engine-agnostic).
   `walkforward.ts`: window splitting, `runWalkForward`, summary. `runner.ts`: engine run + backtest glue.
 - `project.ts` (paths, `param()` discovery across files, diagnostics with columns), `tokenizer.ts` (highlighting),
-  `builtins.ts` (autocomplete catalogue from LANGUAGE.md), `templates.ts` (bundled `engine/examples` via `?raw`),
+  `builtins.ts` (autocomplete catalogue from LANGUAGE.md), `templates.ts` (bundled `openwick-engine/examples` via `?raw`),
   `store.ts` (localStorage key `openwick.studio.v1`, sanitised on load), `chartmath.ts`, `useStudio.ts` (state and
   actions), `studio.css` (all rules are `.studio-*`).
 - The editor is a transparent `<textarea>` over a highlighted `<pre>` (no editor dependency). The equity chart is a

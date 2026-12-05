@@ -20,7 +20,7 @@ Free, open-source charting app for crypto markets. It runs in your browser at
 - **Indicators**: SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV and volume, in
   the main chart or their own panes.
 - **Scripts and backtests**: write indicators and strategies in a small Python-like language
-  ([`engine/`](engine/)), run them on your own device and see
+  ([`openwick-engine/`](openwick-engine/)), run them on your own device and see
   backtest stats and signals. A free community library is built in (see below).
 - **Your workspace is saved locally** in the browser (or the desktop app). Nothing is sent to an Openwick
   server.
@@ -43,12 +43,12 @@ The catalogue is fetched live from jsDelivr (5 s timeout) with a bundled offline
 every downloaded script is verified against the SHA-256 in the index. Override the source in
 **Settings → Advanced → Library URL** or with `?library=<url>`.
 
-The script engine lives in `engine/`; the library is a git submodule under `vendor/`:
+The script engine lives in `openwick-engine/` (a git submodule); the library is a git submodule under `vendor/`:
 
 ```sh
 git clone --recurse-submodules https://github.com/openwick-io/openwick.git   # or: git submodule update --init (library only)
 pnpm install
-pnpm engine:wasm      # builds engine/'s wasm (needs Rust + wasm32 target + wasm-pack)
+pnpm engine:wasm      # builds the engine's wasm (needs Rust + wasm32 target + wasm-pack)
 pnpm sync-library     # regenerates the offline snapshot from vendor/openwick-library (runs on dev/build/test)
 ```
 
@@ -108,7 +108,7 @@ cargo test -p openwick-core
 | `apps/app`             | React + Vite UI, runs in the browser and inside Tauri          |
 | `apps/app/src-tauri`   | Tauri 2 shell crate                                            |
 | `crates/core`          | Rust: candle types, Binance klines client                      |
-| `engine/`              | Script engine: Starlark, sandbox, backtester (Rust, wasm)      |
+| `openwick-engine/`     | Script engine: Starlark, sandbox, backtester (Rust, wasm)      |
 | `vendor/`              | Submodule: openwick-library (community scripts)                |
 | `docs/agents/`         | Agent loop: trader testers, fixers, reviewers                  |
 | `docs/ARCHITECTURE.md` | Design notes                                                   |

@@ -11,7 +11,7 @@ Input: one GitHub issue labelled `ready`. Output: one PR.
    `packages/chart/src/drawings/`; new UI gets `data-testid`s.
 4. Run `pnpm typecheck && pnpm lint && pnpm test && pnpm build`, `pnpm e2e` for UI changes, and for Rust
    changes `cargo fmt --all --check`, `cargo clippy -p openwick-core --all-targets -- -D warnings`,
-   `cargo test -p openwick-core` (engine: the same inside `engine/` with `--workspace`).
+   `cargo test -p openwick-core` (engine: the same inside `openwick-engine/` with `--workspace`).
 5. Open a PR: what was wrong, what you changed, how you verified it (paste test names), `Fixes #<n>`.
    Include a before/after screenshot for visual changes.
 

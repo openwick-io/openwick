@@ -1,14 +1,14 @@
-/** Starter strategies bundled with the Studio (from engine/examples and engine/example-projects). */
-import emaCross from '../../../../engine/examples/ema_cross.star?raw';
-import rsiReversion from '../../../../engine/examples/rsi_reversion.star?raw';
-import rsi2 from '../../../../engine/examples/rsi2_pullback.star?raw';
-import bollinger from '../../../../engine/examples/bollinger_breakout.star?raw';
-import donchian from '../../../../engine/examples/donchian_breakout.star?raw';
-import macd from '../../../../engine/examples/macd_momentum.star?raw';
-import tripleEma from '../../../../engine/examples/triple_ema_swing.star?raw';
-import trendMain from '../../../../engine/example-projects/trend-filter/main.star?raw';
-import trendFilters from '../../../../engine/example-projects/trend-filter/lib/filters.star?raw';
-import trendSignals from '../../../../engine/example-projects/trend-filter/lib/signals.star?raw';
+/** Starter strategies bundled with the Studio (from openwick-engine/examples and openwick-engine/example-projects). */
+import emaCross from '../../../../openwick-engine/examples/ema_cross.star?raw';
+import rsiReversion from '../../../../openwick-engine/examples/rsi_reversion.star?raw';
+import rsi2 from '../../../../openwick-engine/examples/rsi2_pullback.star?raw';
+import bollinger from '../../../../openwick-engine/examples/bollinger_breakout.star?raw';
+import donchian from '../../../../openwick-engine/examples/donchian_breakout.star?raw';
+import macd from '../../../../openwick-engine/examples/macd_momentum.star?raw';
+import tripleEma from '../../../../openwick-engine/examples/triple_ema_swing.star?raw';
+import trendMain from '../../../../openwick-engine/example-projects/trend-filter/main.star?raw';
+import trendFilters from '../../../../openwick-engine/example-projects/trend-filter/lib/filters.star?raw';
+import trendSignals from '../../../../openwick-engine/example-projects/trend-filter/lib/signals.star?raw';
 import type { Files } from './project';
 
 export interface Template {

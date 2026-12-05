@@ -7,9 +7,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const pkg = join(root, 'engine/packages/engine-js');
+const pkg = join(root, 'openwick-engine/packages/engine-js');
 if (!existsSync(join(pkg, 'package.json'))) {
-  console.error('ensure-engine-wasm: engine/packages/engine-js is missing.');
+  console.error('ensure-engine-wasm: openwick-engine/packages/engine-js is missing.');
   process.exit(1);
 }
 if (existsSync(join(pkg, 'wasm/openwick_engine_bg.wasm'))) process.exit(0);

@@ -1,4 +1,4 @@
-/** Autocomplete catalogue: engine builtins (engine/docs/LANGUAGE.md), inputs, keywords and snippets. */
+/** Autocomplete catalogue: engine builtins (openwick-engine/docs/LANGUAGE.md), inputs, keywords and snippets. */
 import { BUILTIN_NAMES, CONSTANTS, INPUTS, KEYWORDS } from './tokenizer';
 
 export type CompletionKind =

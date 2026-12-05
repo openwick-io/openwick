@@ -1,8 +1,8 @@
 packages:
   - apps/*
   - packages/*
-  # The script engine lives in engine/ (vendored, formerly the openwick-engine repo). Its wasm/ folder is a build output: `pnpm engine:wasm`.
-  - engine/packages/engine-js
+  # The script engine lives in openwick-engine/ (a git submodule). Its wasm/ folder is a build output: `pnpm engine:wasm`.
+  - openwick-engine/packages/engine-js
 
 allowBuilds:
   esbuild: true
