@@ -4,15 +4,26 @@ import {
   formatCrosshairTime,
   formatValue,
   pricePrecision,
+  toolDef,
   type Candle,
   type Drawing,
 } from '@openwick/chart';
-import { createStreamingProvider, type Ticker } from '../data';
+import {
+  SOURCES,
+  completeSymbolInput,
+  createStreamingProvider,
+  displaySymbol,
+  normalizeSymbolId,
+  sourceOf,
+  symbolParts,
+  type Ticker,
+} from '../data';
 import { useCrosshairIndex } from '../state/crosshair';
-import { SYMBOL_RE, type SidebarTab } from '../state/workspace';
+import type { SidebarTab } from '../state/workspace';
 import type { MarketState } from '../state/useMarketplace';
 import type { FeedItem, SignalEvent, SignalStreamStatus } from '../market';
 import type { ComputedStudy } from '../studies/build';
+import { ToolIcon } from './ToolIcon';
 import { Icon, type IconName } from './icons';
 import { fmt } from './Legend';
 import { IconButton, Switch } from './ui';
@@ -22,12 +33,14 @@ const TABS: { id: SidebarTab; icon: IconName; label: string }[] = [
   { id: 'signals', icon: 'signal', label: 'Signals' },
   { id: 'objects', icon: 'layers', label: 'Object tree' },
   { id: 'data', icon: 'data', label: 'Data window' },
+  { id: 'alerts', icon: 'bell', label: 'Alerts' },
 ];
 
 export function SidebarTabs(p: {
   tab: SidebarTab | null;
   onTab(t: SidebarTab | null): void;
   signalBadge: number;
+  alertBadge?: number;
 }) {
   return (
     <nav className="tabstrip" aria-label="Panels">
@@ -40,7 +53,13 @@ export function SidebarTabs(p: {
           onClick={() => p.onTab(p.tab === t.id ? null : t.id)}
           size={20}
           tipSide="left"
+          testId={t.id === 'alerts' ? 'alerts-tab' : undefined}
         >
+          {t.id === 'alerts' && (p.alertBadge ?? 0) > 0 && (
+            <span className="tab-badge" data-testid="alerts-badge">
+              {(p.alertBadge ?? 0) > 99 ? '99+' : p.alertBadge}
+            </span>
+          )}
           {t.id === 'signals' && p.signalBadge > 0 && (
             <span className="tab-badge">{p.signalBadge > 99 ? '99+' : p.signalBadge}</span>
           )}
@@ -123,9 +142,9 @@ export function Watchlist(p: {
   }, [flash]);
 
   const add = () => {
-    let s = draft.trim().toUpperCase();
-    if (s && !s.endsWith('USDT') && s.length <= 6) s += 'USDT';
-    if (SYMBOL_RE.test(s)) p.onAdd(s);
+    // `SOL` completes with the quote of the chart's source; `bybit:ETHUSDT` picks the source.
+    const s = completeSymbolInput(draft, sourceOf(p.current));
+    if (s) p.onAdd(s);
     setDraft('');
     setAdding(false);
   };
@@ -167,6 +186,7 @@ export function Watchlist(p: {
             <th>Symbol</th>
             <th>Last</th>
             <th>Chg%</th>
+            <th aria-hidden="true" />
           </tr>
         </thead>
         <tbody>
@@ -178,15 +198,23 @@ export function Watchlist(p: {
                 key={s}
                 className={`${s === p.current ? 'current' : ''} ${flash[s] ? `flash-${flash[s]}` : ''}`}
                 onClick={() => p.onSelect(s)}
+                data-testid={`watch-row-${s}`}
               >
                 <td>
                   <span className="coin-dot" style={{ background: `hsl(${hue(s)} 65% 55%)` }} />
-                  {s.replace(/USDT$/, '')}
-                  <small>/USDT</small>
+                  {symbolParts(s).base}
+                  {symbolParts(s).quote && <small>/{symbolParts(s).quote}</small>}
+                  {sourceOf(s) !== 'binance' && (
+                    <small className="source-tag" title={SOURCES[sourceOf(s)].label}>
+                      {SOURCES[sourceOf(s)].short}
+                    </small>
+                  )}
                 </td>
                 <td className="num">{t ? formatValue(t.last, pricePrecision(t.last)) : '—'}</td>
                 <td className={`num ${dir}`}>
                   {t ? `${t.changePct >= 0 ? '+' : ''}${t.changePct.toFixed(2)}%` : '—'}
+                </td>
+                <td className="rm">
                   <button
                     type="button"
                     className="row-remove"
@@ -337,7 +365,7 @@ export function SignalsPanel(p: {
         {p.log.slice(0, 30).map((s) => (
           <li
             key={s.id}
-            className={s.symbol === p.symbol ? 'current' : ''}
+            className={normalizeSymbolId(s.symbol) === p.symbol ? 'current' : ''}
             onClick={() => p.onSymbol(s.symbol)}
           >
             <span className={`side-chip ${sideClass(s.side)}`}>{s.side}</span>
@@ -358,16 +386,9 @@ export function SignalsPanel(p: {
 
 // ------------------------------------------------------------------ object tree
 
-const DRAWING_META: Record<Drawing['type'], { icon: IconName; label: string }> = {
-  trend: { icon: 'trend', label: 'Trend line' },
-  ray: { icon: 'ray', label: 'Ray' },
-  hline: { icon: 'hline', label: 'Horizontal line' },
-  vline: { icon: 'vline', label: 'Vertical line' },
-  rect: { icon: 'rect', label: 'Rectangle' },
-  fib: { icon: 'fib', label: 'Fib retracement' },
-  text: { icon: 'text', label: 'Text' },
-  measure: { icon: 'measure', label: 'Measure' },
-};
+function drawingMeta(type: Drawing['type']): { label: string } {
+  return { label: toolDef(type).label };
+}
 
 export function ObjectTree(p: {
   drawings: Drawing[];
@@ -412,14 +433,16 @@ export function ObjectTree(p: {
       <h4 className="sub-head">Drawings</h4>
       <ul className="obj-list">
         {p.drawings.map((d) => {
-          const m = DRAWING_META[d.type];
+          const m = drawingMeta(d.type);
           return (
             <li
               key={d.id}
               className={`${d.hidden ? 'dim' : ''} ${p.selected === d.id ? 'selected' : ''}`}
               onClick={() => p.onSelectDrawing(d.id)}
             >
-              <Icon name={m.icon} size={16} style={{ color: d.color }} />
+              <span style={{ color: d.color, display: 'inline-flex' }}>
+                <ToolIcon type={d.type} size={16} />
+              </span>
               <span className="obj-name">
                 {d.type === 'text' && d.text ? `“${d.text}”` : m.label}
               </span>
@@ -463,8 +486,10 @@ export function DataWindow(p: {
   studies: ComputedStudy[];
   pricePrec: number;
   symbol: string;
+  /** Layout cell whose crosshair to follow (default 0). */
+  cell?: number;
 }) {
-  const hoverIndex = useCrosshairIndex();
+  const hoverIndex = useCrosshairIndex(p.cell ?? 0);
   const candles = p.candlesRef.current;
   const index = hoverIndex ?? candles.length - 1;
   const c = candles[index];
@@ -479,7 +504,7 @@ export function DataWindow(p: {
   return (
     <Panel title="Data window">
       <div className="dw-group">
-        <div className="dw-title">{p.symbol}</div>
+        <div className="dw-title">{displaySymbol(p.symbol)}</div>
         {c ? (
           <>
             {row('Date', formatCrosshairTime(c.time, p.interval))}

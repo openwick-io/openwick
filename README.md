@@ -11,13 +11,16 @@ Free, open-source charting app for crypto markets. It runs in your browser at
   and zoom, crosshair with price and time labels, crisp on HiDPI screens, light and dark themes.
 - **Live market data** from Binance's public API: historical candles over REST, live updates over
   WebSocket. No account or key needed. A clearly labelled synthetic demo dataset works offline.
-- **Timeframes** from 1m to 1d, a **watchlist** with live prices, and PNG **snapshots** of the chart.
-- **Drawing tools**: trend line, ray, horizontal and vertical lines, rectangle, Fibonacci retracement,
-  text notes and a measure tool, with magnet snapping, lock, hide and undo/redo.
+- **Every Binance timeframe** (1s to 1M) with pinnable favourites, a **watchlist** with live prices, and PNG
+  **snapshots** of the chart.
+- **Drawing tools**: ~85 tools in 13 groups: lines, channels, pitchforks, the full Fibonacci family, Gann,
+  harmonic/chart patterns, Elliott waves, cycles, long/short position, anchored VWAP, volume profile, brushes,
+  arrows, shapes and notes. Per-drawing colour, width, dash, extend and Fibonacci levels; magnet snapping,
+  lock, hide and undo/redo. See [docs/FEATURES.md](docs/FEATURES.md).
 - **Indicators**: SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV and volume, in
   the main chart or their own panes.
 - **Scripts and backtests**: write indicators and strategies in a small Python-like language
-  ([openwick-engine](https://github.com/openwick-io/openwick-engine)), run them on your own device and see
+  ([`engine/`](engine/)), run them on your own device and see
   backtest stats and signals. A free community library is built in (see below).
 - **Your workspace is saved locally** in the browser (or the desktop app). Nothing is sent to an Openwick
   server.
@@ -40,12 +43,12 @@ The catalogue is fetched live from jsDelivr (5 s timeout) with a bundled offline
 every downloaded script is verified against the SHA-256 in the index. Override the source in
 **Settings → Advanced → Library URL** or with `?library=<url>`.
 
-The engine and the library are git submodules under `vendor/`:
+The script engine lives in `engine/`; the library is a git submodule under `vendor/`:
 
 ```sh
-git clone --recurse-submodules https://github.com/openwick-io/openwick.git   # or: git submodule update --init
+git clone --recurse-submodules https://github.com/openwick-io/openwick.git   # or: git submodule update --init (library only)
 pnpm install
-pnpm engine:wasm      # builds vendor/openwick-engine's wasm (needs Rust + wasm32 target + wasm-pack)
+pnpm engine:wasm      # builds engine/'s wasm (needs Rust + wasm32 target + wasm-pack)
 pnpm sync-library     # regenerates the offline snapshot from vendor/openwick-library (runs on dev/build/test)
 ```
 
@@ -59,6 +62,18 @@ pnpm build && pnpm preview     # production build
 
 Append `?demo=1` to the URL to use the demo data without touching the network, and
 `?symbol=ETHUSDT&tf=15m` to pick a symbol and timeframe.
+
+## Install on Linux (as a normal app)
+
+```sh
+git clone --recurse-submodules https://github.com/openwick-io/openwick.git && cd openwick
+./scripts/install-linux.sh        # builds from source, installs to ~/.local (menu entry + `openwick` command)
+./scripts/install-linux.sh --uninstall
+```
+
+The script checks for the WebKitGTK libraries, Node 20+, pnpm, Rust and wasm-pack, offers to install what is
+missing (apt, dnf, pacman and zypper are recognised), then builds and installs without root. Re-run it after
+`git pull` to update. Options: `--prefix DIR`, `--yes`, `--no-build`.
 
 ## Run the desktop app (Tauri 2)
 
@@ -93,7 +108,9 @@ cargo test -p openwick-core
 | `apps/app`             | React + Vite UI, runs in the browser and inside Tauri          |
 | `apps/app/src-tauri`   | Tauri 2 shell crate                                            |
 | `crates/core`          | Rust: candle types, Binance klines client                      |
-| `vendor/`              | Submodules: openwick-engine and openwick-library               |
+| `engine/`              | Script engine: Starlark, sandbox, backtester (Rust, wasm)      |
+| `vendor/`              | Submodule: openwick-library (community scripts)                |
+| `docs/agents/`         | Agent loop: trader testers, fixers, reviewers                  |
 | `docs/ARCHITECTURE.md` | Design notes                                                   |
 
 ## Roadmap

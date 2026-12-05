@@ -13,6 +13,8 @@ packages/chart        TypeScript chart engine (no React, no app code)
 apps/app              React 19 + Vite UI; thin wrapper around the chart
 apps/app/src-tauri    Tauri 2 shell crate (commands, config, capabilities)
 crates/core           Rust: Candle/Interval types, Binance klines client, CoreError
+engine/               Script engine: Starlark language, sandbox, backtester, wasm bindings (own Cargo workspace)
+e2e/                  Playwright tests and helpers for the agent loop (docs/agents)
 ```
 
 Two workspaces sit side by side: **pnpm** (`apps/*`, `packages/*`) and **Cargo** (`crates/core`,
@@ -43,6 +45,19 @@ passed via `ChartOptions.renderer`, with no change to input, scales or ticks.
 - The package is consumed as TypeScript source by the app (workspace link), so there is no separate
   library build yet.
 
+### Drawing tools
+
+`packages/chart/src/drawings/` is a registry. A `ToolDef` declares its anchor count (fixed, `'free'` for
+brushes, `'poly'` for click-per-point polylines), optional `complete()` to derive extra anchors (long/short stop,
+curve control point), and `resolve(env)`, which turns the data-space anchors into **shapes** in CSS px: `line`,
+`poly` (open/closed, optional fill) and `label`. The renderer paints shapes and hit-testing reads them, so a
+new tool needs no renderer or input code. Anchors are always `(time, price)`; drawings survive pan, zoom and
+timeframe changes. Tools needing candle data (regression, anchored VWAP, volume profile, bars pattern, ghost feed)
+read `ctx.candles`. Per-drawing overrides (`fillAlpha`, `fontSize`, `showLabels`, `levelColors`) are applied after a
+tool resolves, in `resolveDrawing`, so tools stay unaware of them. Templates, per-tool defaults, favourites and the
+magnet mode are app state (`apps/app/src/state/drawingPrefs.ts`, localStorage `openwick.drawprefs`); the chart only
+receives `setToolDefaults` / `setMagnetMode`.
+
 ## apps/app
 
 React is only the shell (toolbar, states). `ChartView` creates/destroys a `Chart` and pushes data
@@ -53,9 +68,21 @@ in. Data access goes through the `DataProvider` interface (`getKlines`):
 | `BinanceRestProvider` | web build            | public REST from the browser            |
 | `TauriProvider`       | inside Tauri         | `invoke('fetch_klines')` into Rust core |
 | `DemoProvider`        | fallback / `?demo=1` | deterministic synthetic data            |
+| `BybitProvider`       | `bybit:` symbols     | public REST, 1000 bars/request, paged   |
+| `CoinbaseProvider`    | `coinbase:` symbols  | public REST, 300 bars/request, paged    |
+| `KrakenProvider`      | `kraken:` symbols    | public REST, newest 720 bars only       |
+| `CsvProvider`         | `csv:` symbols       | imported datasets (IndexedDB, local)    |
+
+Every symbol is an id `source:SYMBOL` (`data/sources.ts`; a bare `BTCUSDT` is a legacy Binance symbol and is
+migrated when a workspace loads). `createPrimaryProvider()` / `createStreamingProvider()` (`data/registry.ts`)
+are routers: they read the prefix and hand the raw symbol to that source's provider and WebSocket stream, so
+the chart code never branches on the source. Each source declares the timeframes it can serve (`SOURCES` in
+`sources.ts`); the picker greys out the rest. HTTP goes through `data/http.ts` (per-host spacing, retry on
+429/5xx with `Retry-After`), sockets through `data/socket.ts` (backoff, stale watchdog, keep-alive pings).
+Coinbase's public feed has no candle channel, so its live bar is built from the ticker (`CandleBuilder`).
 
 New sources (other exchanges, user API keys, custom endpoints) are new `DataProvider`
-implementations; the UI does not change. The demo fallback is explicit (user clicks "Use demo
+implementations plus an entry in `SOURCES` and the routers; the UI does not change. The demo fallback is explicit (user clicks "Use demo
 data") and always labelled synthetic, so it is never mistaken for market data.
 
 ## Scripts (Indicators & Strategies library)
@@ -69,7 +96,7 @@ data") and always labelled synthetic, so it is never mistaken for market data.
 - `store.ts`: Installed scripts and My scripts (localStorage, synchronous, observable).
 - `runtime.ts`: the `ScriptRuntime` interface (`run(source, input, signal?)`) with a `WorkerRuntime`
   (module Web Worker around `@openwick/engine` wasm, created on the first run), a `NativeRuntime` (Tauri
-  command `run_script`, `openwick-script` crate from the engine submodule, on a blocking thread) and a
+  command `run_script`, `openwick-script` crate from `engine/`, on a blocking thread) and a
   `MockRuntime` for tests. Nothing engine-related loads until a script is added to a chart.
 - `state/useScripts.ts` runs the scripts on the chart: debounced re-runs on symbol/interval/params change and on
   new bars (never per tick), at most the newest 5000 bars. Added scripts are stored in the workspace with their
@@ -77,6 +104,30 @@ data") and always labelled synthetic, so it is never mistaken for market data.
 
 The Tauri CSP stays strict (no `wasm-unsafe-eval`): desktop uses the native engine; only `connect-src` allows
 `https://cdn.jsdelivr.net` for the live catalogue.
+
+## Studio (local strategy lab)
+
+`apps/app/src/studio/` (logic, no React unless it is `useStudio.ts`) and `components/Studio*.tsx` (UI, one lazy
+chunk loaded when the Studio is first opened). It is a full-height view over the workspace (the chart stays
+mounted underneath, so markers survive closing it). No network, no account.
+
+- `engine.ts` + `studio.worker.ts`: `StudioEngine` (`compile(files)`, `run(files, input, signal?)`) over a module
+  worker around `@openwick/engine` (`compileProject` / `runProject`). On the desktop app single-file runs go
+  through the existing `NativeRuntime` instead.
+- `backtest.ts`: the simulator. The engine returns signals; the Studio replays them with capital, fees, slippage,
+  sizing, stops/targets and optional shorting and derives the trade list, equity, drawdown and statistics. It is
+  pure TypeScript (the engine's `stats` is a fixed long/flat model and stays as is; a test pins the Studio's
+  zero-cost numbers to the Rust test case).
+- `optimize.ts`: grid generation, metrics, ranking, `runGrid` (sequential, cancellable, engine-agnostic).
+  `walkforward.ts`: window splitting, `runWalkForward`, summary. `runner.ts`: engine run + backtest glue.
+- `project.ts` (paths, `param()` discovery across files, diagnostics with columns), `tokenizer.ts` (highlighting),
+  `builtins.ts` (autocomplete catalogue from LANGUAGE.md), `templates.ts` (bundled `engine/examples` via `?raw`),
+  `store.ts` (localStorage key `openwick.studio.v1`, sanitised on load), `chartmath.ts`, `useStudio.ts` (state and
+  actions), `studio.css` (all rules are `.studio-*`).
+- The editor is a transparent `<textarea>` over a highlighted `<pre>` (no editor dependency). The equity chart is a
+  small Canvas2D component in the app; `packages/chart` is untouched and stays framework-agnostic.
+- Marker flow: `StudioView.onMarkers` -> `App` state -> the focused cell's `extras.markers` (the existing Marker
+  API).
 
 ## crates/core
 

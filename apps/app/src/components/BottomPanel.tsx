@@ -46,6 +46,7 @@ export function BottomPanel(p: {
   const tabBtn = (id: BottomTab, label: string) => (
     <button
       type="button"
+      data-testid={`bottom-tab-${id}`}
       className={`bp-tab${p.open && p.tab === id ? ' active' : ''}`}
       onClick={() => {
         if (!p.open) p.onToggle();
@@ -54,9 +55,15 @@ export function BottomPanel(p: {
     >
       {label}
       {id === 'signals' && p.signals.length > 0 && (
-        <span className="count">{p.signals.length}</span>
+        <span className="count" aria-hidden="true">
+          {p.signals.length}
+        </span>
       )}
-      {id === 'strategy' && p.strategyCount > 0 && <span className="count">{p.strategyCount}</span>}
+      {id === 'strategy' && p.strategyCount > 0 && (
+        <span className="count" aria-hidden="true">
+          {p.strategyCount}
+        </span>
+      )}
     </button>
   );
   return (

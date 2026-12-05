@@ -32,7 +32,9 @@ export function IconButton({
   size,
   children,
   tipSide = 'bottom',
+  testId,
 }: {
+  testId?: string;
   icon: IconName;
   label: string;
   onClick?: () => void;
@@ -53,6 +55,7 @@ export function IconButton({
       data-tip-side={tipSide}
       disabled={disabled}
       onClick={onClick}
+      data-testid={testId}
     >
       <Icon name={icon} size={size} />
       {children}
@@ -66,12 +69,14 @@ export function Modal({
   children,
   width = 440,
   footer,
+  testId,
 }: {
   title: ReactNode;
   onClose: () => void;
   children: ReactNode;
   width?: number;
   footer?: ReactNode;
+  testId?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, onClose);
@@ -81,7 +86,14 @@ export function Modal({
   }, []);
   return (
     <div className="modal-backdrop">
-      <div ref={ref} className="modal" role="dialog" aria-modal="true" style={{ width }}>
+      <div
+        ref={ref}
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        data-testid={testId}
+        style={{ width }}
+      >
         <div className="modal-head">
           <h2>{title}</h2>
           <button

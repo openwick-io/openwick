@@ -3,6 +3,7 @@ import { generateDemoCandles } from '../data/demo';
 import type { Timeframe } from '../data/types';
 import { MockMarketplace } from './mock';
 import { createMarketplaceClient } from './index';
+import { MockAuth } from './auth';
 
 const getCandles = async (symbol: string, interval: string, limit: number) =>
   generateDemoCandles(
@@ -72,24 +73,26 @@ describe('MockMarketplace', () => {
 
 describe('createMarketplaceClient', () => {
   it('picks the right mode', () => {
-    const base = { getCandles, connection: null };
+    const session = new MockAuth();
+    const base = {
+      getCandles,
+      session,
+      signedIn: false,
+      platformUrl: 'https://openwick.io',
+    };
     expect(createMarketplaceClient({ ...base, mock: true, embedded: false })?.mode).toBe('mock');
     expect(createMarketplaceClient({ ...base, mock: false, embedded: true })?.mode).toBe('web');
     expect(createMarketplaceClient({ ...base, mock: false, embedded: false })).toBeNull();
     expect(
-      createMarketplaceClient({
-        ...base,
-        mock: false,
-        embedded: false,
-        connection: { siteUrl: 'https://openwick.io', token: 'owk_abcdefgh123' },
-      })?.mode,
+      createMarketplaceClient({ ...base, mock: false, embedded: false, signedIn: true })?.mode,
     ).toBe('token');
     expect(
       createMarketplaceClient({
         ...base,
         mock: false,
         embedded: false,
-        connection: { siteUrl: 'bad url', token: 'owk_abcdefgh123' },
+        signedIn: true,
+        platformUrl: 'bad url',
       }),
     ).toBeNull();
   });

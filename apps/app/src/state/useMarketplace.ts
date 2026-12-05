@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { Candle, Marker } from '@openwick/chart';
 import type { FeedItem, MarketplaceClient, SignalEvent, SignalStreamStatus, User } from '../market';
+import type { AuthState } from '../market/auth';
 import { buildMarketStudies, type ComputedStudy } from '../studies/build';
 import type { RunResult } from '../market/types';
 
@@ -10,6 +11,17 @@ export type MarketState =
   | { status: 'signed-out' }
   | { status: 'ready'; user: User }
   | { status: 'error'; message: string };
+
+/** Summary for the UI, driven by the AuthSession (when there is one) and the marketplace state. */
+export type MarketPhase = 'connected' | 'signed-out' | 'refreshing' | 'loading' | 'error';
+
+export function marketPhase(state: MarketState, auth?: AuthState | null): MarketPhase {
+  if (auth?.status === 'refreshing') return 'refreshing';
+  if (auth?.status === 'error' || state.status === 'error') return 'error';
+  if (state.status === 'ready') return 'connected';
+  if (state.status === 'loading' || auth?.status === 'signing-in') return 'loading';
+  return 'signed-out';
+}
 
 const MAX_LOG = 300;
 
@@ -40,6 +52,8 @@ export function useMarketplace(opts: {
   barCount: number;
   dataVersion: number;
   onSignal?: (s: SignalEvent) => void;
+  /** State of the AuthSession, if the app has one (not in mock/embedded mode). */
+  auth?: AuthState | null;
 }) {
   const { client, symbol, timeframe, enabled, candlesRef, barCount, dataVersion } = opts;
   const [state, setState] = useState<MarketState>({ status: client ? 'loading' : 'off' });
@@ -191,5 +205,7 @@ export function useMarketplace(opts: {
       .slice(0, 200);
   }, [log, history]);
 
-  return { state, feed, log, history, recent, markers, studies, stream, retry };
+  const phase = marketPhase(state, opts.auth);
+
+  return { state, phase, feed, log, history, recent, markers, studies, stream, retry };
 }

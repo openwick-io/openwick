@@ -1,0 +1,1078 @@
+/**
+ * Authentication against the Openwick platform (docs/AUTH.md). Nothing here is a secret: the app is a
+ * public client. Every flow ends in the same place: an in-memory `owk_…` access token (plus, where
+ * allowed, a rotating `owkr_…` refresh token) that `HttpMarketplaceClient` reads through a getter.
+ *
+ * Flows (all behind the one `AuthSession` interface):
+ * - `LoopbackAuth`    desktop: system browser + 127.0.0.1 loopback + PKCE (Tauri commands).
+ * - `RedirectAuth`    web: full-page redirect. Embedded on the platform origin it keeps the HttpOnly
+ *                     cookie session (`loginUrl`); standalone web uses authorization code + PKCE with a
+ *                     redirect back to the app.
+ * - `DeviceAuth`      RFC 8628 device code, works anywhere.
+ * - `ManualTokenAuth` a pasted `owk_…` API token (no refresh, until revoked).
+ * - `MockAuth`        in-memory, for unit tests.
+ * - `PlatformAuth`    picks the right one per method for the current runtime; what the app uses.
+ *
+ * Token storage:
+ * - access token: memory only, never persisted.
+ * - refresh token, desktop: OS keychain via the Tauri `keychain_*` commands, always.
+ * - refresh token, web: NOT persisted unless the user ticks "Keep me signed in on this browser". Any
+ *   script in the page origin (XSS, extension) can read localStorage, so the safe default is that a
+ *   reload signs you out; the opt-in trades that for convenience. The embedded cookie mode needs none.
+ * - manual API token: keychain on desktop, localStorage on web (the dialog warns about it).
+ */
+import { isTauri } from '../data/tauri';
+import { MarketError } from './errors';
+import { createPkce, createState, safeEqual } from './pkce';
+import { isValidToken } from './storage';
+import type { User } from './types';
+
+export const CLIENT_ID = 'openwick-app';
+export const DEFAULT_SCOPE = 'read:profile read:library read:feed run:scripts';
+const REFRESH_KEY = 'openwick.auth.refresh';
+const MANUAL_KEY = 'openwick.market.connection'; // same key/shape as the legacy connection record
+const PENDING_KEY = 'openwick.auth.pending';
+/** Refresh when fewer than this many ms of lifetime are left. */
+const SKEW_MS = 60_000;
+const LOOPBACK_TIMEOUT_SECS = 180;
+
+// ------------------------------------------------------------------------------------------ types
+
+export type Provider = 'google' | 'github';
+export type SignInMethod =
+  { kind: 'provider'; provider: Provider } | { kind: 'device' } | { kind: 'token'; token: string };
+
+export type AuthStatus = 'signed-out' | 'signing-in' | 'signed-in' | 'refreshing' | 'error';
+export type AuthVia = 'oauth' | 'device' | 'token' | 'cookie';
+
+export interface DeviceChallenge {
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete?: string;
+  expiresAt: number;
+}
+
+export interface AuthState {
+  status: AuthStatus;
+  user: User | null;
+  /** Human-readable, never contains credentials. Set with status `error` or after a forced sign-out. */
+  error: string | null;
+  via: AuthVia | null;
+  /** What `signing-in` is waiting for. */
+  waiting: 'browser' | 'device' | null;
+  device: DeviceChallenge | null;
+}
+
+export interface SignInOptions {
+  signal?: AbortSignal;
+  /** Web only: persist the refresh token in localStorage (see the file comment). */
+  remember?: boolean;
+}
+
+export interface AuthSession {
+  current(): AuthState;
+  onChange(cb: (s: AuthState) => void): () => void;
+  /** Resolves when the attempt ends; failures are reported through `current().error`, not thrown. */
+  signIn(method: SignInMethod, opts?: SignInOptions): Promise<void>;
+  signOut(): Promise<void>;
+  /** Abort a pending `signIn` (browser wait, device polling). */
+  cancel(): void;
+  /** Valid access token, refreshing first when under 60 s of lifetime are left. null: signed out / cookie mode. */
+  accessToken(): Promise<string | null>;
+  /** Synchronous view of the access token for request getters. */
+  currentToken(): string | null;
+  /** Force a refresh (used after a 401). True when a new token is in place. */
+  refresh(): Promise<boolean>;
+  /** Pick up an existing session on startup (callback URL, keychain, cookie). */
+  restore(): Promise<void>;
+  dispose(): void;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type?: string;
+  expires_in?: number;
+  refresh_token?: string;
+  scope?: string;
+  user?: User;
+}
+
+export class OAuthError extends Error {
+  readonly code: string;
+  readonly status: number;
+  constructor(code: string, description: string | undefined, status: number) {
+    super(description || code);
+    this.name = 'OAuthError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+// ------------------------------------------------------------------------------------- environment
+
+export type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+
+/** Lazy Tauri invoke: the web bundle never needs the runtime. */
+export const tauriInvoke: Invoke = async (cmd, args) => {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke(cmd, args);
+};
+
+export interface SecretStore {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+export class KeychainStore implements SecretStore {
+  constructor(private readonly invoke: Invoke = tauriInvoke) {}
+  async get(key: string): Promise<string | null> {
+    return (await this.invoke<string | null>('keychain_get', { key })) ?? null;
+  }
+  async set(key: string, value: string): Promise<void> {
+    await this.invoke('keychain_set', { key, value });
+  }
+  async delete(key: string): Promise<void> {
+    await this.invoke('keychain_delete', { key });
+  }
+}
+
+export class WebStore implements SecretStore {
+  constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>) {}
+  async get(key: string): Promise<string | null> {
+    try {
+      return this.storage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+  async set(key: string, value: string): Promise<void> {
+    try {
+      this.storage.setItem(key, value);
+    } catch {
+      /* storage unavailable: the session lasts until reload */
+    }
+  }
+  async delete(key: string): Promise<void> {
+    try {
+      this.storage.removeItem(key);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export class MemoryStore implements SecretStore {
+  readonly map = new Map<string, string>();
+  async get(key: string) {
+    return this.map.get(key) ?? null;
+  }
+  async set(key: string, value: string) {
+    this.map.set(key, value);
+  }
+  async delete(key: string) {
+    this.map.delete(key);
+  }
+}
+
+/** The slice of `window` the redirect flow touches (injectable for tests). */
+export interface BrowserEnv {
+  location: { origin: string; pathname: string; search: string; assign(url: string): void };
+  history: { replaceState(data: unknown, unused: string, url?: string): void };
+  session: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+}
+
+export function windowEnv(): BrowserEnv {
+  return {
+    location: window.location,
+    history: window.history,
+    session: window.sessionStorage,
+  };
+}
+
+export interface AuthOptions {
+  /** Platform origin, e.g. `https://openwick.io`. '' = same origin (embedded). */
+  platformUrl: string;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+  /** Cancellable sleep; replaced in tests. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  invoke?: Invoke;
+  /** Where refresh tokens / manual tokens live. Default: keychain in Tauri, localStorage on the web. */
+  store?: SecretStore;
+  /** Persist the refresh token without asking (desktop keychain). Default: true when `invoke`/Tauri. */
+  persistRefresh?: boolean;
+  env?: BrowserEnv;
+  deviceName?: string;
+  scope?: string;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (id: unknown) => void;
+}
+
+export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+    const t = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
+const errMsg = (e: unknown, fallback: string) =>
+  e instanceof Error && e.message ? e.message : fallback;
+
+// ------------------------------------------------------------------------------------ HTTP helpers
+
+function trimUrl(u: string): string {
+  return u.trim().replace(/\/+$/, '');
+}
+
+interface Ctx {
+  base: string;
+  opts: AuthOptions;
+  fetch: typeof fetch;
+  now: () => number;
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  invoke: Invoke;
+  scope: string;
+  deviceName: string;
+}
+
+async function postForm(
+  ctx: Ctx,
+  path: string,
+  params: Record<string, string | undefined>,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const body = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined) body.set(k, v);
+  let res: Response;
+  try {
+    res = await ctx.fetch(`${ctx.base}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: body.toString(),
+      credentials: 'omit',
+      signal,
+    });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new MarketError('Could not reach the Openwick platform', { cause: e });
+  }
+  let json: Record<string, unknown> = {};
+  try {
+    json = (await res.json()) as Record<string, unknown>;
+  } catch {
+    /* not JSON */
+  }
+  if (!res.ok) {
+    const code = typeof json.error === 'string' ? json.error : `http_${res.status}`;
+    const desc = typeof json.error_description === 'string' ? json.error_description : undefined;
+    throw new OAuthError(code, desc, res.status);
+  }
+  return json;
+}
+
+function asTokens(json: Record<string, unknown>): TokenResponse {
+  if (typeof json.access_token !== 'string' || !json.access_token)
+    throw new MarketError('Unexpected response from the platform (no access token)');
+  return json as unknown as TokenResponse;
+}
+
+async function fetchMe(ctx: Ctx, token: string, signal?: AbortSignal): Promise<User> {
+  let res: Response;
+  try {
+    res = await ctx.fetch(`${ctx.base}/api/v1/auth/me`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+      credentials: 'omit',
+      signal,
+    });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new MarketError('Could not reach the Openwick platform', { cause: e });
+  }
+  if (res.status === 401)
+    throw new MarketError('The platform rejected this token', { status: 401 });
+  if (!res.ok)
+    throw new MarketError(`Platform returned HTTP ${res.status}`, { status: res.status });
+  return (await res.json()) as User;
+}
+
+function authorizeUrl(
+  ctx: Ctx,
+  p: { redirectUri: string; challenge: string; state: string; provider?: Provider },
+): string {
+  const q = new URLSearchParams({
+    client_id: CLIENT_ID,
+    response_type: 'code',
+    redirect_uri: p.redirectUri,
+    code_challenge: p.challenge,
+    code_challenge_method: 'S256',
+    state: p.state,
+    scope: ctx.scope,
+    device_name: ctx.deviceName,
+  });
+  // Optional hint; the platform may ignore it and show its own provider choice.
+  if (p.provider) q.set('provider', p.provider);
+  return `${ctx.base}/oauth/authorize?${q}`;
+}
+
+function exchangeCode(ctx: Ctx, code: string, verifier: string, redirectUri: string) {
+  return postForm(ctx, '/oauth/token', {
+    grant_type: 'authorization_code',
+    client_id: CLIENT_ID,
+    code,
+    code_verifier: verifier,
+    redirect_uri: redirectUri,
+  }).then(asTokens);
+}
+
+// ------------------------------------------------------------------------------------------ flows
+
+/** What a flow hands back to the session. */
+type Grant =
+  | { kind: 'oauth'; via: AuthVia; tokens: TokenResponse }
+  | { kind: 'api'; token: string; user: User }
+  | { kind: 'cookie'; user: User }
+  | { kind: 'navigating' };
+
+interface FlowHooks {
+  signal: AbortSignal;
+  waiting(w: 'browser' | 'device' | null): void;
+  device(d: DeviceChallenge | null): void;
+  remember: boolean;
+}
+
+function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+      once: true,
+    });
+    p.then(resolve, reject);
+  });
+}
+
+async function loopbackFlow(ctx: Ctx, provider: Provider, h: FlowHooks): Promise<Grant> {
+  const pkce = await createPkce();
+  const state = createState();
+  const { port } = await ctx.invoke<{ port: number }>('auth_loopback_start', {
+    timeoutSecs: LOOPBACK_TIMEOUT_SECS,
+  });
+  const redirectUri = `http://127.0.0.1:${port}/callback`;
+  h.waiting('browser');
+  await ctx.invoke('open_external', {
+    url: authorizeUrl(ctx, { redirectUri, challenge: pkce.challenge, state, provider }),
+  });
+  // The Rust side cannot be cancelled; on cancel we just stop listening for its answer.
+  const cb = await raceAbort(
+    ctx.invoke<{ code: string; state: string }>('auth_loopback_wait', { state }),
+    h.signal,
+  );
+  if (!cb || typeof cb.code !== 'string' || !safeEqual(String(cb.state), state))
+    throw new MarketError('Sign-in was rejected: the response did not match this request.');
+  return {
+    kind: 'oauth',
+    via: 'oauth',
+    tokens: await exchangeCode(ctx, cb.code, pkce.verifier, redirectUri),
+  };
+}
+
+interface Pending {
+  state: string;
+  verifier: string;
+  redirectUri: string;
+  remember: boolean;
+  base: string;
+}
+
+function webRedirectUri(env: BrowserEnv): string {
+  return `${env.location.origin}${env.location.pathname}`;
+}
+
+async function redirectFlow(
+  ctx: Ctx,
+  env: BrowserEnv,
+  provider: Provider,
+  h: FlowHooks,
+): Promise<Grant> {
+  const pkce = await createPkce();
+  const state = createState();
+  const redirectUri = webRedirectUri(env);
+  const pending: Pending = {
+    state,
+    verifier: pkce.verifier,
+    redirectUri,
+    remember: h.remember,
+    base: ctx.base,
+  };
+  env.session.setItem(PENDING_KEY, JSON.stringify(pending));
+  h.waiting('browser');
+  env.location.assign(
+    authorizeUrl(ctx, { redirectUri, challenge: pkce.challenge, state, provider }),
+  );
+  return { kind: 'navigating' };
+}
+
+/** Finish a redirect flow if the current URL is the callback. Returns null when it is not. */
+async function completeRedirect(
+  ctx: Ctx,
+  env: BrowserEnv,
+): Promise<{ tokens: TokenResponse; remember: boolean } | null> {
+  const q = new URLSearchParams(env.location.search);
+  const raw = env.session.getItem(PENDING_KEY);
+  if (!raw || !(q.has('code') || q.has('error')) || !q.has('state')) return null;
+  const state = q.get('state') ?? '';
+  const code = q.get('code');
+  const errorText = q.get('error_description') || q.get('error');
+  // Whatever happens next, the pending record and the code in the address bar are single use.
+  env.session.removeItem(PENDING_KEY);
+  for (const k of ['code', 'state', 'error', 'error_description', 'iss']) q.delete(k);
+  const rest = q.toString();
+  env.history.replaceState(null, '', `${env.location.pathname}${rest ? `?${rest}` : ''}`);
+  let pending: Pending;
+  try {
+    pending = JSON.parse(raw) as Pending;
+  } catch {
+    throw new MarketError('Sign-in was rejected: lost the pending request.');
+  }
+  if (!safeEqual(state, pending.state) || pending.base !== ctx.base)
+    throw new MarketError('Sign-in was rejected: the response did not match this request.');
+  if (!code) throw new MarketError(errorText || 'Sign-in was cancelled.');
+  const tokens = await exchangeCode(ctx, code, pending.verifier, pending.redirectUri);
+  return { tokens, remember: pending.remember };
+}
+
+async function deviceFlow(ctx: Ctx, h: FlowHooks): Promise<Grant> {
+  const start = await postForm(
+    ctx,
+    '/oauth/device',
+    { client_id: CLIENT_ID, scope: ctx.scope, device_name: ctx.deviceName },
+    h.signal,
+  );
+  const deviceCode = String(start.device_code ?? '');
+  const userCode = String(start.user_code ?? '');
+  const verificationUri = String(start.verification_uri ?? `${ctx.base}/device`);
+  if (!deviceCode || !userCode) throw new MarketError('Unexpected response from the platform');
+  const expiresAt = ctx.now() + (Number(start.expires_in) || 600) * 1000;
+  h.device({
+    userCode,
+    verificationUri,
+    verificationUriComplete:
+      typeof start.verification_uri_complete === 'string'
+        ? start.verification_uri_complete
+        : undefined,
+    expiresAt,
+  });
+  h.waiting('device');
+  let interval = Math.max(1, Number(start.interval) || 5) * 1000;
+  for (;;) {
+    await ctx.sleep(interval, h.signal);
+    if (ctx.now() > expiresAt) throw new MarketError('The code expired. Start again.');
+    try {
+      const json = await postForm(
+        ctx,
+        '/oauth/token',
+        {
+          grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+          device_code: deviceCode,
+          client_id: CLIENT_ID,
+        },
+        h.signal,
+      );
+      return { kind: 'oauth', via: 'device', tokens: asTokens(json) };
+    } catch (e) {
+      if (!(e instanceof OAuthError)) throw e;
+      if (e.code === 'authorization_pending') continue;
+      if (e.code === 'slow_down') {
+        interval += 5000;
+        continue;
+      }
+      if (e.code === 'expired_token') throw new MarketError('The code expired. Start again.');
+      if (e.code === 'access_denied') throw new MarketError('Sign-in was denied.');
+      throw e;
+    }
+  }
+}
+
+async function manualFlow(ctx: Ctx, token: string, signal: AbortSignal): Promise<Grant> {
+  const t = token.trim();
+  if (!isValidToken(t)) throw new MarketError('API tokens start with “owk_”.');
+  try {
+    return { kind: 'api', token: t, user: await fetchMe(ctx, t, signal) };
+  } catch (e) {
+    if (e instanceof MarketError && e.status === 401)
+      throw new MarketError('The platform rejected this token (401). Check that it is valid.');
+    throw e;
+  }
+}
+
+// ----------------------------------------------------------------------------------------- session
+
+const SIGNED_OUT: AuthState = {
+  status: 'signed-out',
+  user: null,
+  error: null,
+  via: null,
+  waiting: null,
+  device: null,
+};
+
+export abstract class BaseAuth implements AuthSession {
+  protected readonly ctx: Ctx;
+  protected readonly store: SecretStore;
+  protected readonly env: BrowserEnv | null;
+  readonly #listeners = new Set<(s: AuthState) => void>();
+  #state: AuthState = SIGNED_OUT;
+  #access: string | null = null;
+  #expiresAt = Infinity;
+  #refreshToken: string | null = null;
+  #persisted = false;
+  #cookie = false;
+  #inflight: Promise<boolean> | null = null;
+  #timer: unknown = null;
+  #abort: AbortController | null = null;
+  #disposed = false;
+  readonly #persistRefresh: boolean;
+  readonly #setTimer: (fn: () => void, ms: number) => unknown;
+  readonly #clearTimer: (id: unknown) => void;
+
+  constructor(readonly options: AuthOptions) {
+    const tauri = options.invoke !== undefined || isTauri();
+    const invoke = options.invoke ?? tauriInvoke;
+    const f = options.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
+    this.ctx = {
+      base: trimUrl(options.platformUrl),
+      opts: options,
+      fetch: f,
+      now: options.now ?? Date.now,
+      sleep: options.sleep ?? abortableSleep,
+      invoke,
+      scope: options.scope ?? DEFAULT_SCOPE,
+      deviceName: options.deviceName ?? 'Openwick app',
+    };
+    this.store =
+      options.store ??
+      (tauri
+        ? new KeychainStore(invoke)
+        : new WebStore(typeof localStorage === 'undefined' ? memoryStorage() : localStorage));
+    this.#persistRefresh = options.persistRefresh ?? tauri;
+    this.env = options.env ?? (typeof window === 'undefined' ? null : windowEnv());
+    // wrapped: calling a bare `setTimeout` with another `this` throws "Illegal invocation" in browsers
+    this.#setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+    this.#clearTimer = options.clearTimer ?? ((id) => clearTimeout(id as number));
+  }
+
+  /** Subclasses turn a sign-in method into tokens (or throw). */
+  protected abstract acquire(method: SignInMethod, hooks: FlowHooks): Promise<Grant>;
+
+  // -- state
+  current(): AuthState {
+    return this.#state;
+  }
+  onChange(cb: (s: AuthState) => void): () => void {
+    this.#listeners.add(cb);
+    return () => this.#listeners.delete(cb);
+  }
+  protected set(patch: Partial<AuthState>): void {
+    this.#state = { ...this.#state, ...patch };
+    for (const l of [...this.#listeners]) l(this.#state);
+  }
+  currentToken(): string | null {
+    return this.#access;
+  }
+
+  // -- sign in
+  async signIn(method: SignInMethod, opts: SignInOptions = {}): Promise<void> {
+    this.cancel();
+    const ctrl = new AbortController();
+    this.#abort = ctrl;
+    opts.signal?.addEventListener('abort', () => ctrl.abort(), { once: true });
+    this.set({ ...SIGNED_OUT, status: 'signing-in' });
+    const hooks: FlowHooks = {
+      signal: ctrl.signal,
+      waiting: (waiting) => this.set({ waiting }),
+      device: (device) => this.set({ device }),
+      remember: opts.remember === true,
+    };
+    try {
+      const grant = await this.acquire(method, hooks);
+      if (ctrl.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      if (grant.kind === 'navigating') return; // the page is leaving; restore() finishes the job
+      await this.adopt(grant, opts.remember === true);
+    } catch (e) {
+      if (isAbort(e) || ctrl.signal.aborted) this.set({ ...SIGNED_OUT });
+      else this.set({ ...SIGNED_OUT, status: 'error', error: errMsg(e, 'Sign-in failed.') });
+    } finally {
+      if (this.#abort === ctrl) this.#abort = null;
+    }
+  }
+
+  cancel(): void {
+    this.#abort?.abort();
+    this.#abort = null;
+  }
+
+  protected async adopt(
+    grant: Exclude<Grant, { kind: 'navigating' }>,
+    remember: boolean,
+  ): Promise<void> {
+    if (grant.kind === 'cookie') {
+      this.#cookie = true;
+      this.#access = null;
+      this.set({ ...SIGNED_OUT, status: 'signed-in', user: grant.user, via: 'cookie' });
+      return;
+    }
+    if (grant.kind === 'api') {
+      this.#access = grant.token;
+      this.#expiresAt = Infinity;
+      this.#refreshToken = null;
+      await this.store.set(
+        MANUAL_KEY,
+        JSON.stringify({ siteUrl: this.ctx.base, token: grant.token }),
+      );
+      this.set({ ...SIGNED_OUT, status: 'signed-in', user: grant.user, via: 'token' });
+      return;
+    }
+    const t = grant.tokens;
+    let user = t.user ?? null;
+    this.applyTokens(t);
+    if (!user) user = await fetchMe(this.ctx, t.access_token);
+    this.#persisted = this.#persistRefresh || remember;
+    await this.persistRefresh();
+    this.set({ ...SIGNED_OUT, status: 'signed-in', user, via: grant.via });
+  }
+
+  private applyTokens(t: TokenResponse): void {
+    this.#access = t.access_token;
+    this.#expiresAt =
+      this.ctx.now() + (typeof t.expires_in === 'number' ? t.expires_in : 3600) * 1000;
+    if (t.refresh_token) this.#refreshToken = t.refresh_token;
+    this.schedule();
+  }
+
+  private async persistRefresh(): Promise<void> {
+    if (this.#persisted && this.#refreshToken)
+      await this.store.set(
+        REFRESH_KEY,
+        JSON.stringify({ v: 1, siteUrl: this.ctx.base, refresh_token: this.#refreshToken }),
+      );
+  }
+
+  /** Proactive refresh shortly before expiry so streams and calls rarely see a 401. */
+  private schedule(): void {
+    if (this.#timer) this.#clearTimer(this.#timer);
+    this.#timer = null;
+    if (this.#disposed || !this.#refreshToken || !Number.isFinite(this.#expiresAt)) return;
+    const delay = Math.min(2 ** 31 - 1, Math.max(1000, this.#expiresAt - this.ctx.now() - SKEW_MS));
+    this.#timer = this.#setTimer(() => {
+      this.#timer = null;
+      void this.refresh();
+    }, delay);
+  }
+
+  // -- tokens
+  async accessToken(): Promise<string | null> {
+    if (this.#cookie || !this.#access) return null;
+    if (this.#expiresAt - this.ctx.now() < SKEW_MS && this.#refreshToken) {
+      const ok = await this.refresh();
+      if (!ok && this.ctx.now() >= this.#expiresAt) return null;
+    }
+    return this.#access;
+  }
+
+  refresh(): Promise<boolean> {
+    if (this.#inflight) return this.#inflight;
+    this.#inflight = this.doRefresh().finally(() => {
+      this.#inflight = null;
+    });
+    return this.#inflight;
+  }
+
+  private async doRefresh(): Promise<boolean> {
+    const rt = this.#refreshToken;
+    if (!rt) {
+      // API tokens / cookies cannot be refreshed: a 401 means the credential is gone.
+      if (this.#state.status === 'signed-in' && this.#state.via !== 'cookie')
+        await this.forceSignedOut('Your sign-in is no longer valid. Please sign in again.');
+      return false;
+    }
+    const prev = this.#state;
+    this.set({ status: 'refreshing' });
+    try {
+      const json = await postForm(this.ctx, '/oauth/token', {
+        grant_type: 'refresh_token',
+        client_id: CLIENT_ID,
+        refresh_token: rt,
+      });
+      const t = asTokens(json);
+      if (!t.refresh_token) throw new MarketError('Unexpected response from the platform');
+      this.applyTokens(t);
+      await this.persistRefresh();
+      this.set({ status: 'signed-in', user: t.user ?? prev.user, error: null });
+      return true;
+    } catch (e) {
+      if (e instanceof OAuthError && (e.status === 400 || e.status === 401)) {
+        // Revoked, expired or reuse detected: the whole token family is dead.
+        await this.forceSignedOut('Your session expired. Please sign in again.');
+        return false;
+      }
+      // Network trouble: keep what we have and try again later.
+      this.set({ status: 'signed-in', user: prev.user, via: prev.via });
+      if (!this.#disposed && Number.isFinite(this.#expiresAt)) {
+        if (this.#timer) this.#clearTimer(this.#timer);
+        this.#timer = this.#setTimer(() => {
+          this.#timer = null;
+          void this.refresh();
+        }, 30_000);
+      }
+      return false;
+    }
+  }
+
+  private async forceSignedOut(message: string): Promise<void> {
+    await this.wipe();
+    this.set({ ...SIGNED_OUT, error: message });
+  }
+
+  private async wipe(): Promise<void> {
+    if (this.#timer) this.#clearTimer(this.#timer);
+    this.#timer = null;
+    this.#access = null;
+    this.#refreshToken = null;
+    this.#expiresAt = Infinity;
+    this.#persisted = false;
+    this.#cookie = false;
+    await Promise.allSettled([this.store.delete(REFRESH_KEY), this.store.delete(MANUAL_KEY)]);
+  }
+
+  // -- sign out
+  async signOut(): Promise<void> {
+    this.cancel();
+    const rt = this.#refreshToken;
+    const access = this.#access;
+    const cookie = this.#cookie;
+    await this.wipe();
+    this.set({ ...SIGNED_OUT });
+    // Best effort: the local sign-out already happened.
+    try {
+      if (cookie) {
+        await this.ctx.fetch(`${this.ctx.base}/api/v1/auth/logout`, {
+          method: 'POST',
+          credentials: 'include',
+        });
+      } else if (rt || access) {
+        await postForm(this.ctx, '/oauth/revoke', {
+          client_id: CLIENT_ID,
+          token: rt ?? access ?? undefined,
+          token_type_hint: rt ? 'refresh_token' : 'access_token',
+        });
+      }
+    } catch {
+      /* offline: tokens expire on their own */
+    }
+  }
+
+  // -- restore
+  async restore(): Promise<void> {
+    if (this.#state.status !== 'signed-out') return;
+    try {
+      if (this.env && (await this.restoreCallback())) return;
+      if (await this.restoreRefresh()) return;
+      await this.restoreManual();
+    } catch (e) {
+      this.set({
+        ...SIGNED_OUT,
+        status: 'error',
+        error: errMsg(e, 'Could not restore the session.'),
+      });
+    }
+  }
+
+  protected async restoreCallback(): Promise<boolean> {
+    if (!this.env) return false;
+    this.set({ status: 'signing-in', waiting: null });
+    try {
+      const done = await completeRedirect(this.ctx, this.env);
+      if (!done) {
+        this.set({ ...SIGNED_OUT });
+        return false;
+      }
+      await this.adopt({ kind: 'oauth', via: 'oauth', tokens: done.tokens }, done.remember);
+      return true;
+    } catch (e) {
+      this.set({ ...SIGNED_OUT, status: 'error', error: errMsg(e, 'Sign-in failed.') });
+      return true;
+    }
+  }
+
+  private async restoreRefresh(): Promise<boolean> {
+    const raw = await this.store.get(REFRESH_KEY);
+    if (!raw) return false;
+    try {
+      const v = JSON.parse(raw) as { siteUrl?: string; refresh_token?: string };
+      if (v.siteUrl !== this.ctx.base || typeof v.refresh_token !== 'string') return false;
+      this.#refreshToken = v.refresh_token;
+      this.#persisted = true;
+    } catch {
+      return false;
+    }
+    this.set({ status: 'refreshing', via: 'oauth' });
+    const ok = await this.refresh();
+    if (ok && !this.#state.user) {
+      try {
+        this.set({ user: await fetchMe(this.ctx, this.#access ?? '') });
+      } catch {
+        /* user fills in on the next market call */
+      }
+    }
+    if (!ok && this.#state.status !== 'signed-out')
+      // Offline: keep the stored refresh token and report; a reload tries again.
+      this.set({ ...SIGNED_OUT, status: 'error', error: 'Could not reach the Openwick platform.' });
+    return true;
+  }
+
+  private async restoreManual(): Promise<void> {
+    const raw = await this.store.get(MANUAL_KEY);
+    if (!raw) return;
+    let token: string | null = null;
+    try {
+      const v = JSON.parse(raw) as { siteUrl?: string; token?: string };
+      if (v.siteUrl && trimUrl(v.siteUrl) === this.ctx.base && v.token && isValidToken(v.token))
+        token = v.token;
+    } catch {
+      /* ignore */
+    }
+    if (!token) return;
+    this.set({ status: 'signing-in' });
+    try {
+      this.#access = token;
+      this.set({
+        ...SIGNED_OUT,
+        status: 'signed-in',
+        user: await fetchMe(this.ctx, token),
+        via: 'token',
+      });
+    } catch (e) {
+      this.#access = null;
+      if (e instanceof MarketError && e.status === 401) {
+        await this.store.delete(MANUAL_KEY);
+        this.set({ ...SIGNED_OUT, error: 'The saved API token is no longer valid.' });
+      } else {
+        this.set({
+          ...SIGNED_OUT,
+          status: 'error',
+          error: errMsg(e, 'Could not reach the Openwick platform.'),
+        });
+      }
+    }
+  }
+
+  dispose(): void {
+    this.#disposed = true;
+    if (this.#timer) this.#clearTimer(this.#timer);
+    this.#timer = null;
+    this.cancel();
+  }
+}
+
+function memoryStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k) => m.get(k) ?? null,
+    setItem: (k, v) => void m.set(k, v),
+    removeItem: (k) => void m.delete(k),
+  };
+}
+
+const unsupported = (what: string) => new MarketError(`${what} is not available here.`);
+
+/** Desktop: system browser + loopback + PKCE. */
+export class LoopbackAuth extends BaseAuth {
+  protected async acquire(m: SignInMethod, h: FlowHooks): Promise<Grant> {
+    if (m.kind !== 'provider') throw unsupported('This sign-in method');
+    return loopbackFlow(this.ctx, m.provider, h);
+  }
+}
+
+/** Web. `cookie: true` keeps the platform's HttpOnly session (app embedded on the platform origin). */
+export class RedirectAuth extends BaseAuth {
+  constructor(
+    options: AuthOptions,
+    private readonly cookie = false,
+  ) {
+    super(options);
+  }
+  protected async acquire(m: SignInMethod, h: FlowHooks): Promise<Grant> {
+    if (m.kind !== 'provider') throw unsupported('This sign-in method');
+    const env = this.env;
+    if (!env) throw unsupported('Browser sign-in');
+    if (this.cookie) {
+      const redirect = `${env.location.origin}${env.location.pathname}`;
+      h.waiting('browser');
+      env.location.assign(
+        `${this.ctx.base}/login?redirect=${encodeURIComponent(redirect)}&provider=${m.provider}`,
+      );
+      return { kind: 'navigating' };
+    }
+    return redirectFlow(this.ctx, env, m.provider, h);
+  }
+  override async restore(): Promise<void> {
+    if (!this.cookie) return super.restore();
+    try {
+      const res = await this.ctx.fetch(`${this.ctx.base}/api/v1/auth/me`, {
+        headers: { Accept: 'application/json' },
+        credentials: 'include',
+      });
+      if (res.ok) await this.adopt({ kind: 'cookie', user: (await res.json()) as User }, false);
+    } catch {
+      /* signed out / offline */
+    }
+  }
+}
+
+/** RFC 8628 device code. */
+export class DeviceAuth extends BaseAuth {
+  protected async acquire(m: SignInMethod, h: FlowHooks): Promise<Grant> {
+    if (m.kind !== 'device') throw unsupported('This sign-in method');
+    return deviceFlow(this.ctx, h);
+  }
+}
+
+/** A pasted `owk_…` API token. */
+export class ManualTokenAuth extends BaseAuth {
+  protected async acquire(m: SignInMethod, h: FlowHooks): Promise<Grant> {
+    if (m.kind !== 'token') throw unsupported('This sign-in method');
+    return manualFlow(this.ctx, m.token, h.signal);
+  }
+}
+
+/** What the app uses: every method, routed by runtime (desktop, embedded web, standalone web). */
+export class PlatformAuth extends BaseAuth {
+  constructor(
+    options: AuthOptions,
+    private readonly embedded = false,
+  ) {
+    super(options);
+  }
+  protected async acquire(m: SignInMethod, h: FlowHooks): Promise<Grant> {
+    switch (m.kind) {
+      case 'device':
+        return deviceFlow(this.ctx, h);
+      case 'token':
+        return manualFlow(this.ctx, m.token, h.signal);
+      case 'provider': {
+        if (this.embedded && this.env) {
+          h.waiting('browser');
+          this.env.location.assign(
+            `${this.ctx.base}/login?redirect=${encodeURIComponent(`${this.env.location.origin}${this.env.location.pathname}`)}&provider=${m.provider}`,
+          );
+          return { kind: 'navigating' };
+        }
+        if (this.options.invoke !== undefined || isTauri())
+          return loopbackFlow(this.ctx, m.provider, h);
+        if (!this.env) throw unsupported('Browser sign-in');
+        return redirectFlow(this.ctx, this.env, m.provider, h);
+      }
+    }
+  }
+  override async restore(): Promise<void> {
+    if (!this.embedded) return super.restore();
+    try {
+      const res = await this.ctx.fetch(`${this.ctx.base}/api/v1/auth/me`, {
+        headers: { Accept: 'application/json' },
+        credentials: 'include',
+      });
+      if (res.ok) await this.adopt({ kind: 'cookie', user: (await res.json()) as User }, false);
+    } catch {
+      /* signed out / offline */
+    }
+  }
+}
+
+/** In-memory session for unit tests (and component tests): no network, scriptable. */
+export class MockAuth implements AuthSession {
+  #state: AuthState = SIGNED_OUT;
+  readonly #listeners = new Set<(s: AuthState) => void>();
+  #token: string | null = null;
+  refreshCount = 0;
+  failRefresh = false;
+  constructor(
+    readonly user: User = {
+      id: 'u1',
+      email: 'test@example.com',
+      username: 'test-user',
+      display_name: 'Test User',
+      avatar_url: null,
+      role: 'user',
+      is_creator: false,
+      email_verified: true,
+      created_at: '2026-01-01T00:00:00Z',
+    },
+  ) {}
+  private set(s: AuthState) {
+    this.#state = s;
+    for (const l of [...this.#listeners]) l(s);
+  }
+  current() {
+    return this.#state;
+  }
+  onChange(cb: (s: AuthState) => void) {
+    this.#listeners.add(cb);
+    return () => this.#listeners.delete(cb);
+  }
+  async signIn(m: SignInMethod): Promise<void> {
+    this.#token = `owk_mock${m.kind}0001`;
+    this.set({
+      ...SIGNED_OUT,
+      status: 'signed-in',
+      user: this.user,
+      via: m.kind === 'token' ? 'token' : 'oauth',
+    });
+  }
+  async signOut() {
+    this.#token = null;
+    this.set(SIGNED_OUT);
+  }
+  cancel() {}
+  async accessToken() {
+    return this.#token;
+  }
+  currentToken() {
+    return this.#token;
+  }
+  async refresh() {
+    if (this.failRefresh || !this.#token) {
+      this.#token = null;
+      this.set({ ...SIGNED_OUT, error: 'Your session expired. Please sign in again.' });
+      return false;
+    }
+    this.refreshCount++;
+    this.#token = `owk_mockrefreshed${this.refreshCount}`;
+    return true;
+  }
+  async restore() {}
+  dispose() {}
+}
+
+/** Build the right session for this runtime. Returns null for the mock marketplace (it has no accounts). */
+export function createAuthSession(o: {
+  platformUrl: string;
+  embedded: boolean;
+  deviceName?: string;
+}): AuthSession {
+  return new PlatformAuth(
+    {
+      platformUrl: o.embedded ? '' : o.platformUrl,
+      deviceName: o.deviceName ?? (isTauri() ? 'Openwick desktop' : 'Openwick web'),
+    },
+    o.embedded,
+  );
+}

@@ -20,6 +20,18 @@ export interface AxisTag {
   fg: string;
   /** Optional second line (bar countdown). */
   sub?: string;
+  /** Small glyph drawn before the text. */
+  icon?: 'bell';
+  /** Hide the tag when its y is outside the pane (host overlay lines) instead of pinning it to the edge. */
+  hideOffscreen?: boolean;
+}
+
+/** A host-supplied horizontal price line (e.g. an alert level) with a tag on the price axis. */
+export interface OverlayLine {
+  id: string;
+  price: number;
+  color: string;
+  icon?: 'bell';
 }
 
 export interface PaneScene {
@@ -70,11 +82,12 @@ export interface Scene {
   volume: YScale | null;
   panes: PaneScene[];
   lastPriceLine: { y: number; color: string } | null;
+  /** Host price lines (main pane), y in CSS px. */
+  overlayLines?: { y: number; color: string }[];
   crosshair: { x: number; y: number | null; timeLabel: string; lines: boolean } | null;
   drawings: DrawingGeom[];
   /** Drawing being created / transient measure, drawn on top. */
   markers: MarkerGeom[];
-  watermark: string;
   /** Price precision (decimals) of the main series. */
   precision: number;
 }

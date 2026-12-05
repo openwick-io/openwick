@@ -32,8 +32,22 @@ export function useMarketData(opts: {
   timeframe: Timeframe;
   demo: boolean;
   chart: Chart | null;
+  /** Replay mode: ignore stream ticks (nothing is appended or drawn). History stays as loaded. */
+  paused?: boolean;
+  /** Every live bar update, after the candle array is updated (local alerts). */
+  onTick?(
+    symbol: string,
+    tf: Timeframe,
+    c: Candle,
+    closed: boolean,
+    candles: readonly Candle[],
+  ): void;
 }) {
   const { symbol, timeframe, demo, chart } = opts;
+  const onTickRef = useRef(opts.onTick);
+  onTickRef.current = opts.onTick;
+  const pausedRef = useRef(opts.paused === true);
+  pausedRef.current = opts.paused === true;
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [live, setLive] = useState<StreamStatus>('offline');
   const [version, setVersion] = useState(0);
@@ -75,7 +89,8 @@ export function useMarketData(opts: {
           symbol,
           timeframe,
           {
-            onBar: (c) => {
+            onBar: (c, closed) => {
+              if (pausedRef.current) return;
               const arr = candlesRef.current;
               const last = arr[arr.length - 1];
               if (last && c.time < last.time) return;
@@ -85,6 +100,7 @@ export function useMarketData(opts: {
                 setBarCount(arr.length);
               }
               chart.update(c);
+              onTickRef.current?.(symbol, timeframe, c, closed, arr);
               scheduleBump();
             },
             onStatus: setLive,

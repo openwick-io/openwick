@@ -10,7 +10,7 @@ import type { ScriptStudyConfig, StudyConfig, ThemeName } from '../state/workspa
 import { DEFAULT_LIBRARY_URL } from '../scripts/library-url';
 import { coerceParams, paramFields } from '../scripts/params';
 import type { ParamValue } from '../scripts/types';
-import { DEFAULT_SITE_URL, isValidToken, type MarketConnection } from '../market';
+import { DEFAULT_SITE_URL } from '../market';
 import { Icon } from './icons';
 import { Modal, Switch } from './ui';
 
@@ -253,32 +253,23 @@ export function SettingsDialog(p: {
   showVolume: boolean;
   embedded: boolean;
   mock: boolean;
-  connection: MarketConnection | null;
+  signedIn: boolean;
+  platformUrl: string;
+  /** Returns false when the URL is invalid. */
+  onPlatformUrl(url: string): boolean;
+  onOpenAuth(): void;
   focusMarket: boolean;
   libraryUrl: string;
   libraryUrlLocked: boolean;
   onLibraryUrl(url: string): void;
   onTheme(t: ThemeName): void;
   onVolume(v: boolean): void;
-  onConnect(c: MarketConnection): Promise<string | null>;
   onDisconnect(): void;
   onClose(): void;
 }) {
-  const [siteUrl, setSiteUrl] = useState(p.connection?.siteUrl ?? DEFAULT_SITE_URL);
-  const [token, setToken] = useState('');
+  const [platform, setPlatform] = useState(p.platformUrl);
+  const [platformError, setPlatformError] = useState(false);
   const [libUrl, setLibUrl] = useState(p.libraryUrl);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const connect = async () => {
-    setError(null);
-    if (!/^https?:\/\/[^\s/]+/.test(siteUrl.trim())) return setError('Enter a valid http(s) URL.');
-    if (!isValidToken(token.trim())) return setError('API tokens start with “owk_”.');
-    setBusy(true);
-    const err = await p.onConnect({ siteUrl: siteUrl.trim(), token: token.trim() });
-    setBusy(false);
-    if (err) setError(err);
-    else setToken('');
-  };
   return (
     <Modal title="Settings" onClose={p.onClose} width={480}>
       <div className="settings">
@@ -319,62 +310,48 @@ export function SettingsDialog(p: {
               Running inside openwick.io: your website session is used automatically. Sign in on the
               website to see your subscriptions.
             </p>
-          ) : p.connection ? (
+          ) : p.signedIn ? (
             <>
               <p className="muted">
-                Connected to <b>{p.connection.siteUrl}</b> with an API token (
-                {p.connection.token.slice(0, 8)}…).
+                Connected to <b>{p.platformUrl}</b>.
               </p>
               <button type="button" className="btn danger" onClick={p.onDisconnect}>
-                Disconnect
+                Sign out
               </button>
             </>
           ) : (
-            <form
-              className="form-grid"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void connect();
-              }}
-            >
+            <>
               <p className="muted">
-                Optional. Create a token with the <code>signals:read</code> scope on the website
-                under Dashboard → API tokens, then paste it here.
+                Optional. Sign in with Google or GitHub to use the marketplace.
               </p>
-              <label className="field col">
-                <span>Website URL</span>
-                <input
-                  value={siteUrl}
-                  onChange={(e) => setSiteUrl(e.target.value)}
-                  spellCheck={false}
-                />
-              </label>
-              <label className="field col">
-                <span>API token</span>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  placeholder="owk_…"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  spellCheck={false}
-                />
-              </label>
-              {error && <p className="error-text">{error}</p>}
-              <p className="fine">
-                The token is stored in this app's local storage on this device and only sent to the
-                website URL above as an <code>Authorization</code> header.
-              </p>
-              <div className="row-end">
-                <button type="submit" className="btn primary" disabled={busy}>
-                  {busy ? 'Connecting…' : 'Connect'}
-                </button>
-              </div>
-            </form>
+              <button type="button" className="btn primary" onClick={p.onOpenAuth}>
+                Connect…
+              </button>
+            </>
           )}
         </section>
         <section>
           <h4>Advanced</h4>
+          <label className="field col">
+            <span>Platform URL</span>
+            <input
+              value={platform}
+              onChange={(e) => {
+                setPlatform(e.target.value);
+                setPlatformError(false);
+              }}
+              onBlur={() => setPlatformError(!p.onPlatformUrl(platform))}
+              placeholder={DEFAULT_SITE_URL}
+              disabled={p.embedded || p.mock}
+              spellCheck={false}
+              data-testid="settings-platform-url"
+            />
+          </label>
+          {platformError && <p className="error-text">Enter a valid http(s) URL.</p>}
+          <p className="fine">
+            The Openwick platform used for sign-in and the marketplace. Change it only for a
+            self-hosted or local development platform. Leave empty for {DEFAULT_SITE_URL}.
+          </p>
           <label className="field col">
             <span>Library URL</span>
             <input

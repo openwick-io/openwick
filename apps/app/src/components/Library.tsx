@@ -242,6 +242,7 @@ function Detail(p: {
           <button
             type="button"
             className="btn primary"
+            data-testid="library-add"
             onClick={() => p.props.onAddBuiltin(def.id)}
           >
             Add to chart
@@ -270,6 +271,7 @@ function Detail(p: {
           <button
             type="button"
             className="btn primary"
+            data-testid="library-add"
             onClick={() => p.props.onToggleMarket(f.listing.id, !on)}
           >
             {on ? 'Remove from chart' : 'Add to chart'}
@@ -326,13 +328,25 @@ function Detail(p: {
           <p className="lib-note">No parameters.</p>
         )}
         <div className="lib-actions">
-          <button type="button" className="btn primary" disabled={!!busy} onClick={addScript}>
+          <button
+            type="button"
+            className="btn primary"
+            data-testid="library-add"
+            disabled={!!busy}
+            onClick={addScript}
+          >
             {busy === 'add' ? 'Adding…' : 'Add to chart'}
           </button>
           {!row.mine &&
             entry &&
             (updateTo ? (
-              <button type="button" className="btn" disabled={!!busy} onClick={install}>
+              <button
+                type="button"
+                className="btn"
+                data-testid="library-install"
+                disabled={!!busy}
+                onClick={install}
+              >
                 {busy === 'install' ? 'Updating…' : `Update to v${updateTo.version}`}
               </button>
             ) : installed ? (
@@ -340,7 +354,13 @@ function Detail(p: {
                 Installed ✓
               </button>
             ) : (
-              <button type="button" className="btn" disabled={!!busy} onClick={install}>
+              <button
+                type="button"
+                className="btn"
+                data-testid="library-install"
+                disabled={!!busy}
+                onClick={install}
+              >
                 {busy === 'install' ? 'Installing…' : 'Install'}
               </button>
             ))}
@@ -562,7 +582,12 @@ export function LibraryDialog(props: LibraryProps) {
     tab === 'market' && rows.length === 0 && !q && kind === 'all' && cat === 'all';
 
   return (
-    <Modal title="Indicators & Strategies" onClose={props.onClose} width={980}>
+    <Modal
+      title="Indicators & Strategies"
+      onClose={props.onClose}
+      width={980}
+      testId="library-dialog"
+    >
       <p className="lib-tagline">Free and open source. Runs on your device — no account needed.</p>
       <div className="search-field big">
         <Icon name="search" size={18} />
@@ -571,6 +596,7 @@ export function LibraryDialog(props: LibraryProps) {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={onKeyDown}
+          data-testid="library-search"
           aria-label="Search indicators and strategies"
         />
       </div>
@@ -620,6 +646,7 @@ export function LibraryDialog(props: LibraryProps) {
             <button
               type="button"
               key={n.id}
+              data-testid={`library-tab-${n.id}`}
               className={n.id === tab ? 'active' : ''}
               onClick={() => setTab(n.id)}
             >
@@ -641,6 +668,7 @@ export function LibraryDialog(props: LibraryProps) {
             return (
               <li
                 key={r.key}
+                data-testid={`library-item-${r.key}`}
                 className={i === Math.min(sel, rows.length - 1) ? 'sel' : ''}
                 role="option"
                 aria-selected={i === Math.min(sel, rows.length - 1)}

@@ -1,0 +1,189 @@
+/* Data sources: symbol search chips and CSV import. Namespaced .source-* / .csv-*. */
+.source-pop {
+  width: 440px;
+}
+.source-pop.source-dragover {
+  outline: 2px dashed var(--accent-text);
+  outline-offset: -4px;
+}
+.source-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.source-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 13px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.source-chip:hover {
+  color: var(--text);
+}
+.source-chip.on {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.source-tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.source-tag-csv {
+  color: var(--info);
+  background: var(--info-soft);
+}
+.source-watch {
+  border: 0;
+  background: none;
+  color: var(--faint);
+  padding: 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+}
+.source-watch:hover,
+.source-watch.on {
+  color: var(--accent-text);
+}
+.source-watch.on svg {
+  fill: currentColor;
+}
+.source-error {
+  color: var(--down);
+}
+.source-hint {
+  font-size: 11.5px;
+}
+.tf-btn.source-disabled,
+.menu-item.source-disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.csv-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.csv-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 96px;
+  border: 1.5px dashed var(--line-2);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  text-align: center;
+  cursor: pointer;
+  padding: 12px;
+}
+.csv-dropzone.compact {
+  min-height: 40px;
+}
+.csv-dropzone:hover,
+.csv-dropzone.over,
+.csv-dropzone:focus-visible {
+  border-color: var(--accent-text);
+  color: var(--text);
+  outline: 0;
+}
+.csv-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+.csv-row,
+.csv-map {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+.csv-map {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.csv-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+.csv-field input,
+.csv-field select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  min-width: 0;
+}
+.csv-field input[aria-invalid='true'] {
+  border-color: var(--down);
+}
+.csv-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  height: 30px;
+}
+.csv-preview {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  max-height: 140px;
+}
+.csv-preview table {
+  border-collapse: collapse;
+  font: 11.5px var(--font-mono);
+  width: 100%;
+}
+.csv-preview td {
+  padding: 3px 8px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.csv-preview tr.head td {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--surface-2);
+}
+.csv-summary p {
+  margin: 2px 0;
+  font-size: 12.5px;
+}
+.csv-note {
+  color: var(--muted);
+}
+.csv-warn,
+.csv-error {
+  color: var(--down);
+}
+.csv-error {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+}
+.csv-privacy {
+  font-size: 12px;
+  align-self: center;
+}
