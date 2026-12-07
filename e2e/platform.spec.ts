@@ -28,7 +28,10 @@ async function signInByEmail(page: Page) {
   await expect(page.getByTestId('auth-user-menu')).toBeVisible();
 }
 
-test('sign in with an email code, publish a free script, see it public, unpublish, sign out', async ({ page, request }) => {
+test('sign in with an email code, publish a free script, see it public, unpublish, sign out', async ({
+  page,
+  request,
+}) => {
   const title = `E2E RSI ${Date.now()}`;
   await page.addInitScript(
     ([t]) => {
@@ -38,7 +41,15 @@ test('sign in with an email code, publish a free script, see it public, unpublis
         'openwick.scripts.v1',
         JSON.stringify({
           installed: {},
-          mine: [{ id: 'my_e2e', name: t, kind: 'indicator', source: '# kind: indicator\nplot("rsi", rsi(close, 14))\n', updatedAt: 1 }],
+          mine: [
+            {
+              id: 'my_e2e',
+              name: t,
+              kind: 'indicator',
+              source: '# kind: indicator\nplot("rsi", rsi(close, 14))\n',
+              updatedAt: 1,
+            },
+          ],
         }),
       );
     },
@@ -57,14 +68,20 @@ test('sign in with an email code, publish a free script, see it public, unpublis
   await page.getByTestId('lib-publish').click();
   await expect(page.getByTestId('lib-unpublish')).toBeVisible();
 
-  const list = (await (await request.get(`${PLATFORM}/api/v1/listings?q=${encodeURIComponent(title)}`)).json()) as { items: { title: string; slug: string }[] };
+  const list = (await (
+    await request.get(`${PLATFORM}/api/v1/listings?q=${encodeURIComponent(title)}`)
+  ).json()) as { items: { title: string; slug: string }[] };
   expect(list.items.map((i) => i.title)).toEqual([title]);
-  const pub = (await (await request.get(`${PLATFORM}/api/v1/listings/${list.items[0]!.slug}`)).json()) as { source: string };
+  const pub = (await (
+    await request.get(`${PLATFORM}/api/v1/listings/${list.items[0]!.slug}`)
+  ).json()) as { source: string };
   expect(pub.source).toContain('rsi(close, 14)');
 
   await page.getByTestId('lib-unpublish').click();
   await expect(page.getByTestId('lib-publish')).toBeVisible();
-  const after = (await (await request.get(`${PLATFORM}/api/v1/listings?q=${encodeURIComponent(title)}`)).json()) as { items: unknown[] };
+  const after = (await (
+    await request.get(`${PLATFORM}/api/v1/listings?q=${encodeURIComponent(title)}`)
+  ).json()) as { items: unknown[] };
   expect(after.items).toEqual([]);
 
   await page.keyboard.press('Escape');
@@ -73,7 +90,9 @@ test('sign in with an email code, publish a free script, see it public, unpublis
   await expect(page.getByTestId('auth-connect')).toBeVisible();
 });
 
-test('"keep me signed in" survives a reload on the real platform (refresh token rotation)', async ({ page }) => {
+test('"keep me signed in" survives a reload on the real platform (refresh token rotation)', async ({
+  page,
+}) => {
   await page.goto(`/?demo=1&symbol=BTCUSDT&tf=1h&platform=${encodeURIComponent(PLATFORM)}`);
   await page.getByTestId('auth-connect').click();
   await page.getByTestId('auth-remember').check();

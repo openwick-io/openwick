@@ -206,7 +206,10 @@ export class MockMarketplace implements MarketplaceClient {
   }
 
   private published = new Map<string, string>();
-  async publishScript(input: { remoteId?: string; title: string }): Promise<{ id: string; slug: string }> {
+  async publishScript(input: {
+    remoteId?: string;
+    title: string;
+  }): Promise<{ id: string; slug: string }> {
     const id = input.remoteId ?? `scr_mock_${this.nextId++}`;
     const slug = `${input.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-mock`;
     this.published.set(id, slug);

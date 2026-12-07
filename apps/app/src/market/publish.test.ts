@@ -12,13 +12,18 @@ function client(handler: (url: string, init: RequestInit) => Response) {
     calls.push({ url: String(input), init: init ?? {} });
     return handler(String(input), init ?? {});
   }) as unknown as typeof fetch;
-  return { c: new HttpMarketplaceClient({ siteUrl: 'https://p.test', token: 'owk_t', fetchImpl: f }), calls };
+  return {
+    c: new HttpMarketplaceClient({ siteUrl: 'https://p.test', token: 'owk_t', fetchImpl: f }),
+    calls,
+  };
 }
 
 describe('publishScript', () => {
   it('creates a draft, then publishes it', async () => {
     const { c, calls } = client((url) =>
-      url.endsWith('/publish') ? json({ id: 'scr_1', slug: 'x-1a2b' }) : json({ id: 'scr_1', slug: 'x-1a2b' }, 201),
+      url.endsWith('/publish')
+        ? json({ id: 'scr_1', slug: 'x-1a2b' })
+        : json({ id: 'scr_1', slug: 'x-1a2b' }, 201),
     );
     const r = await c.publishScript({ kind: 'indicator', title: 'My RSI', source: 'plot(1)' });
     expect(r).toEqual({ id: 'scr_1', slug: 'x-1a2b' });
@@ -26,7 +31,11 @@ describe('publishScript', () => {
       'POST https://p.test/api/v1/scripts',
       'POST https://p.test/api/v1/scripts/scr_1/publish',
     ]);
-    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ title: 'My RSI', source: 'plot(1)', kind: 'indicator' });
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({
+      title: 'My RSI',
+      source: 'plot(1)',
+      kind: 'indicator',
+    });
     expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe('Bearer owk_t');
   });
 
@@ -40,8 +49,12 @@ describe('publishScript', () => {
 
   it('surfaces the server message and unpublishes', async () => {
     const bad = client(() => json({ error: 'insufficient_scope', message: 'Sign in again' }, 403));
-    await expect(bad.c.publishScript({ kind: 'indicator', title: 'a', source: 'b' })).rejects.toThrow(MarketError);
-    await expect(bad.c.publishScript({ kind: 'indicator', title: 'a', source: 'b' })).rejects.toThrow('Sign in again');
+    await expect(
+      bad.c.publishScript({ kind: 'indicator', title: 'a', source: 'b' }),
+    ).rejects.toThrow(MarketError);
+    await expect(
+      bad.c.publishScript({ kind: 'indicator', title: 'a', source: 'b' }),
+    ).rejects.toThrow('Sign in again');
     const ok = client(() => json({ id: 'scr_1' }));
     await ok.c.unpublishScript('scr_1');
     expect(ok.calls[0]!.url).toBe('https://p.test/api/v1/scripts/scr_1/unpublish');
