@@ -13,8 +13,6 @@ import {
 } from '@openwick/studio';
 import { getStudioEngine } from '../studio/engine';
 import type { Files } from '../studio/project';
-import type { PublishInput } from '../market/client';
-import { StudioPublishDialog } from './StudioPublish';
 import { TEMPLATES } from '../studio/templates';
 import { useLocalStudio } from '../studio/useLocalStudio';
 import '@openwick/studio/base.css';
@@ -135,19 +133,12 @@ export function StudioView(p: {
   /** Markers to draw on the main chart (empty clears them). */
   onMarkers(m: Marker[]): void;
   hasMarkers: boolean;
-  /** Marketplace publishing; absent when no account can be connected. */
-  publish?: {
-    siteUrl: string;
-    signedIn: boolean;
-    onConnect(): void;
-    onPublish(input: PublishInput): Promise<{ id: string; slug: string }>;
-    onUnpublish(remoteId: string): Promise<void>;
-  };
+  /** openwick.io: publishing happens there, never in the app. */
+  siteUrl: string;
 }) {
   const st = useLocalStudio();
   const [menu, setMenu] = useState(false);
   const [last, setLast] = useState<RunState | null>(null);
-  const [publishing, setPublishing] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -319,21 +310,16 @@ export function StudioView(p: {
                 Show on chart
               </button>
             )}
-            {p.publish && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                data-testid="studio-publish"
-                title={
-                  p.publish.signedIn
-                    ? 'Publish this project as an open-source listing'
-                    : 'Sign in to publish to the Marketplace'
-                }
-                onClick={() => (p.publish!.signedIn ? setPublishing(true) : p.publish!.onConnect())}
-              >
-                {st.project.remote ? 'Published' : 'Publish'}
-              </button>
-            )}
+            <a
+              className="btn btn-ghost btn-sm"
+              href={`${p.siteUrl}/creator/listings/new`}
+              target="_blank"
+              rel="noreferrer"
+              data-testid="studio-publish-web"
+              title="Listings are published on openwick.io. Copy your files into a new listing there."
+            >
+              Publish on openwick.io ↗
+            </a>
             <button
               type="button"
               className="btn btn-quiet btn-sm"
@@ -350,18 +336,6 @@ export function StudioView(p: {
           </>
         }
       />
-      {publishing && p.publish && (
-        <StudioPublishDialog
-          name={st.project.name}
-          files={st.project.files}
-          remote={st.project.remote}
-          siteUrl={p.publish.siteUrl}
-          onPublish={p.publish.onPublish}
-          onUnpublish={p.publish.onUnpublish}
-          onLinked={(r) => st.setRemote(st.project.id, r)}
-          onClose={() => setPublishing(false)}
-        />
-      )}
     </div>
   );
 }

@@ -1083,18 +1083,6 @@ export function App() {
               update({ marketOverlays: { ...ws.marketOverlays, [id]: on } })
             }
             onOpenInEditor={openInEditor}
-            onPublish={
-              client
-                ? (s) =>
-                    client.publishScript({
-                      remoteId: s.remote?.id,
-                      kind: s.kind,
-                      title: s.name,
-                      source: s.source,
-                    })
-                : undefined
-            }
-            onUnpublish={client ? (id) => client.unpublishScript(id) : undefined}
             onScriptUpdated={updateScriptCopies}
             onClose={() => setDialog(null)}
           />
@@ -1206,21 +1194,7 @@ export function App() {
             hasMarkers={studioMarkers.length > 0}
             onMarkers={setStudioMarkers}
             onClose={() => setStudioOpen(false)}
-            publish={
-              client
-                ? {
-                    siteUrl: siteUrl || platformUrl,
-                    signedIn:
-                      init.mock ||
-                      init.embedded ||
-                      authState.status === 'signed-in' ||
-                      authState.status === 'refreshing',
-                    onConnect: () => setDialog({ kind: 'auth' }),
-                    onPublish: (i) => client.publishScript(i),
-                    onUnpublish: (id) => client.unpublishScript(id),
-                  }
-                : undefined
-            }
+            siteUrl={siteUrl || platformUrl}
           />
         </Suspense>
       )}

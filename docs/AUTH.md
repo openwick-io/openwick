@@ -15,7 +15,7 @@ without an account.
    in it enforces payment. Entitlements (who owns / subscribes to what) are checked by the server on every
    request that returns paid content or signals.
 3. **Local-first stays.** No account is needed to chart, draw, write scripts or backtest. Login only unlocks
-   marketplace features (buy, subscribe, publish, signal feed).
+   marketplace features (buy, subscribe, signal feed; publishing is done on the website).
 4. **Minimal data.** Email, provider id, display name and avatar. No provider tokens kept after login. No telemetry.
 5. **Reuse what exists.** The app already has a marketplace client with two modes (`apps/app/src/market/http.ts`):
    _web_ (session cookie on the platform's domain, `loginUrl(redirect)`) and _token_ (an `owk_…` API token pasted
@@ -87,8 +87,8 @@ for scripts and CI. These tokens are long-lived, scoped, individually revocable.
 
 - The server stores only a hash (SHA-256) of every token.
 - Scopes (initial): `read:profile`, `read:library` (purchases), `read:feed` (signals), `run:scripts`
-  (server-side script runs), `publish` (creator actions). The app asks for the first four; `publish` is requested
-  on demand.
+  (server-side script runs), `publish` (creator actions). The app asks for the first four and never requests `publish`:
+  publishing is done on the website only.
 - A refresh failure (revoked/expired) drops the app back to the signed-out state with a toast; local data is untouched.
 - **Desktop storage:** the OS keychain (Secret Service / libsecret on Linux, Keychain on macOS, Credential Manager on
   Windows) through a small Tauri command. If no keychain is available, ask before falling back to a file in the app

@@ -6,7 +6,6 @@ import {
   loadStudio,
   projectFromTemplate,
   saveStudio,
-  type RemoteLink,
   type StudioProject,
   type StudioState,
 } from './store';
@@ -20,8 +19,6 @@ export interface LocalStudio {
   /** Deletes the open project; the last one is replaced by a fresh template project. */
   remove(): void;
   setFiles(id: string, files: Files): void;
-  /** Links the project to its listing on openwick.io (or clears the link). */
-  setRemote(id: string, remote: RemoteLink | undefined): void;
   /** Saves now (otherwise changes are saved shortly after the last edit). */
   flush(): void;
 }
@@ -81,11 +78,6 @@ export function useLocalStudio(): LocalStudio {
           projects: s.projects.map((p) =>
             p.id === id ? { ...p, files, updatedAt: Date.now() } : p,
           ),
-        })),
-      setRemote: (id: string, remote: RemoteLink | undefined) =>
-        setState((s) => ({
-          ...s,
-          projects: s.projects.map((p) => (p.id === id ? { ...p, remote } : p)),
         })),
       flush: () => persist.current(),
     }),
