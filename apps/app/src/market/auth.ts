@@ -124,16 +124,28 @@ export interface SecretStore {
   delete(key: string): Promise<void>;
 }
 
+/**
+ * The desktop keychain only accepts keys of the form `auth.` + 1-64 of [a-z0-9._-] (crates/core/src/auth.rs).
+ * Our storage keys (`openwick.auth.refresh`, `openwick.market.connection`) are mapped into that form.
+ */
+export function keychainKey(key: string): string {
+  const k = key
+    .toLowerCase()
+    .replace(/^openwick\./, '')
+    .replace(/[^a-z0-9._-]/g, '-');
+  return `auth.${k.replace(/^auth\./, '')}`.slice(0, 69);
+}
+
 export class KeychainStore implements SecretStore {
   constructor(private readonly invoke: Invoke = tauriInvoke) {}
   async get(key: string): Promise<string | null> {
-    return (await this.invoke<string | null>('keychain_get', { key })) ?? null;
+    return (await this.invoke<string | null>('keychain_get', { key: keychainKey(key) })) ?? null;
   }
   async set(key: string, value: string): Promise<void> {
-    await this.invoke('keychain_set', { key, value });
+    await this.invoke('keychain_set', { key: keychainKey(key), value });
   }
   async delete(key: string): Promise<void> {
-    await this.invoke('keychain_delete', { key });
+    await this.invoke('keychain_delete', { key: keychainKey(key) });
   }
 }
 
@@ -651,7 +663,8 @@ export abstract class BaseAuth implements AuthSession {
     this.applyTokens(t);
     if (!user) user = await fetchMe(this.ctx, t.access_token);
     this.#persisted = this.#persistRefresh || remember;
-    await this.persistRefresh();
+    // A keychain that cannot be written must not block signing in: the session just won't survive a restart.
+    await this.persistRefresh().catch(() => undefined);
     this.set({ ...SIGNED_OUT, status: 'signed-in', user, via: grant.via });
   }
 

@@ -431,3 +431,35 @@ describe('MockAuth', () => {
     expect(seen).toEqual(['signed-in', 'signed-out']);
   });
 });
+
+describe('keychainKey', () => {
+  it('maps every storage key into the form the desktop keychain accepts', async () => {
+    const { keychainKey } = await import('./auth');
+    const ok = /^auth\.[a-z0-9._-]{1,64}$/;
+    for (const k of [
+      'openwick.auth.refresh',
+      'openwick.market.connection',
+      'openwick.auth.pending',
+      'Weird Key!',
+    ])
+      expect(keychainKey(k)).toMatch(ok);
+    expect(keychainKey('openwick.auth.refresh')).toBe('auth.refresh');
+    expect(keychainKey('openwick.market.connection')).toBe('auth.market.connection');
+  });
+  it('KeychainStore sends the mapped key', async () => {
+    const { KeychainStore } = await import('./auth');
+    const calls: unknown[] = [];
+    const store = new KeychainStore((async (cmd: string, args: unknown) => {
+      calls.push([cmd, args]);
+      return null;
+    }) as never);
+    await store.set('openwick.auth.refresh', 'v');
+    await store.get('openwick.auth.refresh');
+    await store.delete('openwick.auth.refresh');
+    expect(calls).toEqual([
+      ['keychain_set', { key: 'auth.refresh', value: 'v' }],
+      ['keychain_get', { key: 'auth.refresh' }],
+      ['keychain_delete', { key: 'auth.refresh' }],
+    ]);
+  });
+});
