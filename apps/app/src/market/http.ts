@@ -1,11 +1,5 @@
 import { nextBackoff } from '../data/stream';
-import type {
-  MarketMode,
-  MarketplaceClient,
-  PublishInput,
-  SignalQuery,
-  SignalStreamStatus,
-} from './client';
+import type { MarketMode, MarketplaceClient, SignalQuery, SignalStreamStatus } from './client';
 import { MarketError } from './errors';
 import { readSse } from './sse';
 import type { FeedItem, RunResult, SignalEvent, User } from './types';
@@ -133,41 +127,6 @@ export class HttpMarketplaceClient implements MarketplaceClient {
         cause: e,
       });
     }
-  }
-
-  private async write<T>(method: string, path: string, body?: unknown): Promise<T> {
-    let res: Response;
-    try {
-      res = await this.fetchAuthed(path, 'application/json', undefined, { method, body });
-    } catch (e) {
-      throw new MarketError('Could not reach the Openwick marketplace', { cause: e });
-    }
-    if (!res.ok) throw await errorFrom(res);
-    return (res.status === 204 ? undefined : await res.json()) as T;
-  }
-
-  async publishScript(input: PublishInput): Promise<{ id: string; slug: string }> {
-    const fields = {
-      title: input.title,
-      ...(input.files ? { files: input.files } : { source: input.source }),
-      ...(input.summary ? { summary: input.summary } : {}),
-    };
-    const saved = input.remoteId
-      ? await this.write<{ id: string; slug: string }>(
-          'PATCH',
-          `/scripts/${encodeURIComponent(input.remoteId)}`,
-          fields,
-        )
-      : await this.write<{ id: string; slug: string }>('POST', '/scripts', {
-          ...fields,
-          kind: input.kind,
-        });
-    await this.write('POST', `/scripts/${encodeURIComponent(saved.id)}/publish`);
-    return { id: saved.id, slug: saved.slug };
-  }
-
-  async unpublishScript(remoteId: string): Promise<void> {
-    await this.write('POST', `/scripts/${encodeURIComponent(remoteId)}/unpublish`);
   }
 
   async me(signal?: AbortSignal): Promise<User | null> {

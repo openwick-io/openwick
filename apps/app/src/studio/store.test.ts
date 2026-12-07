@@ -99,15 +99,14 @@ describe('importing a project from outside', () => {
       addProjectToStore(`p${i}`, { 'main.star': 'plot(1)' });
     expect(addProjectToStore('one too many', { 'main.star': 'plot(1)' })).toBe(false);
   });
-  it('keeps the link to the published listing', () => {
+  it('drops the old link to a published listing (publishing is done on openwick.io)', () => {
     const d = defaultState();
-    const withRemote = {
+    const old = {
       ...d,
       projects: d.projects.map((p) => ({ ...p, remote: { id: 'scr_1', slug: 'x-1' } })),
     };
-    expect(sanitizeStudio(JSON.parse(JSON.stringify(withRemote))).projects[0]?.remote).toEqual({
-      id: 'scr_1',
-      slug: 'x-1',
-    });
+    expect(sanitizeStudio(JSON.parse(JSON.stringify(old))).projects[0]).not.toHaveProperty(
+      'remote',
+    );
   });
 });

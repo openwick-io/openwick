@@ -141,10 +141,9 @@ mounted underneath so markers survive closing it). No network, no account.
   active; `App` remounts the Studio (`studioKey`). `useLocalStudio` only saves state it changed itself, so the
   unmount of the old Studio cannot overwrite the imported project. Add to chart (single-file listings only) goes
   through the normal `addScript` with id `market:<slug>`.
-- Publish: `StudioView` gets a `publish` prop only when a client exists. `PublishInput.files` (all files) is sent
-  instead of `source`; the Worker validates it. The returned `{id, slug}` is stored on the project as `remote`, so
-  the next Publish updates the same listing and Unpublish is offered. Publishing needs the account's `publish`
-  scope (and 2FA where the Worker requires it).
+- No publishing in the app, on purpose: listings are created and updated on openwick.io only (creator hub, with
+  two-step verification). The app has no write calls to the marketplace; the Studio and My scripts only show a
+  "Publish on openwick.io" link (`/creator/listings/new`). The app never asks for the `publish` scope.
 
 ## crates/core
 

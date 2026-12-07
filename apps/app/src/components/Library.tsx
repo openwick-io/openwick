@@ -50,9 +50,6 @@ export interface LibraryProps {
   onAddScript(spec: AddScriptSpec): void;
   onToggleMarket(id: string, on: boolean): void;
   onOpenInEditor(script: MyScript): void;
-  /** Publish / update a script as a free listing (only offered when signed in). */
-  onPublish?(script: MyScript): Promise<{ id: string; slug: string }>;
-  onUnpublish?(remoteId: string): Promise<void>;
   /** An installed script was updated: refresh copies already on the chart. */
   onScriptUpdated(spec: AddScriptSpec): void;
   onClose(): void;
@@ -393,53 +390,17 @@ function Detail(p: {
               Uninstall
             </button>
           )}
-          {row.mine && p.props.onPublish && p.props.market.status === 'ready' && (
-            <button
-              type="button"
+          {row.mine && (
+            <a
               className="btn"
-              disabled={!!busy}
-              data-testid="lib-publish"
-              onClick={async () => {
-                const mine = row.mine;
-                if (!mine || !p.props.onPublish) return;
-                setBusy('publish');
-                setError(null);
-                try {
-                  const r = await p.props.onPublish(mine);
-                  store.setRemote(mine.id, { id: r.id, slug: r.slug, published: true });
-                } catch (e) {
-                  setError(e instanceof Error ? e.message : 'Could not publish.');
-                } finally {
-                  setBusy(null);
-                }
-              }}
+              href={`${p.props.siteUrl}/creator/listings/new`}
+              target="_blank"
+              rel="noreferrer"
+              data-testid="lib-publish-web"
+              title="Listings are published on openwick.io, not in the app."
             >
-              {row.mine.remote?.published ? 'Update published copy' : 'Publish for free'}
-            </button>
-          )}
-          {row.mine?.remote?.published && p.props.onUnpublish && (
-            <button
-              type="button"
-              className="btn"
-              disabled={!!busy}
-              data-testid="lib-unpublish"
-              onClick={async () => {
-                const mine = row.mine;
-                if (!mine?.remote || !p.props.onUnpublish) return;
-                setBusy('publish');
-                setError(null);
-                try {
-                  await p.props.onUnpublish(mine.remote.id);
-                  store.setRemote(mine.id, { ...mine.remote, published: false });
-                } catch (e) {
-                  setError(e instanceof Error ? e.message : 'Could not unpublish.');
-                } finally {
-                  setBusy(null);
-                }
-              }}
-            >
-              Unpublish
-            </button>
+              Publish on openwick.io <Icon name="external" size={13} />
+            </a>
           )}
           {row.mine && (
             <button

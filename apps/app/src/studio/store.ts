@@ -7,18 +7,11 @@ import { TEMPLATES } from './templates';
 export const STUDIO_KEY = 'openwick.studio.v1';
 export const MAX_PROJECTS = 40;
 
-/** The listing a project was published as (so publishing again updates it). */
-export interface RemoteLink {
-  id: string;
-  slug: string;
-}
-
 export interface StudioProject {
   id: string;
   name: string;
   files: Files;
   updatedAt: number;
-  remote?: RemoteLink;
 }
 
 export interface StudioState {
@@ -56,16 +49,11 @@ function sanitizeProject(v: unknown): StudioProject | null {
     files[p] = src;
   }
   if (!(ENTRY in files)) return null;
-  const remote =
-    isObj(v.remote) && typeof v.remote.id === 'string' && typeof v.remote.slug === 'string'
-      ? { id: v.remote.id.slice(0, 80), slug: v.remote.slug.slice(0, 120) }
-      : undefined;
   return {
     id: v.id.slice(0, 64),
     name: String(v.name ?? 'Untitled').slice(0, 80) || 'Untitled',
     files,
     updatedAt: typeof v.updatedAt === 'number' && Number.isFinite(v.updatedAt) ? v.updatedAt : 0,
-    ...(remote ? { remote } : {}),
   };
 }
 
