@@ -37,10 +37,13 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   kept simple and the same on both sites), multi-symbol tests, autocomplete. **Publish** (signed in): the open project goes to openwick.io as an
   open-source listing with all its files; the project remembers its listing, so a later Publish updates it and
   it can be unpublished.
-- **Marketplace** (top bar, no account needed to browse): search, filter by kind (indicator / strategy), sort,
-  and open a listing of openwick.io: summary, inputs, the author's test result, and the code with a tab per file.
-  **Open in Studio** makes a local copy (any listing, any number of files); **Add to chart** puts a single-file
-  listing on the chart. Free, open-source listings only for now; closed and paid listings are not shown.
+- **Marketplace in the Indicators window** (shown only when signed in / connected to Openwick): the listings of
+  openwick.io appear under the **Marketplace** section and in **Everything**, each with a Marketplace tag
+  (plus Paid / Closed where it applies). Detail: inputs, the author's test result and the code with a tab per
+  file. **Open in Studio** makes a local copy (any open-source listing, any number of files); **Add to chart**
+  puts a single-file one on the chart. Paid or closed-source listings are listed too, but only open openwick.io
+  in the browser. (Today the site only serves free open-source listings; the paid handling is ready for when
+  it serves more.) There is no separate Marketplace button.
 - **Local alerts** (device only, no server, run while the app is open): price crossing a level (up/down/either),
   entering/exiting a range, % move over N minutes, crossing a trend line / ray / horizontal line / fib level of a
   drawing (sloped lines projected to the current time), RSI above/below, EMA/SMA cross. Once / every time /

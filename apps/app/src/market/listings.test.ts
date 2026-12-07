@@ -86,3 +86,10 @@ describe('normalise', () => {
     expect(normalise([1])).toEqual([]);
   });
 });
+
+describe('fetchListing shape', () => {
+  it('rejects a response that is not a listing', async () => {
+    vi.stubGlobal('fetch', async () => json({ items: [] }));
+    await expect(fetchListing('https://openwick.io', 'x')).rejects.toThrow(/Unexpected response/);
+  });
+});

@@ -18,7 +18,9 @@ import type {
   ScriptKind,
 } from '../scripts/types';
 import { extractParams } from '../scripts/header';
+import type { ListingSummary } from '../market/listings';
 import { Icon } from './icons';
+import { ListingView, isPaidListing, useMarketListings } from './MarketListing';
 import { Modal } from './ui';
 
 export type LibraryTab = 'all' | 'builtin' | 'community' | 'installed' | 'mine' | 'market';
@@ -40,6 +42,9 @@ export interface LibraryProps {
   marketEnabled: Record<string, boolean>;
   browseUrl: string;
   loginUrl: string | null;
+  /** openwick.io, for the public listings shown (signed in only) under Marketplace. */
+  siteUrl: string;
+  onOpenInStudio(listing: { title: string; files: Record<string, string> }): void;
   initialTab?: LibraryTab;
   onAddBuiltin(id: IndicatorId): void;
   onAddScript(spec: AddScriptSpec): void;
@@ -68,6 +73,7 @@ interface Row {
   mine?: MyScript;
   builtin?: IndicatorDef;
   feed?: FeedItem;
+  listing?: ListingSummary;
 }
 
 const NAV: { id: LibraryTab; label: string }[] = [
@@ -252,6 +258,16 @@ function Detail(p: {
           </button>
         </div>
       </>
+    );
+  } else if (row.origin === 'market' && row.listing) {
+    body = (
+      <ListingView
+        slug={row.listing.slug}
+        paid={isPaidListing(row.listing)}
+        siteUrl={p.props.siteUrl}
+        onAddScript={p.props.onAddScript}
+        onOpenInStudio={p.props.onOpenInStudio}
+      />
     );
   } else if (row.origin === 'market' && row.feed) {
     const f = row.feed;
@@ -477,6 +493,7 @@ export function LibraryDialog(props: LibraryProps) {
   const [sel, setSel] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
   const catalogue = state.status === 'ready' ? state.catalogue : null;
+  const listings = useMarketListings(props.siteUrl, props.market.status === 'ready');
 
   const all = useMemo(() => {
     const builtin: Row[] = INDICATORS.map((d) => ({
@@ -536,8 +553,26 @@ export function LibraryDialog(props: LibraryProps) {
       description: f.listing.summary,
       feed: f,
     }));
-    return { builtin, community: [...community, ...orphans], mine, market };
-  }, [catalogue, local, props.feed]);
+    const have = new Set(props.feed.map((f) => f.listing.id));
+    const published: Row[] = listings.items
+      .filter((l) => !have.has(l.id))
+      .map((l) => ({
+        key: `ml:${l.slug}`,
+        origin: 'market' as const,
+        name: l.title,
+        author: l.creator.display_name || l.creator.username,
+        kind: l.kind,
+        category: l.tags?.[0]?.toLowerCase() || 'other',
+        description: l.summary,
+        listing: l,
+      }));
+    return {
+      builtin,
+      community: [...community, ...orphans],
+      mine,
+      market: [...market, ...published],
+    };
+  }, [catalogue, local, props.feed, listings.items]);
 
   const scoped = useMemo<Row[]>(() => {
     switch (tab) {
@@ -594,6 +629,8 @@ export function LibraryDialog(props: LibraryProps) {
   const addSelected = async () => {
     if (!selected) return;
     if (selected.origin === 'builtin' && selected.builtin) props.onAddBuiltin(selected.builtin.id);
+    else if (selected.origin === 'market' && selected.listing)
+      return; // chosen in its detail pane
     else if (selected.origin === 'market' && selected.feed)
       props.onToggleMarket(selected.feed.listing.id, !marketOn(selected.feed, props.marketEnabled));
     else {
@@ -639,7 +676,10 @@ export function LibraryDialog(props: LibraryProps) {
       width={980}
       testId="library-dialog"
     >
-      <p className="lib-tagline">Free and open source. Runs on your device — no account needed.</p>
+      <p className="lib-tagline">
+        Free and open source, runs on your device, no account needed. Marketplace listings appear
+        when you are signed in.
+      </p>
       <div className="search-field big">
         <Icon name="search" size={18} />
         <input
@@ -740,13 +780,19 @@ export function LibraryDialog(props: LibraryProps) {
                   <span className="lib-row-tags">
                     {upd && <span className="lib-badge upd">Update</span>}
                     {r.installed && !upd && <span className="lib-badge">Installed</span>}
-                    {tab === 'all' && r.origin !== 'community' && r.origin !== 'installed' && (
+                    {r.origin === 'market' && (
+                      <span className="lib-badge mk-tag" data-testid="marketplace-tag">
+                        Marketplace
+                      </span>
+                    )}
+                    {r.listing && isPaidListing(r.listing) && (
+                      <span className="lib-badge mk-paid">
+                        {(r.listing.price_cents ?? 0) > 0 ? 'Paid' : 'Closed'}
+                      </span>
+                    )}
+                    {tab === 'all' && (r.origin === 'builtin' || r.origin === 'mine') && (
                       <span className="lib-badge">
-                        {r.origin === 'builtin'
-                          ? 'Built-in'
-                          : r.origin === 'mine'
-                            ? 'Mine'
-                            : 'Market'}
+                        {r.origin === 'builtin' ? 'Built-in' : 'Mine'}
                       </span>
                     )}
                     <span className={`lib-kind ${r.kind}`}>{r.kind}</span>
@@ -758,7 +804,7 @@ export function LibraryDialog(props: LibraryProps) {
           {rows.length === 0 && !(tab === 'community' && state.status === 'loading') && (
             <li className="lib-msg">
               {marketEmpty ? (
-                <MarketEmpty props={props} />
+                <MarketEmpty props={props} listings={listings} />
               ) : tab === 'installed' && !q ? (
                 'Nothing installed yet. Install a script from Community and it works offline.'
               ) : tab === 'mine' && !q ? (
@@ -807,19 +853,29 @@ export function LibraryDialog(props: LibraryProps) {
   );
 }
 
-function MarketEmpty({ props }: { props: LibraryProps }) {
+function MarketEmpty({
+  props,
+  listings,
+}: {
+  props: LibraryProps;
+  listings: { status: string; message: string };
+}) {
   const s = props.market;
   return (
     <span className="lib-market-empty">
-      <b>The marketplace is the only part that needs an account.</b>
+      <b>The Marketplace needs an Openwick account.</b>
       <br />
       {s.status === 'ready'
-        ? 'You have no subscriptions yet.'
+        ? listings.status === 'error'
+          ? `Could not load the listings: ${listings.message}`
+          : listings.status === 'loading'
+            ? 'Loading the listings…'
+            : 'No listings yet.'
         : s.status === 'loading'
           ? 'Checking your account…'
           : s.status === 'error'
             ? `Could not reach the marketplace: ${s.message}`
-            : 'Sign in or connect to see your subscribed scripts. Paid scripts run on our servers; everything else here stays on your device.'}
+            : 'Sign in or connect to Openwick to browse the marketplace here. Everything else in this window works without an account and stays on your device.'}
       <br />
       {props.loginUrl && s.status === 'signed-out' && <a href={props.loginUrl}>Sign in</a>}
     </span>

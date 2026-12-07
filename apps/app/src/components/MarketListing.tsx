@@ -1,0 +1,251 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Sparkline, highlightLine, lineModes } from '@openwick/studio';
+import {
+  fetchListing,
+  fetchListings,
+  listingFiles,
+  normalise,
+  type ListingDetail,
+  type ListingSummary,
+} from '../market/listings';
+import { extractParams } from '../scripts/header';
+import type { AddScriptSpec } from './Library';
+import { Icon } from './icons';
+import '@openwick/studio/editor.css';
+import './marketplace.css';
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
+
+/** Paid or closed-source listings cannot be opened here: they are bought and used on openwick.io. */
+export const isPaidListing = (l: ListingSummary): boolean =>
+  (l.price_cents ?? 0) > 0 || l.source_mode === 'closed';
+
+const MAX_PAGES = 6;
+
+/** The public listings of openwick.io, all pages (up to ~290). Only fetched when `enabled` (signed in). */
+export function useMarketListings(siteUrl: string, enabled: boolean) {
+  const [items, setItems] = useState<ListingSummary[]>([]);
+  const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    if (!enabled) {
+      setItems([]);
+      setStatus('idle');
+      return;
+    }
+    const ctl = new AbortController();
+    setStatus('loading');
+    (async () => {
+      const all: ListingSummary[] = [];
+      let cursor: string | undefined;
+      for (let i = 0; i < MAX_PAGES; i++) {
+        const r = await fetchListings(siteUrl, { cursor, limit: 48 }, ctl.signal);
+        all.push(...r.items);
+        if (!r.next_cursor) break;
+        cursor = r.next_cursor;
+      }
+      setItems(all);
+      setStatus('ready');
+    })().catch((e) => {
+      if (ctl.signal.aborted) return;
+      setMessage(errText(e));
+      setStatus('error');
+    });
+    return () => ctl.abort();
+  }, [siteUrl, enabled]);
+  return { items, status, message };
+}
+
+/** Read-only code with the Studio's highlighting; a tab per file when the listing has several. */
+function Files({ files }: { files: Record<string, string> }) {
+  const paths = useMemo(
+    () =>
+      Object.keys(files).sort((a, b) =>
+        a === 'main.star' ? -1 : b === 'main.star' ? 1 : a.localeCompare(b),
+      ),
+    [files],
+  );
+  const [cur, setCur] = useState(paths[0] ?? 'main.star');
+  const path = files[cur] !== undefined ? cur : (paths[0] ?? 'main.star');
+  const lines = (files[path] ?? '').replace(/\n$/, '').split('\n').slice(0, 1500);
+  const modes = useMemo(() => lineModes(lines), [path, files]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="mk-files">
+      {paths.length > 1 && (
+        <div className="mk-tabs" role="tablist" aria-label="Files">
+          {paths.map((p) => (
+            <button
+              key={p}
+              type="button"
+              role="tab"
+              aria-selected={p === path}
+              className={p === path ? 'on' : ''}
+              onClick={() => setCur(p)}
+            >
+              {p}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="lib-src" role="region" aria-label={`Source of ${path} (read-only)`}>
+        {lines.map((l, i) => (
+          <div key={i} className="lib-src-line">
+            <span className="ln">{i + 1}</span>
+            <span className="code">{highlightLine(l, modes[i] ?? '') || ' '}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function ListingView(p: {
+  slug: string;
+  paid: boolean;
+  siteUrl: string;
+  onAddScript(spec: AddScriptSpec): void;
+  onOpenInStudio(listing: { title: string; files: Record<string, string> }): void;
+}) {
+  const [l, setL] = useState<ListingDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    setL(null);
+    setErr(null);
+    fetchListing(p.siteUrl, p.slug, ctl.signal)
+      .then(setL)
+      .catch((e) => !ctl.signal.aborted && setErr(errText(e)));
+    return () => ctl.abort();
+  }, [p.slug, p.siteUrl, tick]);
+
+  if (err)
+    return (
+      <div className="mk-detail">
+        <p className="mk-error" role="alert">
+          {err}
+        </p>
+        <button type="button" className="btn small" onClick={() => setTick((t) => t + 1)}>
+          Try again
+        </button>
+      </div>
+    );
+  if (!l)
+    return (
+      <div className="mk-detail">
+        <p className="lib-msg">Loading…</p>
+      </div>
+    );
+
+  const files = p.paid ? null : listingFiles(l);
+  const single = files && Object.keys(files).length === 1 ? files['main.star'] : undefined;
+  const eq = normalise((l.sample?.equity ?? []).map((x) => x[1]));
+  const st = l.sample?.stats;
+  const link = `${p.siteUrl}/s/${encodeURIComponent(l.slug)}`;
+  return (
+    <div className="mk-detail" data-testid="market-detail">
+      <div className="mk-by">
+        by {l.creator.display_name || l.creator.username} · v{l.version}
+        {l.license && <span className="lib-badge">{l.license}</span>}
+      </div>
+      <div className="mk-actions">
+        {p.paid && (
+          <a
+            className="btn primary"
+            href={link}
+            target="_blank"
+            rel="noreferrer"
+            data-testid="market-open-web"
+          >
+            Open on openwick.io <Icon name="external" size={13} />
+          </a>
+        )}
+        {files && (
+          <button
+            type="button"
+            className="btn primary"
+            data-testid="market-open-studio"
+            onClick={() => p.onOpenInStudio({ title: l.title, files })}
+          >
+            Open in Studio
+          </button>
+        )}
+        {single !== undefined && (
+          <button
+            type="button"
+            className="btn"
+            data-testid="market-add-chart"
+            onClick={() =>
+              p.onAddScript({
+                scriptId: `market:${l.slug}`,
+                name: l.title,
+                kind: l.kind,
+                version: String(l.version),
+                source: single,
+                schema: extractParams(single),
+              })
+            }
+          >
+            Add to chart
+          </button>
+        )}
+        {!p.paid && (
+          <a href={link} target="_blank" rel="noreferrer" className="mk-link">
+            View on openwick.io <Icon name="external" size={12} />
+          </a>
+        )}
+      </div>
+      {files && !single && (
+        <p className="mk-note">
+          This listing has several files, so it opens in the Studio. Press Run there and use “Show
+          on chart” to see its signals.
+        </p>
+      )}
+      {st && (
+        <div className="mk-sample" aria-label="Author's test result">
+          <span className="mk-sample-t">
+            Author's test · {l.sample?.symbol} {l.sample?.interval} ·{' '}
+            {l.sample?.bars.toLocaleString()} bars
+          </span>
+          <div className="mk-stats">
+            <span>
+              <small>Trades</small>
+              <b>{st.trades}</b>
+            </span>
+            <span>
+              <small>Win rate</small>
+              <b>{st.win_rate === null ? '–' : `${st.win_rate.toFixed(0)}%`}</b>
+            </span>
+            <span>
+              <small>Net return</small>
+              <b className={st.net_return_pct >= 0 ? 'up' : 'down'}>
+                {st.net_return_pct >= 0 ? '+' : ''}
+                {st.net_return_pct.toFixed(2)}%
+              </b>
+            </span>
+            <span>
+              <small>Max drawdown</small>
+              <b className="down">-{Math.abs(st.max_drawdown_pct).toFixed(2)}%</b>
+            </span>
+            {eq.length > 1 && <Sparkline points={eq} width={160} height={34} />}
+          </div>
+        </div>
+      )}
+      {l.params.length > 0 && (
+        <p className="mk-params">
+          Inputs: {l.params.map((x) => `${x.name} (${String(x.def)})`).join(', ')}
+        </p>
+      )}
+      {files ? (
+        <Files files={files} />
+      ) : (
+        <p className="mk-note">
+          {p.paid
+            ? 'This is a paid or closed-source listing. Get it on openwick.io; it opens in your browser.'
+            : 'The author has not shared the code of this listing.'}
+        </p>
+      )}
+    </div>
+  );
+}

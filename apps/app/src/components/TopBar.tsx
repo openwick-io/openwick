@@ -326,7 +326,6 @@ export interface TopBarProps {
   /** Studio (local strategy lab) is open. */
   studio?: boolean;
   onStudio?(): void;
-  onMarketplace?(): void;
   onConnect(): void;
   onDisconnect(): void;
 }
@@ -367,18 +366,6 @@ export function TopBar(p: TopBarProps) {
         >
           <Icon name="strategy" />
           <span>Studio</span>
-        </button>
-      )}
-      {p.onMarketplace && (
-        <button
-          type="button"
-          className="text-btn"
-          onClick={p.onMarketplace}
-          data-tip="Browse open-source indicators and strategies from openwick.io"
-          data-testid="marketplace-open"
-        >
-          <Icon name="search" />
-          <span>Marketplace</span>
         </button>
       )}
       {p.onAlert && (
