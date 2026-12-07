@@ -48,6 +48,8 @@ jobs:
             rust-targets: ''
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Keep line endings as committed (Windows would add CRLF and break the library script checksums)
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           submodules: recursive
