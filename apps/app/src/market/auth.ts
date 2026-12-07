@@ -40,7 +40,7 @@ const LOOPBACK_TIMEOUT_SECS = 180;
 
 export type Provider = 'google' | 'github';
 export type SignInMethod =
-  { kind: 'provider'; provider: Provider } | { kind: 'device' } | { kind: 'token'; token: string };
+  { kind: 'provider'; provider?: Provider } | { kind: 'device' } | { kind: 'token'; token: string };
 
 export type AuthStatus = 'signed-out' | 'signing-in' | 'signed-in' | 'refreshing' | 'error';
 export type AuthVia = 'oauth' | 'device' | 'token' | 'cookie';
@@ -225,8 +225,9 @@ export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> 
 }
 
 const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
+/** Tauri commands reject with a plain string, fetch/our code with an Error: show either one. */
 const errMsg = (e: unknown, fallback: string) =>
-  e instanceof Error && e.message ? e.message : fallback;
+  e instanceof Error && e.message ? e.message : typeof e === 'string' && e.trim() ? e : fallback;
 
 // ------------------------------------------------------------------------------------ HTTP helpers
 
@@ -360,7 +361,11 @@ function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-async function loopbackFlow(ctx: Ctx, provider: Provider, h: FlowHooks): Promise<Grant> {
+async function loopbackFlow(
+  ctx: Ctx,
+  provider: Provider | undefined,
+  h: FlowHooks,
+): Promise<Grant> {
   const pkce = await createPkce();
   const state = createState();
   const { port } = await ctx.invoke<{ port: number }>('auth_loopback_start', {
@@ -400,7 +405,7 @@ function webRedirectUri(env: BrowserEnv): string {
 async function redirectFlow(
   ctx: Ctx,
   env: BrowserEnv,
-  provider: Provider,
+  provider: Provider | undefined,
   h: FlowHooks,
 ): Promise<Grant> {
   const pkce = await createPkce();
@@ -918,7 +923,7 @@ export class RedirectAuth extends BaseAuth {
       const redirect = `${env.location.origin}${env.location.pathname}`;
       h.waiting('browser');
       env.location.assign(
-        `${this.ctx.base}/login?redirect=${encodeURIComponent(redirect)}&provider=${m.provider}`,
+        `${this.ctx.base}/login?redirect=${encodeURIComponent(redirect)}${m.provider ? `&provider=${m.provider}` : ''}`,
       );
       return { kind: 'navigating' };
     }
@@ -972,7 +977,7 @@ export class PlatformAuth extends BaseAuth {
         if (this.embedded && this.env) {
           h.waiting('browser');
           this.env.location.assign(
-            `${this.ctx.base}/login?redirect=${encodeURIComponent(`${this.env.location.origin}${this.env.location.pathname}`)}&provider=${m.provider}`,
+            `${this.ctx.base}/login?redirect=${encodeURIComponent(`${this.env.location.origin}${this.env.location.pathname}`)}${m.provider ? `&provider=${m.provider}` : ''}`,
           );
           return { kind: 'navigating' };
         }
