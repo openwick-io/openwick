@@ -12,3 +12,19 @@ export { FileTree } from './FileTree';
 export type { TreeFile, TreeOps } from './FileTree';
 export { QuickOpen, fuzzy } from './QuickOpen';
 export { Modal } from './Modal';
+export * from './format';
+export { Sparkline } from './Sparkline';
+export { CandleChart } from './CandleChart';
+export type { ChartMarker } from './CandleChart';
+export * from './datasets';
+export * from './Panels';
+export { StudioWorkspace } from './StudioWorkspace';
+export type {
+  EngineIssue,
+  RunHost,
+  RunInput,
+  StudioPanelDef,
+  StudioWorkspaceProps,
+  WorkspaceFile,
+  WorkspaceProject,
+} from './StudioWorkspace';

@@ -12,6 +12,7 @@ export interface Bar {
 }
 export type Kind = 'strategy' | 'indicator';
 export type Side = 'buy' | 'sell' | 'close';
+export type Pane = 'price' | 'new';
 export interface Signal {
   bar_time: number;
   side: Side;
