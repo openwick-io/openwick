@@ -6,6 +6,7 @@ import {
   loadStudio,
   projectFromTemplate,
   saveStudio,
+  type RemoteLink,
   type StudioProject,
   type StudioState,
 } from './store';
@@ -19,6 +20,8 @@ export interface LocalStudio {
   /** Deletes the open project; the last one is replaced by a fresh template project. */
   remove(): void;
   setFiles(id: string, files: Files): void;
+  /** Links the project to its listing on openwick.io (or clears the link). */
+  setRemote(id: string, remote: RemoteLink | undefined): void;
   /** Saves now (otherwise changes are saved shortly after the last edit). */
   flush(): void;
 }
@@ -28,13 +31,20 @@ export function useLocalStudio(): LocalStudio {
   const [state, setState] = useState<StudioState>(loadStudio);
   const ref = useRef(state);
   ref.current = state;
+  // Only write what this hook changed, so a project imported from outside (Marketplace) is not overwritten on unmount.
+  const saved = useRef(state);
+  const persist = useRef(() => {
+    if (ref.current === saved.current) return;
+    saved.current = ref.current;
+    saveStudio(ref.current);
+  });
 
   useEffect(() => {
-    const t = setTimeout(() => saveStudio(state), 300);
+    const t = setTimeout(() => persist.current(), 300);
     return () => clearTimeout(t);
   }, [state]);
   useEffect(() => {
-    const save = () => saveStudio(ref.current);
+    const save = () => persist.current();
     window.addEventListener('pagehide', save);
     return () => {
       window.removeEventListener('pagehide', save);
@@ -72,7 +82,12 @@ export function useLocalStudio(): LocalStudio {
             p.id === id ? { ...p, files, updatedAt: Date.now() } : p,
           ),
         })),
-      flush: () => saveStudio(ref.current),
+      setRemote: (id: string, remote: RemoteLink | undefined) =>
+        setState((s) => ({
+          ...s,
+          projects: s.projects.map((p) => (p.id === id ? { ...p, remote } : p)),
+        })),
+      flush: () => persist.current(),
     }),
     [],
   );

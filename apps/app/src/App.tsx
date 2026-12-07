@@ -59,6 +59,7 @@ import { resolveKind, type EditorDraft } from './scripts/draft';
 import { parseHeader, extractParams } from './scripts/header';
 import { LIBRARY_URL_KEY, resolveLibraryUrl } from './scripts/library-url';
 import { coerceParams } from './scripts/params';
+import { addProjectToStore } from './studio/store';
 import { newScriptId, scriptStore, useScriptStore } from './scripts/store';
 import { STARTER_SCRIPT } from './scripts/template';
 import type { MyScript } from './scripts/types';
@@ -92,6 +93,9 @@ import {
 import type { AddScriptSpec } from './components/Library';
 import type { ComputedStudy } from './studies/build';
 
+const MarketplaceDialog = lazy(() =>
+  import('./components/MarketplaceDialog').then((m) => ({ default: m.MarketplaceDialog })),
+);
 const LibraryDialog = lazy(() =>
   import('./components/Library').then((m) => ({ default: m.LibraryDialog })),
 );
@@ -136,12 +140,14 @@ export function App() {
     | { kind: 'script'; id: string }
     | { kind: 'settings'; market?: boolean }
     | { kind: 'auth' }
+    | { kind: 'marketplace' }
     | { kind: 'text'; id: string; text: string }
     | { kind: 'alert'; alertId?: string; price?: number; drawingId?: string }
   >(null);
   const [fullscreen, setFullscreen] = useState(false);
   // Studio (local strategy lab): a full-height view over the workspace; trades it marks land on the chart.
   const [studioOpen, setStudioOpen] = useState(false);
+  const [studioKey, setStudioKey] = useState(0); // remounts the Studio after a project is imported from outside
   const [studioMarkers, setStudioMarkers] = useState<Marker[]>([]);
   const [unseen, setUnseen] = useState(0);
   const [hiddenMarket, setHiddenMarket] = useState<Record<string, boolean>>({});
@@ -918,6 +924,7 @@ export function App() {
         onSettings={() => setDialog({ kind: 'settings' })}
         studio={studioOpen}
         onStudio={() => setStudioOpen((o) => !o)}
+        onMarketplace={() => setDialog({ kind: 'marketplace' })}
         onConnect={() => setDialog({ kind: 'auth' })}
         onDisconnect={disconnect}
       />
@@ -1085,6 +1092,27 @@ export function App() {
           />
         </Suspense>
       )}
+      {dialog?.kind === 'marketplace' && (
+        <Suspense fallback={null}>
+          <MarketplaceDialog
+            siteUrl={siteUrl || platformUrl}
+            onClose={() => setDialog(null)}
+            onAddScript={addScript}
+            onOpenInStudio={(l) => {
+              if (!addProjectToStore(l.title, l.files)) {
+                toast({
+                  title: 'Could not open in Studio',
+                  body: 'You have reached the project limit. Delete a project and try again.',
+                });
+                return;
+              }
+              setDialog(null);
+              setStudioKey((k) => k + 1);
+              setStudioOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
       {scriptDialog && (
         <ScriptSettingsDialog
           study={scriptDialog}
@@ -1182,6 +1210,7 @@ export function App() {
       {studioOpen && (
         <Suspense fallback={<div className="bp-empty">Loading the Studio…</div>}>
           <StudioView
+            key={studioKey}
             candlesRef={data.candlesRef}
             symbol={ws.symbol}
             timeframe={ws.timeframe}
@@ -1190,6 +1219,21 @@ export function App() {
             hasMarkers={studioMarkers.length > 0}
             onMarkers={setStudioMarkers}
             onClose={() => setStudioOpen(false)}
+            publish={
+              client
+                ? {
+                    siteUrl: siteUrl || platformUrl,
+                    signedIn:
+                      init.mock ||
+                      init.embedded ||
+                      authState.status === 'signed-in' ||
+                      authState.status === 'refreshing',
+                    onConnect: () => setDialog({ kind: 'auth' }),
+                    onPublish: (i) => client.publishScript(i),
+                    onUnpublish: (id) => client.unpublishScript(id),
+                  }
+                : undefined
+            }
           />
         </Suspense>
       )}

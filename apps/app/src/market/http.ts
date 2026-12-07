@@ -147,7 +147,11 @@ export class HttpMarketplaceClient implements MarketplaceClient {
   }
 
   async publishScript(input: PublishInput): Promise<{ id: string; slug: string }> {
-    const fields = { title: input.title, source: input.source };
+    const fields = {
+      title: input.title,
+      ...(input.files ? { files: input.files } : { source: input.source }),
+      ...(input.summary ? { summary: input.summary } : {}),
+    };
     const saved = input.remoteId
       ? await this.write<{ id: string; slug: string }>(
           'PATCH',

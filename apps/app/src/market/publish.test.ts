@@ -47,6 +47,24 @@ describe('publishScript', () => {
     expect(JSON.parse(String(calls[0]!.init.body))).not.toHaveProperty('kind');
   });
 
+  it('sends all files of a project instead of a single source', async () => {
+    const { c, calls } = client(() => json({ id: 'scr_2', slug: 'm-1' }));
+    const files = { 'main.star': 'plot(1)', 'lib/a.star': 'x = 1' };
+    await c.publishScript({
+      kind: 'indicator',
+      title: 'M',
+      source: files['main.star'],
+      files,
+      summary: 'Two files',
+    });
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({
+      title: 'M',
+      files,
+      summary: 'Two files',
+      kind: 'indicator',
+    });
+  });
+
   it('surfaces the server message and unpublishes', async () => {
     const bad = client(() => json({ error: 'insufficient_scope', message: 'Sign in again' }, 403));
     await expect(

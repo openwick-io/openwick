@@ -128,6 +128,22 @@ mounted underneath so markers survive closing it). No network, no account.
 - Marker flow: `StudioView.onMarkers` -> `App` state -> the focused cell's `extras.markers` (the existing Marker
   API).
 
+### Marketplace in the app
+
+- Browsing is public and needs no account: `market/listings.ts` reads `GET {site}/api/v1/listings` and
+  `/listings/:slug` (CORS `*` on the Worker, the desktop CSP already allows openwick.io) with a plain `fetch`, no
+  token. It is separate from the signed-in `MarketplaceClient` (`market/client.ts`), which only exists with a
+  session. `components/MarketplaceDialog.tsx` (lazy chunk) is the UI: debounced search, kind filter, sort, "Show
+  more" via `next_cursor`, detail with file tabs (read-only, highlighted by the shared package).
+- Open in Studio: `addProjectToStore(name, files)` (`studio/store.ts`) writes a sanitised local copy and makes it
+  active; `App` remounts the Studio (`studioKey`). `useLocalStudio` only saves state it changed itself, so the
+  unmount of the old Studio cannot overwrite the imported project. Add to chart (single-file listings only) goes
+  through the normal `addScript` with id `market:<slug>`.
+- Publish: `StudioView` gets a `publish` prop only when a client exists. `PublishInput.files` (all files) is sent
+  instead of `source`; the Worker validates it. The returned `{id, slug}` is stored on the project as `remote`, so
+  the next Publish updates the same listing and Unpublish is offered. Publishing needs the account's `publish`
+  scope (and 2FA where the Worker requires it).
+
 ## crates/core
 
 No Tauri dependency. `BinanceClient` (reqwest, rustls on native; reqwest uses `fetch` on wasm32) with a

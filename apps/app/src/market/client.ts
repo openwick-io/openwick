@@ -6,6 +6,9 @@ export interface PublishInput {
   kind: 'indicator' | 'strategy';
   title: string;
   source: string;
+  /** Multi-file project (path → source). When set it is sent instead of `source`. */
+  files?: Record<string, string>;
+  summary?: string;
 }
 
 export type MarketMode = 'web' | 'token' | 'mock';
