@@ -1,5 +1,13 @@
 import type { FeedItem, RunResult, SignalEvent, User } from './types';
 
+export interface PublishInput {
+  /** Platform id from an earlier publish: updates that script instead of creating another. */
+  remoteId?: string;
+  kind: 'indicator' | 'strategy';
+  title: string;
+  source: string;
+}
+
 export type MarketMode = 'web' | 'token' | 'mock';
 export type SignalStreamStatus = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
@@ -37,6 +45,10 @@ export interface MarketplaceClient {
     onEvent: (e: SignalEvent) => void,
     onStatus?: (s: SignalStreamStatus) => void,
   ): () => void;
+  /** Publishes (or updates) a free indicator/strategy under the signed-in account. Returns the platform ids. */
+  publishScript(input: PublishInput): Promise<{ id: string; slug: string }>;
+  /** Takes a published script private again (the draft and its source stay in the account). */
+  unpublishScript(remoteId: string): Promise<void>;
   loginUrl(redirect: string): string;
   browseUrl(): string;
   tokensUrl(): string;

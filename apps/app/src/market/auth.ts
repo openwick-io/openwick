@@ -28,7 +28,7 @@ import { isValidToken } from './storage';
 import type { User } from './types';
 
 export const CLIENT_ID = 'openwick-app';
-export const DEFAULT_SCOPE = 'read:profile read:library read:feed run:scripts';
+export const DEFAULT_SCOPE = 'read:profile read:library read:feed run:scripts publish';
 const REFRESH_KEY = 'openwick.auth.refresh';
 const MANUAL_KEY = 'openwick.market.connection'; // same key/shape as the legacy connection record
 const PENDING_KEY = 'openwick.auth.pending';

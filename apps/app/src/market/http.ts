@@ -1,5 +1,5 @@
 import { nextBackoff } from '../data/stream';
-import type { MarketMode, MarketplaceClient, SignalQuery, SignalStreamStatus } from './client';
+import type { MarketMode, MarketplaceClient, PublishInput, SignalQuery, SignalStreamStatus } from './client';
 import { MarketError } from './errors';
 import { readSse } from './sse';
 import type { FeedItem, RunResult, SignalEvent, User } from './types';
@@ -66,16 +66,29 @@ export class HttpMarketplaceClient implements MarketplaceClient {
     this.#fetch = opts.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   }
 
-  private init(accept: string, signal?: AbortSignal): RequestInit {
+  private init(accept: string, signal?: AbortSignal, write?: { method: string; body?: unknown }): RequestInit {
     const headers: Record<string, string> = { Accept: accept };
     const token = this.#token();
     if (token) headers.Authorization = `Bearer ${token}`;
-    return { headers, credentials: this.#tokenMode ? 'omit' : 'include', signal };
+    const init: RequestInit = { headers, credentials: this.#tokenMode ? 'omit' : 'include', signal };
+    if (write) {
+      init.method = write.method;
+      if (write.body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        init.body = JSON.stringify(write.body);
+      }
+    }
+    return init;
   }
 
   /** fetch with one refresh+retry on 401 (token mode only). */
-  private async fetchAuthed(path: string, accept: string, signal?: AbortSignal): Promise<Response> {
-    const go = () => this.#fetch(`${this.siteUrl}/api/v1${path}`, this.init(accept, signal));
+  private async fetchAuthed(
+    path: string,
+    accept: string,
+    signal?: AbortSignal,
+    write?: { method: string; body?: unknown },
+  ): Promise<Response> {
+    const go = () => this.#fetch(`${this.siteUrl}/api/v1${path}`, this.init(accept, signal, write));
     let res = await go();
     if (res.status === 401 && this.#tokenMode && this.#onUnauthorized) {
       let refreshed = false;
@@ -106,6 +119,37 @@ export class HttpMarketplaceClient implements MarketplaceClient {
         cause: e,
       });
     }
+  }
+
+  private async write<T>(method: string, path: string, body?: unknown): Promise<T> {
+    let res: Response;
+    try {
+      res = await this.fetchAuthed(path, 'application/json', undefined, { method, body });
+    } catch (e) {
+      throw new MarketError('Could not reach the Openwick marketplace', { cause: e });
+    }
+    if (!res.ok) throw await errorFrom(res);
+    return (res.status === 204 ? undefined : await res.json()) as T;
+  }
+
+  async publishScript(input: PublishInput): Promise<{ id: string; slug: string }> {
+    const fields = { title: input.title, source: input.source };
+    const saved = input.remoteId
+      ? await this.write<{ id: string; slug: string }>(
+          'PATCH',
+          `/scripts/${encodeURIComponent(input.remoteId)}`,
+          fields,
+        )
+      : await this.write<{ id: string; slug: string }>('POST', '/scripts', {
+          ...fields,
+          kind: input.kind,
+        });
+    await this.write('POST', `/scripts/${encodeURIComponent(saved.id)}/publish`);
+    return { id: saved.id, slug: saved.slug };
+  }
+
+  async unpublishScript(remoteId: string): Promise<void> {
+    await this.write('POST', `/scripts/${encodeURIComponent(remoteId)}/unpublish`);
   }
 
   async me(signal?: AbortSignal): Promise<User | null> {
