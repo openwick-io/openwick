@@ -93,9 +93,6 @@ import {
 import type { AddScriptSpec } from './components/Library';
 import type { ComputedStudy } from './studies/build';
 
-const MarketplaceDialog = lazy(() =>
-  import('./components/MarketplaceDialog').then((m) => ({ default: m.MarketplaceDialog })),
-);
 const LibraryDialog = lazy(() =>
   import('./components/Library').then((m) => ({ default: m.LibraryDialog })),
 );
@@ -140,7 +137,6 @@ export function App() {
     | { kind: 'script'; id: string }
     | { kind: 'settings'; market?: boolean }
     | { kind: 'auth' }
-    | { kind: 'marketplace' }
     | { kind: 'text'; id: string; text: string }
     | { kind: 'alert'; alertId?: string; price?: number; drawingId?: string }
   >(null);
@@ -924,7 +920,6 @@ export function App() {
         onSettings={() => setDialog({ kind: 'settings' })}
         studio={studioOpen}
         onStudio={() => setStudioOpen((o) => !o)}
-        onMarketplace={() => setDialog({ kind: 'marketplace' })}
         onConnect={() => setDialog({ kind: 'auth' })}
         onDisconnect={disconnect}
       />
@@ -1069,6 +1064,19 @@ export function App() {
             marketEnabled={ws.marketOverlays}
             browseUrl={browseUrl}
             loginUrl={loginUrl}
+            siteUrl={siteUrl || platformUrl}
+            onOpenInStudio={(l) => {
+              if (!addProjectToStore(l.title, l.files)) {
+                toast({
+                  title: 'Could not open in Studio',
+                  body: 'You have reached the project limit. Delete a project and try again.',
+                });
+                return;
+              }
+              setDialog(null);
+              setStudioKey((k) => k + 1);
+              setStudioOpen(true);
+            }}
             onAddBuiltin={addStudy}
             onAddScript={addScript}
             onToggleMarket={(id, on) =>
@@ -1089,27 +1097,6 @@ export function App() {
             onUnpublish={client ? (id) => client.unpublishScript(id) : undefined}
             onScriptUpdated={updateScriptCopies}
             onClose={() => setDialog(null)}
-          />
-        </Suspense>
-      )}
-      {dialog?.kind === 'marketplace' && (
-        <Suspense fallback={null}>
-          <MarketplaceDialog
-            siteUrl={siteUrl || platformUrl}
-            onClose={() => setDialog(null)}
-            onAddScript={addScript}
-            onOpenInStudio={(l) => {
-              if (!addProjectToStore(l.title, l.files)) {
-                toast({
-                  title: 'Could not open in Studio',
-                  body: 'You have reached the project limit. Delete a project and try again.',
-                });
-                return;
-              }
-              setDialog(null);
-              setStudioKey((k) => k + 1);
-              setStudioOpen(true);
-            }}
           />
         </Suspense>
       )}

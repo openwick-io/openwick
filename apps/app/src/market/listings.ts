@@ -30,6 +30,9 @@ export interface ListingSummary {
   license: string | null;
   params: ListingParam[];
   forks?: number;
+  /** Set for paid listings (cents); free listings have none or 0. */
+  price_cents?: number;
+  source_mode?: 'open' | 'closed';
 }
 
 /** The author's test result stored with the listing. */
@@ -120,12 +123,19 @@ export async function fetchListings(
   };
 }
 
-export function fetchListing(
+export async function fetchListing(
   siteUrl: string,
   slug: string,
   signal?: AbortSignal,
 ): Promise<ListingDetail> {
-  return get<ListingDetail>(siteUrl, `/listings/${encodeURIComponent(slug)}`, signal);
+  const l = await get<Partial<ListingDetail>>(
+    siteUrl,
+    `/listings/${encodeURIComponent(slug)}`,
+    signal,
+  );
+  if (!l || typeof l.slug !== 'string' || !l.creator)
+    throw new MarketError('Unexpected response from the marketplace.');
+  return { tags: [], params: [], preview: [], ...l } as ListingDetail;
 }
 
 /** The files of a listing (older responses only carry `source`). */

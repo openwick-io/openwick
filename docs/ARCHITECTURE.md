@@ -130,11 +130,13 @@ mounted underneath so markers survive closing it). No network, no account.
 
 ### Marketplace in the app
 
-- Browsing is public and needs no account: `market/listings.ts` reads `GET {site}/api/v1/listings` and
+- Listings are shown inside the Library dialog (`components/Library.tsx`, origin `market`, "Marketplace" tag), only
+  when the signed-in marketplace state is `ready`. `market/listings.ts` reads `GET {site}/api/v1/listings` and
   `/listings/:slug` (CORS `*` on the Worker, the desktop CSP already allows openwick.io) with a plain `fetch`, no
-  token. It is separate from the signed-in `MarketplaceClient` (`market/client.ts`), which only exists with a
-  session. `components/MarketplaceDialog.tsx` (lazy chunk) is the UI: debounced search, kind filter, sort, "Show
-  more" via `next_cursor`, detail with file tabs (read-only, highlighted by the shared package).
+  token. The endpoints are public (no token); the sign-in only gates what the UI shows.
+  `components/MarketListing.tsx` has the hook that pages through them (`useMarketListings`) and the detail view
+  (file tabs, read-only, highlighted by the shared package). Paid or closed listings (`price_cents > 0` or
+  `source_mode: 'closed'`) get no code view and a link to openwick.io instead.
 - Open in Studio: `addProjectToStore(name, files)` (`studio/store.ts`) writes a sanitised local copy and makes it
   active; `App` remounts the Studio (`studioKey`). `useLocalStudio` only saves state it changed itself, so the
   unmount of the old Studio cannot overwrite the imported project. Add to chart (single-file listings only) goes
