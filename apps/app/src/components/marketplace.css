@@ -1,0 +1,81 @@
+/* Marketplace dialog: reuses the Library's list/detail look (.lib-*). */
+.lib-layout.mk {
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+}
+.mk-by {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.mk-summary {
+  margin: 10px 0 0;
+  color: var(--text-2);
+}
+.mk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0;
+}
+.mk-link {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.mk-note,
+.mk-params {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 8px 0;
+}
+.mk-error {
+  color: var(--down);
+}
+.mk-sample {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin: 10px 0;
+}
+.mk-sample-t {
+  font-size: 11px;
+  color: var(--muted);
+}
+.mk-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  margin-top: 6px;
+}
+.mk-stats small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+.mk-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.mk-tabs button {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  border-radius: var(--radius-sm);
+  padding: 3px 9px;
+  font: 12px var(--font-mono);
+  cursor: pointer;
+}
+.mk-tabs button.on {
+  color: var(--text);
+  border-color: var(--accent-line);
+}
+.mk-files .lib-src .code {
+  white-space: pre;
+}

@@ -1,6 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validatePath } from '@openwick/studio';
-import { defaultState, projectFromTemplate, sanitizeStudio } from './store';
+import {
+  addProjectToStore,
+  defaultState,
+  loadStudio,
+  MAX_PROJECTS,
+  projectFromTemplate,
+  sanitizeStudio,
+} from './store';
 import { TEMPLATES } from './templates';
 
 describe('studio store', () => {
@@ -57,5 +64,50 @@ describe('bundled templates', () => {
         seen.push(p);
       }
     }
+  });
+});
+
+describe('importing a project from outside', () => {
+  beforeEach(() => {
+    const m = new Map<string, string>();
+    const ls = {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => void m.set(k, v),
+      removeItem: (k: string) => void m.delete(k),
+      clear: () => m.clear(),
+    };
+    vi.stubGlobal('window', { localStorage: ls });
+    vi.stubGlobal('localStorage', ls);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  it('adds a sanitized project, makes it active and keeps the others', () => {
+    localStorage.clear();
+    const before = loadStudio().projects.length;
+    expect(
+      addProjectToStore('From the marketplace', { 'main.star': 'plot(1)', 'lib/a.star': 'x = 1' }),
+    ).toBe(true);
+    const s = loadStudio();
+    expect(s.projects).toHaveLength(before + 1);
+    const p = s.projects.find((x) => x.id === s.activeId);
+    expect(p?.name).toBe('From the marketplace');
+    expect(Object.keys(p?.files ?? {}).sort()).toEqual(['lib/a.star', 'main.star']);
+  });
+  it('refuses files without main.star and respects the project limit', () => {
+    localStorage.clear();
+    expect(addProjectToStore('x', { 'lib/a.star': 'x' })).toBe(false);
+    for (let i = loadStudio().projects.length; i < MAX_PROJECTS; i++)
+      addProjectToStore(`p${i}`, { 'main.star': 'plot(1)' });
+    expect(addProjectToStore('one too many', { 'main.star': 'plot(1)' })).toBe(false);
+  });
+  it('keeps the link to the published listing', () => {
+    const d = defaultState();
+    const withRemote = {
+      ...d,
+      projects: d.projects.map((p) => ({ ...p, remote: { id: 'scr_1', slug: 'x-1' } })),
+    };
+    expect(sanitizeStudio(JSON.parse(JSON.stringify(withRemote))).projects[0]?.remote).toEqual({
+      id: 'scr_1',
+      slug: 'x-1',
+    });
   });
 });

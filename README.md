@@ -33,7 +33,8 @@ desktop releases and mobile builds.
 
 Press `/` (or click **Indicators**) to open the library: **Built-in** TypeScript indicators, the free
 **Community** library ([openwick-library](https://github.com/openwick-io/openwick-library)), your
-**Installed** and **My scripts**, and the **Marketplace** (the only part that needs an account). Free
+**Installed** and **My scripts**. The top-bar **Marketplace** browses the open-source listings of openwick.io
+without an account (open one in the Studio or put it on the chart); only publishing needs an account. Free
 scripts run on your device (a Web Worker around the wasm engine in the browser, the native Rust engine in
 the desktop app), need no account and no Openwick server, and installed scripts work offline. The
 **Editor** tab in the bottom panel is where you write your own; the **Strategy** tab shows backtest stats

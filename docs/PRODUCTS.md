@@ -16,12 +16,12 @@ Openwick is open source, so the paid products must not look like a crippled free
 
 > **Same input on your own laptop stays free. More data, more CPU, more reach or more trust costs money.**
 
-| Always free (local, open source)                                                                                                      | Paid (costs us money or adds trust)                                                                            |
-| ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Charts, all drawing tools, indicators, Studio, local backtest/optimisation/walk-forward on your own or imported candles, local alerts | Cloud compute and verification. **We ship no market data at launch**; later, licensed data may be added (§7.2) |
-| The engine itself, including new fill models (fees, funding, intrabar) if you bring your own data                                     | Cloud compute (parallel sweeps, Monte Carlo, portfolio tests)                                                  |
-| Browsing the whole marketplace, free listings, community library                                                                      | Alerts and signals that run **while your app is closed** (servers run 24/7)                                    |
-| Exporting all your data and scripts, always                                                                                           | Verified, signed, reproducible reports; collaboration; API                                                     |
+| Always free (local, open source)                                                                             | Paid (costs us money or adds trust)                                                                            |
+| ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| Charts, all drawing tools, indicators, Studio, local test runs on your own or imported candles, local alerts | Cloud compute and verification. **We ship no market data at launch**; later, licensed data may be added (§7.2) |
+| The engine itself, including new fill models (fees, funding, intrabar) if you bring your own data            | Cloud compute (parallel sweeps, Monte Carlo, portfolio tests)                                                  |
+| Browsing the whole marketplace, free listings, community library                                             | Alerts and signals that run **while your app is closed** (servers run 24/7)                                    |
+| Exporting all your data and scripts, always                                                                  | Verified, signed, reproducible reports; collaboration; API                                                     |
 
 Consequence for engineering: improvements to the _simulator_ go into the open engine; the paid product is **data +
 compute + verification + delivery**.

@@ -34,8 +34,13 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   rate, net return, max drawdown, an equity curve of the closed trades and the trade list, from the engine's own
   long/flat model without fees. "Show on chart" draws the signals of the last run on the main chart. Not done:
   capital, fees, slippage and position sizing, optimisation and walk-forward (removed on purpose: the Studio is
-  kept simple and the same on both sites), multi-symbol tests, autocomplete, publishing from the Studio to the
-  marketplace.
+  kept simple and the same on both sites), multi-symbol tests, autocomplete. **Publish** (signed in): the open project goes to openwick.io as an
+  open-source listing with all its files; the project remembers its listing, so a later Publish updates it and
+  it can be unpublished.
+- **Marketplace** (top bar, no account needed to browse): search, filter by kind (indicator / strategy), sort,
+  and open a listing of openwick.io: summary, inputs, the author's test result, and the code with a tab per file.
+  **Open in Studio** makes a local copy (any listing, any number of files); **Add to chart** puts a single-file
+  listing on the chart. Free, open-source listings only for now; closed and paid listings are not shown.
 - **Local alerts** (device only, no server, run while the app is open): price crossing a level (up/down/either),
   entering/exiting a range, % move over N minutes, crossing a trend line / ray / horizontal line / fib level of a
   drawing (sloped lines projected to the current time), RSI above/below, EMA/SMA cross. Once / every time /
@@ -66,8 +71,7 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
 
 ## Planned next (in priority order)
 
-1. The Marketplace in the app: browse, search and fork listings from openwick.io, run them on the chart, and
-   publish from a Studio project (the Studio itself is shared with the website).
+1. Marketplace: paid and closed listings in the app, installed-listing updates.
 2. Drawing polish, remaining: floating (draggable) toolbar, sync of drawings across timeframes/symbols, image
    stickers, multi-select. (Done: templates, per-tool defaults, tool search + favourites, magnet off/weak/strong,
    bars pattern, ghost feed, emoji stickers, fill/font/level-colour/label settings, per-drawing lock, z-order,
