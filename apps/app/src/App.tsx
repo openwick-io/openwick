@@ -1068,6 +1068,18 @@ export function App() {
               update({ marketOverlays: { ...ws.marketOverlays, [id]: on } })
             }
             onOpenInEditor={openInEditor}
+            onPublish={
+              client
+                ? (s) =>
+                    client.publishScript({
+                      remoteId: s.remote?.id,
+                      kind: s.kind,
+                      title: s.name,
+                      source: s.source,
+                    })
+                : undefined
+            }
+            onUnpublish={client ? (id) => client.unpublishScript(id) : undefined}
             onScriptUpdated={updateScriptCopies}
             onClose={() => setDialog(null)}
           />

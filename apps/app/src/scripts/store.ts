@@ -55,6 +55,15 @@ export function sanitizeState(raw: unknown): ScriptsState {
         kind: v.kind === 'strategy' ? 'strategy' : 'indicator',
         source: v.source,
         updatedAt: typeof v.updatedAt === 'number' ? v.updatedAt : 0,
+        ...(isObj(v.remote) && typeof v.remote.id === 'string' && typeof v.remote.slug === 'string'
+          ? {
+              remote: {
+                id: v.remote.id.slice(0, 64),
+                slug: v.remote.slug.slice(0, 80),
+                published: v.remote.published === true,
+              },
+            }
+          : {}),
       });
     }
   return out;
@@ -124,6 +133,8 @@ export class ScriptStore {
       kind: input.kind ?? detectKind(input.source),
       source: input.source.slice(0, MAX_SOURCE),
       updatedAt: Date.now(),
+      // Editing keeps the link to a published copy (republish to push the change).
+      remote: this.state.mine.find((m) => m.id === id)?.remote,
     };
     const exists = this.state.mine.some((m) => m.id === id);
     this.set({
@@ -133,6 +144,13 @@ export class ScriptStore {
         : [rec, ...this.state.mine],
     });
     return rec;
+  }
+
+  setRemote(id: string, remote: MyScript['remote']) {
+    this.set({
+      ...this.state,
+      mine: this.state.mine.map((m) => (m.id === id ? { ...m, remote } : m)),
+    });
   }
 
   deleteMine(id: string) {
