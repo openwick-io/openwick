@@ -19,6 +19,7 @@
     "@openwick/chart": "workspace:*",
     "@openwick/engine": "workspace:*",
     "@openwick/indicators": "workspace:*",
+    "@openwick/studio": "workspace:*",
     "@tauri-apps/api": "^2.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

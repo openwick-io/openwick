@@ -221,6 +221,9 @@ importers:
       '@openwick/indicators':
         specifier: workspace:*
         version: link:../../packages/indicators
+      '@openwick/studio':
+        specifier: workspace:*
+        version: link:../../packages/studio
       '@tauri-apps/api':
         specifier: ^2.0.0
         version: 2.13.0

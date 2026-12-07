@@ -27,7 +27,7 @@ export function validatePath(path: string, others: Iterable<string>): string | n
   const parts = path.split('/');
   if (parts.length > 6) return 'Folders can be nested at most 5 levels deep.';
   for (let i = 0; i < parts.length; i++) {
-    const e = validateSegment(parts[i], i === parts.length - 1);
+    const e = validateSegment(parts[i]!, i === parts.length - 1);
     if (e) return e;
   }
   for (const o of others) {

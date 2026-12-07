@@ -97,7 +97,7 @@ export function lineModes(lines: string[]): Mode[] {
   let mode: Mode = '';
   for (let i = 0; i < lines.length; i++) {
     out[i] = mode;
-    mode = tokenizeLine(lines[i], mode).next;
+    mode = tokenizeLine(lines[i]!, mode).next;
   }
   return out;
 }
@@ -172,7 +172,7 @@ export function dedentEdit(v: string, a: number, b: number): Edit {
     from,
     to,
     text,
-    selStart: Math.max(from, a - cut[0]),
+    selStart: Math.max(from, a - cut[0]!),
     selEnd: Math.max(from, b - total),
   };
 }
@@ -191,7 +191,7 @@ export function commentEdit(v: string, a: number, b: number): Edit {
     out = lines.map((l, i) => {
       const m = /^(\s*)# ?/.exec(l);
       if (!m) return l;
-      const n = m[0].length - m[1].length;
+      const n = m[0].length - m[1]!.length;
       if (i === 0) first = -n;
       delta -= n;
       return m[1] + l.slice(m[0].length);
@@ -252,10 +252,10 @@ export function paramsFromSource(src: string): Record<string, unknown> {
   const re = /\bparam\(\s*(["'])([\w .-]+)\1\s*,\s*([^)]*?)\s*\)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(src))) {
-    const raw = m[3];
-    if (/^-?\d+(\.\d+)?$/.test(raw)) out[m[2]] = Number(raw);
-    else if (raw === 'True' || raw === 'False') out[m[2]] = raw === 'True';
-    else if (/^(["']).*\1$/.test(raw)) out[m[2]] = raw.slice(1, -1);
+    const raw = m[3]!;
+    if (/^-?\d+(\.\d+)?$/.test(raw)) out[m[2]!] = Number(raw);
+    else if (raw === 'True' || raw === 'False') out[m[2]!] = raw === 'True';
+    else if (/^(["']).*\1$/.test(raw)) out[m[2]!] = raw.slice(1, -1);
   }
   return out;
 }
