@@ -172,7 +172,7 @@ The existing `?mockmarket=1` mode stays for UI-only work. Real-network tests are
 
 - Is email/password also offered, or only Google and GitHub (simpler, no password storage)?
 - Where does the platform backend run, and does it already have a user table with these `User` fields? (The
-  `openwick-platform` repo folder (branch `feat/platform-v1`) holds the Worker.)
+  `openwick-web` repo (`worker/`) holds the Worker.)
 - Which scopes do paid-script runs need, and do free community scripts ever touch the platform (current answer: no)?
 - Should "Connect" also offer opt-in cloud sync of the workspace (drawings, scripts)? Not part of this design.
 
