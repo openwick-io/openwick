@@ -1,5 +1,11 @@
 import { nextBackoff } from '../data/stream';
-import type { MarketMode, MarketplaceClient, PublishInput, SignalQuery, SignalStreamStatus } from './client';
+import type {
+  MarketMode,
+  MarketplaceClient,
+  PublishInput,
+  SignalQuery,
+  SignalStreamStatus,
+} from './client';
 import { MarketError } from './errors';
 import { readSse } from './sse';
 import type { FeedItem, RunResult, SignalEvent, User } from './types';
@@ -66,11 +72,19 @@ export class HttpMarketplaceClient implements MarketplaceClient {
     this.#fetch = opts.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   }
 
-  private init(accept: string, signal?: AbortSignal, write?: { method: string; body?: unknown }): RequestInit {
+  private init(
+    accept: string,
+    signal?: AbortSignal,
+    write?: { method: string; body?: unknown },
+  ): RequestInit {
     const headers: Record<string, string> = { Accept: accept };
     const token = this.#token();
     if (token) headers.Authorization = `Bearer ${token}`;
-    const init: RequestInit = { headers, credentials: this.#tokenMode ? 'omit' : 'include', signal };
+    const init: RequestInit = {
+      headers,
+      credentials: this.#tokenMode ? 'omit' : 'include',
+      signal,
+    };
     if (write) {
       init.method = write.method;
       if (write.body !== undefined) {
