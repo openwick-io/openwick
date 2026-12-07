@@ -16,7 +16,7 @@ const EMAIL = `e2e-${Date.now()}@example.com`;
 async function signInByEmail(page: Page) {
   await page.goto(`/?demo=1&symbol=BTCUSDT&tf=1h&platform=${encodeURIComponent(PLATFORM)}`);
   await page.getByTestId('auth-connect').click();
-  await page.getByTestId('auth-google').click(); // any provider button opens the platform's sign-in page
+  await page.getByTestId('auth-connect-openwick').click(); // any provider button opens the platform's sign-in page
   await page.waitForURL(`${PLATFORM}/login?**`);
   await page.getByTestId('login-email').fill(EMAIL);
   await page.getByTestId('login-send').click();
@@ -96,7 +96,7 @@ test('"keep me signed in" survives a reload on the real platform (refresh token 
   await page.goto(`/?demo=1&symbol=BTCUSDT&tf=1h&platform=${encodeURIComponent(PLATFORM)}`);
   await page.getByTestId('auth-connect').click();
   await page.getByTestId('auth-remember').check();
-  await page.getByTestId('auth-github').click();
+  await page.getByTestId('auth-connect-openwick').click();
   await page.waitForURL(`${PLATFORM}/login?**`);
   await page.getByTestId('login-email').fill(`keep-${Date.now()}@example.com`);
   await page.getByTestId('login-send').click();

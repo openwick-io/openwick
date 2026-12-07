@@ -24,7 +24,7 @@ async function signInWithGoogle(page: Page, opts: { remember?: boolean } = {}) {
   await page.getByTestId('auth-connect').click();
   await expect(page.getByTestId('auth-dialog')).toBeVisible();
   if (opts.remember) await page.getByTestId('auth-remember').check();
-  await page.getByTestId('auth-google').click();
+  await page.getByTestId('auth-connect-openwick').click();
   await page.waitForURL(`${PLATFORM}/oauth/authorize?**`);
   await page.getByTestId('idp-google').click();
   await expect(page.getByTestId('auth-user-menu')).toBeVisible();
@@ -53,7 +53,7 @@ test('sign in with GitHub works too and a reload signs out unless "keep me signe
 }) => {
   await openApp(page);
   await page.getByTestId('auth-connect').click();
-  await page.getByTestId('auth-github').click();
+  await page.getByTestId('auth-connect-openwick').click();
   await page.getByTestId('idp-github').click();
   await expect(page.getByTestId('auth-user-menu')).toBeVisible();
   await page.reload();
@@ -72,7 +72,7 @@ test('cancelling at the identity provider shows a message and stays signed out',
 }) => {
   await openApp(page);
   await page.getByTestId('auth-connect').click();
-  await page.getByTestId('auth-google').click();
+  await page.getByTestId('auth-connect-openwick').click();
   await page.getByTestId('idp-deny').click();
   await expect(page.getByTestId('auth-error')).toContainText(/cancelled/i);
   await expect(page.getByTestId('auth-user-menu')).toHaveCount(0);
@@ -162,7 +162,7 @@ test('revoked session: refresh is rejected and the app falls back to signed out'
 test('tampered state is rejected and nothing is signed in', async ({ page, request }) => {
   await openApp(page);
   await page.getByTestId('auth-connect').click();
-  await page.getByTestId('auth-google').click();
+  await page.getByTestId('auth-connect-openwick').click();
   await page.waitForURL(`${PLATFORM}/oauth/authorize?**`);
   // the platform redirects back to the app: swap the state on the way
   await page.route('**/oauth/idp*', async (route) => {
