@@ -107,25 +107,24 @@ The Tauri CSP stays strict (no `wasm-unsafe-eval`): desktop uses the native engi
 
 ## Studio (local strategy lab)
 
-`apps/app/src/studio/` (logic, no React unless it is `useStudio.ts`) and `components/Studio*.tsx` (UI, one lazy
-chunk loaded when the Studio is first opened). It is a full-height view over the workspace (the chart stays
-mounted underneath, so markers survive closing it). No network, no account.
+The Studio is the shared workspace of `packages/studio` (`@openwick/studio`, source only, also used by openwick.io
+through its `app` submodule): editor, file tree, tabs, quick open, panels (Problems, Console, Preview, Strategy
+test, Params), run bar, CSV test data, run analysis (trades, equity, params). The app only supplies what is local:
+`apps/app/src/components/StudioView.tsx` (one lazy chunk, a full-height view over the workspace; the chart stays
+mounted underneath so markers survive closing it). No network, no account.
 
-- `engine.ts` + `studio.worker.ts`: `StudioEngine` (`compile(files)`, `run(files, input, signal?)`) over a module
-  worker around `@openwick/engine` (`compileProject` / `runProject`). On the desktop app single-file runs go
-  through the existing `NativeRuntime` instead.
-- `backtest.ts`: the simulator. The engine returns signals; the Studio replays them with capital, fees, slippage,
-  sizing, stops/targets and optional shorting and derives the trade list, equity, drawdown and statistics. It is
-  pure TypeScript (the engine's `stats` is a fixed long/flat model and stays as is; a test pins the Studio's
-  zero-cost numbers to the Rust test case).
-- `optimize.ts`: grid generation, metrics, ranking, `runGrid` (sequential, cancellable, engine-agnostic).
-  `walkforward.ts`: window splitting, `runWalkForward`, summary. `runner.ts`: engine run + backtest glue.
-- `project.ts` (paths, `param()` discovery across files, diagnostics with columns), `tokenizer.ts` (highlighting),
-  `builtins.ts` (autocomplete catalogue from LANGUAGE.md), `templates.ts` (bundled `openwick-engine/examples` via `?raw`),
-  `store.ts` (localStorage key `openwick.studio.v1`, sanitised on load), `chartmath.ts`, `useStudio.ts` (state and
-  actions), `studio.css` (all rules are `.studio-*`).
-- The editor is a transparent `<textarea>` over a highlighted `<pre>` (no editor dependency). The equity chart is a
-  small Canvas2D component in the app; `packages/chart` is untouched and stays framework-agnostic.
+- Project storage: `studio/store.ts` (localStorage key `openwick.studio.v1`, sanitised on load; older states with
+  backtest settings are read and the settings dropped) and `studio/useLocalStudio.ts` (projects, templates,
+  autosave 300 ms after the last edit and on page hide). `studio/templates.ts` bundles `openwick-engine/examples`.
+- Running: `studio/engine.ts` + `studio.worker.ts` implement the workspace's `RunHost` (`compile`, `run`) over a
+  module worker around `@openwick/engine` (`compileProject` / `runProject`). The engine's own `stats` (long/flat,
+  no fees) feed the Strategy test panel, as on openwick.io. On the desktop app single-file runs go through the
+  existing `NativeRuntime`.
+- Test data: the candles on the main chart are passed as `extraData` (listed first); CSV uploads come from the
+  package's IndexedDB store. `onRun` hands the last result back so "Show on chart" can draw its signals.
+- Styles: `@openwick/studio/studio.css` (workspace) and `base.css` (generic buttons, fields, tables, modal, all
+  scoped to `.sx-ide`), plus the app's `studio/studio.css` (placement, project menu). The app already uses the
+  same colour variables as openwick.io.
 - Marker flow: `StudioView.onMarkers` -> `App` state -> the focused cell's `extras.markers` (the existing Marker
   API).
 

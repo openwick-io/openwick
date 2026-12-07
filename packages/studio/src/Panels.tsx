@@ -115,6 +115,9 @@ export function ConsolePanel({ logs, onClear }: { logs: LogEntry[]; onClear: () 
 
 /** How many of the latest bars a run uses; the engine takes at most 20,000. */
 export type RunWindow = '500' | '1000' | '5000' | '20000';
+/** Shown under the run bar when scripts run on a server (openwick.io). */
+export const SERVER_RUN_NOTE =
+  "Runs on Openwick's servers. Your code and the selected bars are sent for the run only and are not stored.";
 export const MAX_RUN_BARS = 20_000;
 
 /** Test data picker and Run button. Runs use a CSV the user uploaded (nothing is fetched from the internet) and execute on Openwick's servers. */
@@ -127,6 +130,7 @@ export function RunControls({
   onRun,
   running,
   uploadMsg,
+  note = SERVER_RUN_NOTE,
 }: {
   datasets: DatasetMeta[] | null;
   dataset: string | null;
@@ -136,6 +140,8 @@ export function RunControls({
   onRun: () => void;
   running: boolean;
   uploadMsg: { ok: boolean; text: string } | null;
+  /** The line under the run bar: where the script runs and what is sent. */
+  note?: string;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const has = !!datasets?.length;
@@ -233,10 +239,7 @@ export function RunControls({
           {uploadMsg.text}
         </span>
       )}
-      <span className="sx-runbar-note small muted">
-        Runs on Openwick's servers. Your code and the selected bars are sent for the run only and
-        are not stored.
-      </span>
+      <span className="sx-runbar-note small muted">{note}</span>
     </form>
   );
 }

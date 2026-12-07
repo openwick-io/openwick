@@ -23,28 +23,19 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
 - **Scripts & backtesting:** the engine in `openwick-engine/` (Starlark dialect, sandbox, backtester; Rust, runs as
   wasm in the browser and natively in the desktop app). Everything runs on the user's device.
 - **Studio** (top bar "Studio" or Alt+S; local only, **no login, nothing is sent anywhere**): a full-height
-  strategy lab over the chart. Editor with line numbers, Starlark syntax highlighting, engine diagnostics with
-  line and column (live, from the engine's `compileProject`), autocomplete for every engine builtin with
-  signatures (Ctrl+Space), snippets, auto-indent, multi-file projects (`main.star` + `lib/*.star`, `load()`),
-  eight bundled templates (seven `openwick-engine/examples` strategies and the three-file trend-filter project) and
-  project save/rename/delete in localStorage. A parameters panel is generated from `param()` calls and re-runs
-  live. Backtests run on the candles of the current chart (symbol, timeframe, replay prefix, newest 5000 bars) with
-  initial capital, fee and slippage per fill, position size (% of equity, fixed cash, fixed units), fill at the
-  next bar's open or the signal bar's close, optional stop/target exits from `signal(stop=, target=)` (bar high/low,
-  stop wins a double touch, gaps fill at the open) and optional shorting. Results: net return and profit, buy &
-  hold, CAGR (only for windows of 30 days or more), max drawdown, Sharpe and Sortino (per-bar, annualised, risk-free
-  0), trades, win rate, profit factor, average trade / win / loss, exposure, fees; equity curve with a buy & hold
-  line and drawdown pane (Canvas2D); trade list with entry, exit, PnL, bars held and exit reason. Clicking a trade
-  marks it on the main chart, "Show on chart" marks all trades; CSV (trades) and JSON (settings, stats, trades,
-  equity) export. Optimisation: grid search over one to three numeric parameters (from / to / step, at most 2000
-  combinations) on a metric of choice with a minimum-trades filter, progress and cancel, ranked heat table or
-  2-D heat map, click a row to apply the parameters. Walk-forward: rolling or anchored in-sample / out-of-sample
-  windows (1 to 12 folds, in-sample share 10 to 90 %), the in-sample winner is traded on the next unseen window,
-  per-fold and chained out-of-sample results and an efficiency ratio. Not done: stats come from this
-  simulator, not the engine's own long/flat `stats` (which has no capital, costs or sizing); one open position at
-  a time; no intrabar order modelling, no leverage or margin, no multi-symbol portfolio; the optimiser is a
-  sequential brute-force grid (no genetic / Bayesian search), runs one engine worker; on the desktop app
-  single-file runs use the native engine, multi-file projects and compile checks use the wasm worker.
+  strategy editor over the chart, the same workspace as the Studio on openwick.io (the shared `@openwick/studio`
+  package): file tree and tabs, Starlark highlighting, find, quick open (Ctrl+P), multi-file projects
+  (`main.star` + `lib/*.star`, `load()`), live problems from the engine's `compileProject`, and a Params panel
+  generated from `param()` calls. Eight bundled templates (seven `openwick-engine/examples` strategies and the
+  three-file trend-filter project); projects are saved on this device (localStorage) and can be created,
+  renamed, switched and deleted. A run is deliberately simple: pick test data (the candles on the main chart by
+  default, or an uploaded CSV, which is kept in this browser) and the last 500 to 20,000 bars, and press Run
+  (Ctrl/Cmd+Enter). Preview: candle chart with the plots and buy / sell markers. Strategy test: trades, win
+  rate, net return, max drawdown, an equity curve of the closed trades and the trade list, from the engine's own
+  long/flat model without fees. "Show on chart" draws the signals of the last run on the main chart. Not done:
+  capital, fees, slippage and position sizing, optimisation and walk-forward (removed on purpose: the Studio is
+  kept simple and the same on both sites), multi-symbol tests, autocomplete, publishing from the Studio to the
+  marketplace.
 - **Local alerts** (device only, no server, run while the app is open): price crossing a level (up/down/either),
   entering/exiting a range, % move over N minutes, crossing a trend line / ray / horizontal line / fib level of a
   drawing (sloped lines projected to the current time), RSI above/below, EMA/SMA cross. Once / every time /
@@ -75,9 +66,8 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
 
 ## Planned next (in priority order)
 
-1. Studio, remaining (the first version shipped, see "In scope"): publishing a strategy to the marketplace
-   from the Studio, multi-symbol / portfolio tests, intrabar (tick) fills, a per-trade chart view inside the
-   Studio, importing a project from disk.
+1. The Marketplace in the app: browse, search and fork listings from openwick.io, run them on the chart, and
+   publish from a Studio project (the Studio itself is shared with the website).
 2. Drawing polish, remaining: floating (draggable) toolbar, sync of drawings across timeframes/symbols, image
    stickers, multi-select. (Done: templates, per-tool defaults, tool search + favourites, magnet off/weak/strong,
    bars pattern, ghost feed, emoji stickers, fill/font/level-colour/label settings, per-drawing lock, z-order,

@@ -16,17 +16,17 @@ export function scanParams(files: Record<string, string>): ParamDef[] {
     const clean = src.replace(/^\s*#.*$/gm, '');
     let m: RegExpExecArray | null;
     while ((m = re.exec(clean))) {
-      const raw = m[3];
+      const raw = m[3]!;
       let d: Omit<ParamDef, 'name' | 'files'> | null = null;
       if (/^-?\d+$/.test(raw)) d = { type: 'int', def: Number(raw) };
       else if (/^-?\d*\.\d+$|^-?\d+\.\d*$/.test(raw)) d = { type: 'float', def: Number(raw) };
       else if (raw === 'True' || raw === 'False') d = { type: 'bool', def: raw === 'True' };
       else if (/^(["']).*\1$/.test(raw)) d = { type: 'str', def: raw.slice(1, -1) };
       if (!d) continue;
-      const cur = out.get(m[2]);
+      const cur = out.get(m[2]!);
       if (cur) {
         if (!cur.files.includes(path)) cur.files.push(path);
-      } else out.set(m[2], { name: m[2], ...d, files: [path] });
+      } else out.set(m[2]!, { name: m[2]!, ...d, files: [path] });
     }
   }
   return [...out.values()];
@@ -86,7 +86,7 @@ export function tradesFrom(signals: Signal[], bars: Bar[]): Trade[] {
 export function equityPoints(trades: Trade[]): number[] {
   const pts = [1];
   for (const t of trades)
-    if (!t.open && t.retPct !== null) pts.push(pts[pts.length - 1] * (1 + t.retPct / 100));
+    if (!t.open && t.retPct !== null) pts.push(pts[pts.length - 1]! * (1 + t.retPct / 100));
   if (pts.length < 2) return [];
   const lo = Math.min(...pts);
   const hi = Math.max(...pts);

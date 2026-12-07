@@ -62,7 +62,7 @@ export function CandleChart({
 
   useEffect(() => {
     const el = wrap.current!;
-    const ro = new ResizeObserver(([e]) => setWidth(Math.floor(e.contentRect.width)));
+    const ro = new ResizeObserver(([e]) => e && setWidth(Math.floor(e.contentRect.width)));
     ro.observe(el);
     const mo = new MutationObserver(() => setThemeTick((t) => t + 1));
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -138,8 +138,8 @@ export function CandleChart({
       ctx.moveTo(x, 0);
       ctx.lineTo(x, totalH - TIME_H);
       ctx.stroke();
-      const d = new Date(bars[i].t);
-      const span = bars[n - 1].t - bars[0].t;
+      const d = new Date(bars[i]!.t);
+      const span = bars[n - 1]!.t - bars[0]!.t;
       const lbl =
         span > 3 * 86_400_000
           ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
@@ -202,12 +202,12 @@ export function CandleChart({
     for (const m of markers) {
       let i = tIdx.get(m.t);
       if (i === undefined) {
-        if (m.t < bars[0].t || m.t > bars[n - 1].t + 86_400_000) continue;
+        if (m.t < bars[0]!.t || m.t > bars[n - 1]!.t + 86_400_000) continue;
         i = bars.findIndex((b) => b.t >= m.t);
         if (i < 0) i = n - 1;
       }
       const x = xAt(i);
-      const b = bars[i];
+      const b = bars[i]!;
       ctx.fillStyle = m.side === 'buy' ? UP : m.side === 'sell' ? DN : MUTED;
       ctx.beginPath();
       if (m.side === 'buy') {
@@ -272,7 +272,7 @@ export function CandleChart({
     }
 
     // last price tag
-    const last = bars[n - 1];
+    const last = bars[n - 1]!;
     const ly = yP(last.c);
     ctx.fillStyle = last.c >= last.o ? UP : DN;
     ctx.fillRect(plotW + 2, ly - 9, AXIS_W - 4, 18);

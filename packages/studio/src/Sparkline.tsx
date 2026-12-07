@@ -42,9 +42,9 @@ export function Sparkline({
   const d = points
     .map((v, i) => `${i ? 'L' : 'M'}${xs(i).toFixed(1)} ${ys(v).toFixed(1)}`)
     .join('');
-  const upTrend = points[points.length - 1] >= points[0];
+  const upTrend = points[points.length - 1]! >= points[0]!;
   const color = upTrend ? 'var(--up)' : 'var(--down)';
-  const last = points[points.length - 1];
+  const last = points[points.length - 1]!;
   return (
     <svg
       className={className}

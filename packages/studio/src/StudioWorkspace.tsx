@@ -5,6 +5,7 @@ import { kindOf, scanParams } from './analysis';
 import type { RunOut } from './analysis';
 import type { Bar } from './engine-types';
 import { addDataset, loadBars, useDatasets } from './datasets';
+import type { DatasetMeta } from './datasets';
 import { CodeEditor } from './CodeEditor';
 import type { CodeApi } from './CodeEditor';
 import { FileTree } from './FileTree';
@@ -92,7 +93,16 @@ export interface StudioWorkspaceProps {
   extraPanels?: StudioPanelDef[];
   /** Turns an error from `runner` into the text shown to the user. */
   formatError?: (e: unknown) => string;
+  /** Test data the host offers besides uploaded CSVs (the app offers the candles on its chart). Listed first. */
+  extraData?: ExtraData[];
+  /** Called after every finished run, so the host can use the result (the app puts the trades on its chart). */
+  onRun?: (run: RunState) => void;
+  /** Replaces the line under the run bar (the app says that everything runs on this device). */
+  runNote?: string;
 }
+
+/** A test data set the host provides. `load` returns the candles when a run needs them. */
+export type ExtraData = DatasetMeta & { load(): Promise<Bar[]> };
 
 /* ───────────────────────── helpers ───────────────────────── */
 
@@ -183,6 +193,9 @@ export function StudioWorkspace({
   overlays,
   extraPanels = [],
   formatError = (e) => (e as Error).message,
+  extraData,
+  onRun,
+  runNote,
 }: StudioWorkspaceProps) {
   const snap = project;
   const filesRef = useRef(snap.files);
@@ -232,7 +245,7 @@ export function StudioWorkspace({
     setActive((a) => (a && filesById.has(a) ? a : null));
   }, [filesById]);
   useEffect(() => {
-    if (!active && tabs.length) setActive(tabs[tabs.length - 1]);
+    if (!active && tabs.length) setActive(tabs[tabs.length - 1]!);
   }, [active, tabs]);
 
   const openFile = useCallback((id: string) => {
@@ -371,7 +384,12 @@ export function StudioWorkspace({
 
   // Test data: CSVs the user uploaded (kept in this browser). The Studio never fetches market data by itself; a run sends
   // the selected bars to the Worker, which runs the engine and keeps nothing.
-  const datasets = useDatasets();
+  const uploaded = useDatasets();
+  const datasets = useMemo(
+    () =>
+      uploaded ? [...(extraData ?? []), ...uploaded] : extraData?.length ? [...extraData] : null,
+    [uploaded, extraData],
+  );
   const [cfg, setCfg] = useState<{ dataset: string | null; window: RunWindow }>(() => ({
     dataset: loadLS('ow_studio_dataset'),
     window: '1000',
@@ -425,7 +443,8 @@ export function StudioWorkspace({
     setPanel((p) => (p === 'preview' || p === 'backtest' || p === 'console' ? p : 'preview'));
     try {
       if (!ds) throw new Error('Upload a CSV with candles first (Upload CSV in the run bar).');
-      const all = await loadBars(ds.id);
+      const extra = extraData?.find((x) => x.id === ds.id);
+      const all = extra ? await extra.load() : await loadBars(ds.id);
       const bars = all.slice(-Math.min(Number(cfg.window) || 1000, MAX_RUN_BARS));
       const interval = ds.interval ?? '';
       addLogs([
@@ -442,7 +461,7 @@ export function StudioWorkspace({
         kind,
       });
       setRunKey(key);
-      setRun({
+      const done: RunState = {
         status: result.error ? 'error' : 'ok',
         result,
         bars,
@@ -450,7 +469,9 @@ export function StudioWorkspace({
         interval,
         at: Date.now(),
         stale: false,
-      });
+      };
+      setRun(done);
+      onRun?.(done);
       addLogs([
         ...result.logs.map((text) => ({ kind: 'log' as const, text })),
         result.error
@@ -471,7 +492,7 @@ export function StudioWorkspace({
     } finally {
       running.current = false;
     }
-  }, [contents, contentKey, paramValues, cfg, kind, ds]);
+  }, [contents, contentKey, paramValues, cfg, kind, ds, extraData, onRun]);
 
   const problems = useMemo<Problem[]>(() => {
     const out: Problem[] = [];
@@ -479,7 +500,7 @@ export function StudioWorkspace({
     const re = run.result?.error;
     if (re && runKey && !compileIssue)
       out.push({
-        file: re.file ?? (Object.keys(contents).length === 1 ? Object.keys(contents)[0] : ENTRY),
+        file: re.file ?? (Object.keys(contents).length === 1 ? Object.keys(contents)[0]! : ENTRY),
         line: re.line,
         message: re.message,
         source: 'run',
@@ -558,6 +579,7 @@ export function StudioWorkspace({
       onRun={() => void doRun()}
       running={run.status === 'running'}
       uploadMsg={uploadMsg}
+      note={runNote}
     />
   );
 

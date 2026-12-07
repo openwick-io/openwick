@@ -13,7 +13,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./editor.css": "./src/editor.css",
-    "./studio.css": "./src/studio.css"
+    "./studio.css": "./src/studio.css",
+    "./base.css": "./src/base.css"
   },
   "scripts": {
     "test": "vitest run",

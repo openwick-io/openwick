@@ -20,6 +20,7 @@ export * from './datasets';
 export * from './Panels';
 export { StudioWorkspace } from './StudioWorkspace';
 export type {
+  ExtraData,
   EngineIssue,
   RunHost,
   RunInput,

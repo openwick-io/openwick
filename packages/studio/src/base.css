@@ -1,0 +1,313 @@
+/* Generic controls the Studio uses (buttons, fields, chips, tables, modal), scoped to .sx-ide so they never leak into the
+   host page. openwick.io already has these as global styles and does not need this file; the Openwick app imports it.
+   Same look as the site. Needs the colour variables listed in the README. */
+@keyframes sx-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes sx-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.sx-ide .mono,
+.sx-ide .num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.sx-ide .h3 {
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+.sx-ide .muted {
+  color: var(--muted);
+}
+.sx-ide .small {
+  font-size: 13px;
+}
+.sx-ide .up {
+  color: var(--up);
+}
+.sx-ide .down {
+  color: var(--down);
+}
+.sx-ide .row {
+  display: flex;
+  align-items: center;
+  gap: var(--gap, 12px);
+}
+.sx-ide .row.wrap-ok {
+  flex-wrap: wrap;
+}
+.sx-ide .spacer {
+  flex: 1;
+}
+.sx-ide .btn {
+  --h: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--h);
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 550;
+  font-size: 14px;
+  letter-spacing: -0.005em;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    color 0.15s,
+    transform 0.15s var(--ease),
+    box-shadow 0.2s;
+  user-select: none;
+}
+.sx-ide .btn:hover {
+  background: var(--surface-3);
+}
+.sx-ide .btn:active {
+  transform: translateY(1px);
+}
+.sx-ide .btn[disabled],
+.sx-ide .btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+.sx-ide .btn-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 0 var(--accent-soft);
+}
+.sx-ide .btn-primary:hover {
+  background: var(--accent);
+  box-shadow: 0 0 0 5px var(--accent-soft);
+}
+.sx-ide .btn-ink {
+  background: var(--text);
+  color: var(--bg);
+}
+.sx-ide .btn-ink:hover {
+  background: var(--text);
+  opacity: 0.9;
+}
+.sx-ide .btn-ghost {
+  background: transparent;
+  border-color: var(--line-2);
+}
+.sx-ide .btn-ghost:hover {
+  background: var(--surface-2);
+  border-color: var(--line-3);
+}
+.sx-ide .btn-quiet {
+  background: transparent;
+  padding-inline: 10px;
+}
+.sx-ide .btn-quiet:hover {
+  background: var(--surface-2);
+}
+.sx-ide .btn-danger {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--down) 45%, transparent);
+  color: var(--down);
+}
+.sx-ide .btn-danger:hover {
+  background: var(--down-soft);
+}
+.sx-ide .btn-sm {
+  --h: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.sx-ide .btn-lg {
+  --h: 50px;
+  padding: 0 22px;
+  font-size: 15.5px;
+}
+.sx-ide .btn-block {
+  width: 100%;
+}
+.sx-ide .field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.sx-ide .field > label {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-2);
+}
+.sx-ide .input,
+.sx-ide .select {
+  width: 100%;
+  height: 42px;
+  padding: 0 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.sx-ide .input::placeholder {
+  color: var(--faint);
+}
+.sx-ide .input:hover,
+.sx-ide .select:hover {
+  border-color: var(--line-3);
+}
+.sx-ide .input:focus,
+.sx-ide .select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.sx-ide .input[aria-invalid='true'] {
+  border-color: var(--down);
+}
+.sx-ide .select {
+  appearance: none;
+  padding-right: 34px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 17px) 18px,
+    calc(100% - 12px) 18px;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+.sx-ide .form-error {
+  border: 1px solid color-mix(in srgb, var(--down) 40%, transparent);
+  background: var(--down-soft);
+  color: var(--text);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+}
+.sx-ide .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  font: 500 11.5px/1 var(--font-mono);
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.sx-ide .chip-accent {
+  border-color: var(--accent-line);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.sx-ide .chip-up {
+  border-color: color-mix(in srgb, var(--up) 40%, transparent);
+  color: var(--up);
+  background: var(--up-soft);
+}
+.sx-ide .chip-down {
+  border-color: color-mix(in srgb, var(--down) 40%, transparent);
+  color: var(--down);
+  background: var(--down-soft);
+}
+.sx-ide .chip-info {
+  border-color: color-mix(in srgb, var(--info) 40%, transparent);
+  color: var(--info);
+  background: var(--info-soft);
+}
+.sx-ide .kbd {
+  font: 500 11px/1 var(--font-mono);
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line-2);
+  color: var(--muted);
+}
+.sx-ide .table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.sx-ide .table th {
+  text-align: left;
+  font: 500 11px/1 var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 13px 14px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  background: var(--bg-2);
+}
+.sx-ide .table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.sx-ide .table tr:last-child td {
+  border-bottom: 0;
+}
+.sx-ide .table tbody tr:hover td {
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+}
+.sx-ide .table .r {
+  text-align: right;
+}
+.sx-ide .drawer-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--overlay);
+  animation: sx-fade-in 0.2s;
+}
+.sx-ide .modal-root {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.sx-ide .modal-root > .drawer-scrim {
+  position: fixed;
+}
+.sx-ide .modal {
+  position: relative;
+  width: min(520px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-2);
+  padding: 24px;
+  animation: sx-pop-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sx-ide .modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}

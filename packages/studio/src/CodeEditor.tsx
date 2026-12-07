@@ -163,10 +163,10 @@ export function CodeEditor({
       const v = t.value.split('\n');
       const ln = Math.max(1, Math.min(line, v.length));
       let off = 0;
-      for (let i = 0; i < ln - 1; i++) off += v[i].length + 1;
+      for (let i = 0; i < ln - 1; i++) off += v[i]!.length + 1;
       if (focus) t.focus({ preventScroll: true });
-      const c = Math.min(Math.max(col - 1, 0), v[ln - 1].length);
-      t.setSelectionRange(off + (col > 1 ? c : 0), off + (col > 1 ? c : v[ln - 1].length));
+      const c = Math.min(Math.max(col - 1, 0), v[ln - 1]!.length);
+      t.setSelectionRange(off + (col > 1 ? c : 0), off + (col > 1 ? c : v[ln - 1]!.length));
       scrollToLine(ln);
     },
     [scrollToLine],
@@ -186,7 +186,7 @@ export function CodeEditor({
   useEffect(() => {
     const t = ta.current;
     if (!find.open || !t || curMatch < 0) return;
-    scrollToLine(lineOf(t.value, matches[curMatch]));
+    scrollToLine(lineOf(t.value, matches[curMatch]!));
     if (document.activeElement === findInput.current) return;
   }, [curMatch, matches]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -209,7 +209,7 @@ export function CodeEditor({
     const t = ta.current;
     if (t && curMatch >= 0) {
       t.focus({ preventScroll: true });
-      t.setSelectionRange(matches[curMatch], matches[curMatch] + find.q.length);
+      t.setSelectionRange(matches[curMatch]!, matches[curMatch]! + find.q.length);
     } else t?.focus({ preventScroll: true });
   };
   const step = (d: number) => {
@@ -357,7 +357,7 @@ export function CodeEditor({
           )}
           <pre className="code-hl" aria-hidden="true">
             {lines.map((l, i) => (
-              <Line key={i} text={l} mode={modes[i]} />
+              <Line key={i} text={l} mode={modes[i]!} />
             ))}
           </pre>
           <textarea

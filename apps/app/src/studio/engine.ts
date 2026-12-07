@@ -2,7 +2,8 @@
 import type { CompileResult, RunInput, RunResult } from '@openwick/engine';
 import { isTauri } from '../data/tauri';
 import { abortError, getRuntime } from '../scripts/runtime';
-import { ENTRY, type Files } from './project';
+import { ENTRY } from '@openwick/studio';
+import type { Files } from './project';
 
 export interface StudioEngine {
   compile(files: Files): Promise<CompileResult>;
