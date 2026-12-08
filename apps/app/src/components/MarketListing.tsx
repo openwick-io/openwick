@@ -147,7 +147,8 @@ export function ListingView(p: {
   paid: boolean;
   siteUrl: string;
   onAddScript(spec: AddScriptSpec): void;
-  onOpenInStudio(listing: { title: string; files: Record<string, string> }): void;
+  /** Leave out where there is no Studio (phones). */
+  onOpenInStudio?(listing: { title: string; files: Record<string, string> }): void;
 }) {
   const [l, setL] = useState<ListingDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -225,12 +226,12 @@ export function ListingView(p: {
             Add to chart
           </button>
         )}
-        {files && (
+        {files && p.onOpenInStudio && (
           <button
             type="button"
             className={single === undefined ? 'btn primary' : 'btn'}
             data-testid="market-open-studio"
-            onClick={() => p.onOpenInStudio({ title: l.title, files })}
+            onClick={() => p.onOpenInStudio?.({ title: l.title, files })}
           >
             Open in Studio
           </button>

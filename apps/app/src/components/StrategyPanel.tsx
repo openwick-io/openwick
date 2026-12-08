@@ -34,8 +34,16 @@ export function StrategyPanel({
       <div className="bp-empty">
         <Icon name="strategy" size={22} />
         <p>
-          <b>No strategy on the chart.</b> Press <kbd>/</kbd>, filter by <i>Strategies</i> and add
-          one, for example <i>EMA Cross</i>. Free, runs on your device, no account needed.
+          <b>No strategy on the chart.</b>{' '}
+          {document.documentElement.dataset.form === 'phone' ? (
+            <>Open the Marketplace tab</>
+          ) : (
+            <>
+              Press <kbd>/</kbd>
+            </>
+          )}
+          , filter by <i>Strategies</i> and add one, for example <i>EMA Cross</i>. Free, runs on
+          your device, no account needed.
         </p>
       </div>
     );

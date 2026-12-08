@@ -5,6 +5,19 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A phone layout built for touch: bottom tabs (Watchlist, Chart, Marketplace, Alerts, Menu), bottom sheets for the
+  interval, chart type and drawing tools, full-screen panels, and a list/detail Marketplace. It is the same app and
+  the same workspace as on the desktop; only the layout changes. `?ui=desktop` or `?ui=phone` forces a layout.
+- Touch gestures on the chart: long press shows a crosshair that stays until the next tap, flings keep scrolling, and
+  a double tap fits the chart.
+- The Android back button closes the open sheet or page instead of leaving the app.
+
+### Changed
+
+- The Studio stays a desktop feature; on a phone, Marketplace listings no longer offer "Open in Studio".
+
 ## [0.2.0] - 2026-12-08
 
 Openwick on Android. This release adds an Android app next to the desktop installers: the same charts, drawing tools,

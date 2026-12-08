@@ -202,7 +202,7 @@ function initials(name: string): string {
   );
 }
 
-function Account({
+export function Account({
   market,
   mode,
   siteUrl,

@@ -116,7 +116,18 @@ type Drag =
   | { kind: 'divider'; upper: string; lower: string; lastY: number }
   | { kind: 'handle'; id: string; index: number; before: Drawing }
   | { kind: 'move'; id: string; x0: number; y0: number; origPx: Pt[]; before: Drawing }
-  | { kind: 'create'; x0: number; y0: number };
+  | { kind: 'create'; x0: number; y0: number }
+  /** Touch: the finger moves the crosshair (after a long press, or while a crosshair is shown). */
+  | { kind: 'crosshair'; moved: boolean };
+
+/** Touch gestures (phones, tablets). */
+const LONG_PRESS_MS = 380;
+const TAP_SLOP_PX = 8;
+const DOUBLE_TAP_MS = 320;
+const DOUBLE_TAP_PX = 32;
+/** Momentum scrolling after a flick: start above this speed (px/ms), friction per 16 ms frame. */
+const FLING_MIN_V = 0.25;
+const FLING_FRICTION = 0.95;
 
 const isDrawingTool = (t: DrawingTool): t is DrawingType => t !== 'cursor' && t !== 'crosshair';
 
@@ -166,6 +177,13 @@ export class Chart {
   private creating: Drawing | null = null;
   private measureDrawing: Drawing | null = null;
   private drag: Drag | null = null;
+  /** Touch crosshair: off, following the finger, or left on screen after the finger lifted. */
+  private touchCrosshair: 'off' | 'tracking' | 'sticky' = 'off';
+  private longPress: ReturnType<typeof setTimeout> | null = null;
+  private touchStart: { x: number; y: number; t: number } | null = null;
+  private lastTap: { x: number; y: number; t: number } | null = null;
+  private panSamples: { x: number; t: number }[] = [];
+  private flingRaf = 0;
   private drawingColor = DEFAULT_DRAWING_COLOR;
 
   private scene: Scene | null = null;
@@ -203,6 +221,7 @@ export class Chart {
       onUp: (p) => this.onUp(p),
       onCancel: () => this.cancelGesture(),
       onLeave: () => {
+        if (this.touchCrosshair === 'sticky') return; // stays until the next tap
         this.pointer = null;
         this.setHoveredMarker(null);
         this.emitCrosshair();
@@ -715,6 +734,8 @@ export class Chart {
   destroy(): void {
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
+    this.stopFling();
+    this.clearLongPress();
     clearInterval(this.clock);
     this.resizeObserver.disconnect();
     this.detachInput();
@@ -1000,8 +1021,10 @@ export class Chart {
     // --- crosshair
     let crosshair: Scene['crosshair'] = null;
     const p = this.pointer;
-    const dragging = this.drag && this.drag.kind !== 'pan' ? true : false;
-    if (p && p.x >= 0 && p.x < plotW && p.y >= 0 && p.y < timeAxis.y && !dragging) {
+    const dragging = this.drag && this.drag.kind !== 'pan' && this.drag.kind !== 'crosshair';
+    // On touch the crosshair only shows after a long press (or while drawing), never while panning.
+    const touchHidden = !!p?.touch && this.touchCrosshair === 'off' && !this.creating;
+    if (p && !touchHidden && p.x >= 0 && p.x < plotW && p.y >= 0 && p.y < timeAxis.y && !dragging) {
       const pane = panes.find((q) => p.y >= q.rect.y && p.y < q.rect.y + q.rect.h);
       const tm = xScale.fromPx(p.x);
       const idx = nearestIndex(candles, tm - this.interval / 2);
@@ -1011,7 +1034,7 @@ export class Chart {
         x,
         y: pane ? p.y : null,
         timeLabel: formatCrosshairTime(snapT, this.interval),
-        lines: !p.touch || this.drag !== null,
+        lines: !p.touch || this.drag !== null || this.touchCrosshair !== 'off',
       };
       if (pane) {
         const v = pane.yScale.fromPx(p.y);
@@ -1323,6 +1346,27 @@ export class Chart {
   }
 
   private onDown(p: PointerInfo): void {
+    this.stopFling();
+    if (p.touch) {
+      this.touchStart = { x: p.x, y: p.y, t: performance.now() };
+      this.panSamples = [{ x: p.x, t: performance.now() }];
+      // A crosshair is on screen: the finger moves it (a tap without moving hides it).
+      if (
+        this.touchCrosshair !== 'off' &&
+        !this.creating &&
+        !isDrawingTool(this.tool) &&
+        this.scene &&
+        p.x < this.scene.axisX &&
+        p.y < this.scene.timeAxis.y
+      ) {
+        this.touchCrosshair = 'tracking';
+        this.pointer = p;
+        this.drag = { kind: 'crosshair', moved: false };
+        this.emitCrosshair();
+        this.invalidate();
+        return;
+      }
+    }
     this.pointer = p;
     const s = this.scene;
     if (!s) return;
@@ -1390,9 +1434,58 @@ export class Chart {
     this.select(null);
     this.drag = { kind: 'pan', lastX: p.x, lastY: p.y, paneId: pane.id };
     this.updateCursor('grabbing');
+    if (p.touch) {
+      // Hold still to turn the finger into a crosshair (like the native trading apps).
+      this.clearLongPress();
+      this.longPress = setTimeout(() => {
+        this.longPress = null;
+        if (this.drag?.kind !== 'pan') return;
+        this.drag = { kind: 'crosshair', moved: true };
+        this.touchCrosshair = 'tracking';
+        (navigator as Navigator & { vibrate?: (ms: number) => boolean }).vibrate?.(8);
+        this.emitCrosshair();
+        this.invalidate();
+      }, LONG_PRESS_MS);
+    }
+  }
+
+  private clearLongPress(): void {
+    if (this.longPress) clearTimeout(this.longPress);
+    this.longPress = null;
+  }
+
+  private stopFling(): void {
+    if (this.flingRaf) cancelAnimationFrame(this.flingRaf);
+    this.flingRaf = 0;
+  }
+
+  /** Keeps scrolling after a flick and slows down. */
+  private startFling(v: number): void {
+    this.stopFling();
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(48, now - last);
+      last = now;
+      v *= Math.pow(FLING_FRICTION, dt / 16);
+      if (Math.abs(v) < 0.02 || this.destroyed) {
+        this.flingRaf = 0;
+        return;
+      }
+      this.panBy(v * dt);
+      this.flingRaf = requestAnimationFrame(step);
+    };
+    this.flingRaf = requestAnimationFrame(step);
   }
 
   private onMove(p: PointerInfo, pressed: boolean): void {
+    if (
+      p.touch &&
+      this.touchStart &&
+      Math.hypot(p.x - this.touchStart.x, p.y - this.touchStart.y) > TAP_SLOP_PX
+    ) {
+      this.clearLongPress();
+      if (this.drag?.kind === 'crosshair') this.drag.moved = true;
+    }
     this.pointer = p;
     const s = this.scene;
     if (this.creating) {
@@ -1415,7 +1508,19 @@ export class Chart {
     const drag = this.drag;
     if (drag && pressed && s) {
       switch (drag.kind) {
+        case 'crosshair':
+          this.emitCrosshair();
+          break;
         case 'pan': {
+          if (p.touch) {
+            const now = performance.now();
+            this.panSamples.push({ x: p.x, t: now });
+            while (
+              this.panSamples.length > 2 &&
+              now - (this.panSamples[0] as { t: number }).t > 100
+            )
+              this.panSamples.shift();
+          }
           this.panBy(p.x - drag.lastX);
           const st = this.paneState(drag.paneId);
           const pane = s.panes.find((q) => q.id === drag.paneId);
@@ -1508,6 +1613,51 @@ export class Chart {
   private onUp(p: PointerInfo): void {
     const drag = this.drag;
     this.drag = null;
+    this.clearLongPress();
+    if (p.touch) {
+      const start = this.touchStart;
+      this.touchStart = null;
+      const isTap =
+        !!start &&
+        Math.hypot(p.x - start.x, p.y - start.y) <= TAP_SLOP_PX &&
+        performance.now() - start.t < 300;
+      if (drag?.kind === 'crosshair') {
+        if (!drag.moved && isTap) {
+          // a tap hides the crosshair
+          this.touchCrosshair = 'off';
+          this.pointer = null;
+          this.emitCrosshair();
+        } else {
+          this.touchCrosshair = 'sticky';
+          this.pointer = p;
+        }
+        this.invalidate();
+        return;
+      }
+      // no double tap while drawing: two quick taps there place two points
+      if (isTap && !this.creating && !isDrawingTool(this.tool)) {
+        const now = performance.now();
+        const prev = this.lastTap;
+        if (
+          prev &&
+          now - prev.t < DOUBLE_TAP_MS &&
+          Math.hypot(p.x - prev.x, p.y - prev.y) < DOUBLE_TAP_PX
+        ) {
+          this.lastTap = null;
+          this.onDoubleTap(p);
+          return;
+        }
+        this.lastTap = { x: p.x, y: p.y, t: now };
+      }
+      if (drag?.kind === 'pan' && !isTap) {
+        const a = this.panSamples[0];
+        const b = this.panSamples[this.panSamples.length - 1];
+        if (a && b && b.t - a.t > 0 && performance.now() - b.t < 60) {
+          const v = (b.x - a.x) / (b.t - a.t);
+          if (Math.abs(v) > FLING_MIN_V) this.startFling(v);
+        }
+      }
+    }
     if (!drag) return;
     switch (drag.kind) {
       case 'create': {
@@ -1540,9 +1690,26 @@ export class Chart {
   }
 
   private cancelGesture(): void {
+    this.clearLongPress();
+    if (this.drag?.kind === 'crosshair') this.touchCrosshair = 'off';
     if (this.drag?.kind === 'create') this.creating = null;
     this.drag = null;
     this.invalidate();
+  }
+
+  /** Double tap: on the axes like a double click; on the chart back to the latest bars with auto scale. */
+  private onDoubleTap(p: PointerInfo): void {
+    const s = this.scene;
+    if (!s) return;
+    if (p.y >= s.timeAxis.y || p.x >= s.axisX || this.creating || this.hitDrawing(p)) {
+      this.onDblClick(p);
+      return;
+    }
+    this.touchCrosshair = 'off';
+    this.pointer = null;
+    this.fitContent();
+    this.setAutoScale(true);
+    this.emitCrosshair();
   }
 
   private onDblClick(p: PointerInfo): void {
