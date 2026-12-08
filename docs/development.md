@@ -23,7 +23,7 @@ pnpm tauri:build    # native bundle
 ```
 
 Android: install the Android SDK (platform 36, build-tools) and the NDK, add the Rust Android targets
-(`rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android`), set
+(`rustup target add aarch64-linux-android x86_64-linux-android`; 32-bit targets are not supported), set
 `ANDROID_HOME` and `NDK_HOME`, then `pnpm tauri android dev` (device or emulator) or
 `pnpm tauri android build --apk`. The Android Studio project lives in `apps/app/src-tauri/gen/android`. iOS is planned.
 

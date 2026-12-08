@@ -36,7 +36,7 @@ jobs:
           echo "SDK: $ANDROID_SDK_ROOT, NDK: $ANDROID_NDK_LATEST_HOME"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android,wasm32-unknown-unknown
+          targets: aarch64-linux-android,x86_64-linux-android,wasm32-unknown-unknown
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack@0.15.1
@@ -60,8 +60,10 @@ jobs:
           esac
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
-      - name: Build the APK (all Android architectures in one file)
-        run: pnpm --filter @openwick/app tauri android build --apk --ci
+      # 64-bit only: the script engine's Starlark dependency (pagable) does not build for 32-bit targets.
+      # arm64 covers practically every phone since 2017; x86_64 is for emulators and Chromebooks.
+      - name: Build the APK (arm64 and x86_64 in one file)
+        run: pnpm --filter @openwick/app tauri android build --apk --ci --target aarch64 --target x86_64
 
       - name: Sign the APK
         env:
