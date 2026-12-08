@@ -14,6 +14,31 @@ async function chartBox(page: Page) {
   return box;
 }
 
+type Pt = { time: number; price: number };
+
+/** The drawings of the open symbol, as saved by the app. */
+async function savedDrawings(page: Page): Promise<{ points: Pt[] }[]> {
+  return page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('openwick.drawings.'));
+    return key ? JSON.parse(localStorage.getItem(key) ?? '[]') : [];
+  });
+}
+
+/** A one-finger drag with real touch events (Playwright's touchscreen only taps). */
+async function fingerDrag(page: Page, from: [number, number], to: [number, number], steps = 8) {
+  const cdp = await page.context().newCDPSession(page);
+  const at = (x: number, y: number) => [{ x, y, id: 1, radiusX: 4, radiusY: 4, force: 1 }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(...from) });
+  for (let i = 1; i <= steps; i++) {
+    const x = from[0] + ((to[0] - from[0]) * i) / steps;
+    const y = from[1] + ((to[1] - from[1]) * i) / steps;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(x, y) });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
 test.describe('phone layout', () => {
   test('renders the phone shell instead of the desktop toolbar', async ({ page }) => {
     await openPhone(page);
@@ -42,7 +67,113 @@ test.describe('phone layout', () => {
     await page.waitForTimeout(100);
     await page.touchscreen.tap(box.x + box.width * 0.6, box.y + box.height * 0.3);
     // the selected drawing shows its style toolbar
-    await expect(page.locator('.drawset')).toBeVisible();
+    await expect(page.getByTestId('drawing-settings')).toBeVisible();
+  });
+
+  test('a drawing is edited like on TradingView: tap to select, then drag a point by its offset', async ({
+    page,
+  }) => {
+    await openPhone(page);
+    await page.getByTestId('ph-draw').tap();
+    await page.getByTestId('ph-tool-trend').tap();
+    const box = await chartBox(page);
+    const A: [number, number] = [box.x + box.width * 0.2, box.y + box.height * 0.5];
+    const B: [number, number] = [box.x + box.width * 0.6, box.y + box.height * 0.3];
+    await page.touchscreen.tap(...A);
+    await page.waitForTimeout(100);
+    await page.touchscreen.tap(...B);
+    await expect(page.getByTestId('drawing-settings')).toBeVisible();
+    const placed = (await savedDrawings(page))[0]!.points;
+    const mid: [number, number] = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+    // leave the drawing tool (it stays on for several drawings)
+    await page.locator('[data-testid="ph-tool-pill"] button').last().tap();
+    await expect(page.getByTestId('ph-tool-pill')).toHaveCount(0);
+
+    // a tap on empty chart clears the selection
+    await page.touchscreen.tap(box.x + box.width * 0.35, box.y + box.height * 0.3);
+    await expect(page.getByTestId('drawing-settings')).toHaveCount(0);
+
+    // an unselected drawing does not move: the finger scrolls the chart instead
+    await fingerDrag(page, mid, [mid[0], mid[1] + 60]);
+    await page.waitForTimeout(300);
+    expect((await savedDrawings(page))[0]!.points).toEqual(placed);
+    await expect(page.getByTestId('drawing-settings')).toHaveCount(0);
+
+    // a tap on the line selects it (generous touch target: 10 px off the line)
+    await page.touchscreen.tap(mid[0], mid[1] + 10);
+    await expect(page.getByTestId('drawing-settings')).toBeVisible();
+
+    // grab the end point 16 px to its right and drag straight up: the point keeps its time (it does not jump
+    // under the finger) and moves up in price
+    await fingerDrag(page, [B[0] + 16, B[1]], [B[0] + 16, B[1] - 60]);
+    await page.waitForTimeout(300);
+    const moved = (await savedDrawings(page))[0]!.points;
+    expect(moved[0]).toEqual(placed[0]);
+    expect(moved[1]!.time).toBe(placed[1]!.time);
+    expect(moved[1]!.price).toBeGreaterThan(placed[1]!.price);
+  });
+
+  test('with the drawing tool still on, touching a point of a drawing edits it instead of starting a new one', async ({
+    page,
+  }) => {
+    await openPhone(page);
+    await page.getByTestId('ph-draw').tap();
+    await page.getByTestId('ph-tool-trend').tap();
+    const box = await chartBox(page);
+    const A: [number, number] = [box.x + box.width * 0.2, box.y + box.height * 0.5];
+    const B: [number, number] = [box.x + box.width * 0.6, box.y + box.height * 0.3];
+    await page.touchscreen.tap(...A);
+    await page.waitForTimeout(100);
+    await page.touchscreen.tap(...B);
+    await expect(page.getByTestId('ph-tool-pill')).toBeVisible();
+    const placed = (await savedDrawings(page))[0]!.points;
+
+    // drag the start point up (finger 12 px beside it): still one drawing, its start moved up in price
+    await fingerDrag(page, [A[0] + 12, A[1]], [A[0] + 12, A[1] - 50]);
+    await page.waitForTimeout(300);
+    const after = await savedDrawings(page);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.points[0]!.time).toBe(placed[0]!.time);
+    expect(after[0]!.points[0]!.price).toBeGreaterThan(placed[0]!.price);
+    expect(after[0]!.points[1]).toEqual(placed[1]);
+
+    // a tap on empty chart still starts the next drawing
+    await page.touchscreen.tap(box.x + box.width * 0.35, box.y + box.height * 0.25);
+    await page.waitForTimeout(100);
+    await page.touchscreen.tap(box.x + box.width * 0.5, box.y + box.height * 0.2);
+    await page.waitForTimeout(300);
+    expect(await savedDrawings(page)).toHaveLength(2);
+  });
+
+  test('the selected drawing gets a compact toolbar that fits the screen, the rest is in a sheet', async ({
+    page,
+  }) => {
+    await openPhone(page);
+    await page.getByTestId('ph-draw').tap();
+    await page.getByTestId('ph-tool-trend').tap();
+    const box = await chartBox(page);
+    await page.touchscreen.tap(box.x + box.width * 0.2, box.y + box.height * 0.5);
+    await page.waitForTimeout(100);
+    await page.touchscreen.tap(box.x + box.width * 0.6, box.y + box.height * 0.3);
+    const bar = page.getByTestId('drawing-settings');
+    await expect(bar).toBeVisible();
+    const b = (await bar.boundingBox())!;
+    const vw = page.viewportSize()!.width;
+    expect(b.x).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width).toBeLessThanOrEqual(vw);
+
+    await page.getByTestId('drawing-width').tap();
+    await expect
+      .poll(async () => (await savedDrawings(page))[0] as { width?: number })
+      .toMatchObject({ width: 2 });
+
+    await page.getByTestId('drawing-sheet').tap();
+    const sheet = page.getByTestId('ph-sheet-drawing');
+    await expect(sheet).toBeVisible();
+    await sheet.getByTestId('drawing-extend-right').tap();
+    await expect
+      .poll(async () => (await savedDrawings(page))[0] as { extendRight?: boolean })
+      .toMatchObject({ extendRight: true });
   });
 
   test('menu pages open and the back button closes them', async ({ page }) => {
