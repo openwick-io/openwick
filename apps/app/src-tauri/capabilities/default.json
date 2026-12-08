@@ -12,6 +12,7 @@
     "allow-keychain-get",
     "allow-keychain-set",
     "allow-keychain-delete",
-    "allow-open-external"
+    "allow-open-external",
+    "deep-link:default"
   ]
 }

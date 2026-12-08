@@ -9,6 +9,7 @@ import {
   RedirectAuth,
   type AuthOptions,
   type BrowserEnv,
+  type DeepLinks,
   type Invoke,
 } from './auth';
 import { challengeFor } from './pkce';
@@ -69,6 +70,112 @@ function setup(handler: Handler, extra: Partial<AuthOptions> = {}) {
   };
   return { opts, calls, store, clock };
 }
+
+describe('deep-link sign-in (phones)', () => {
+  function links(start: string[] = []) {
+    let cb: ((urls: string[]) => void) | null = null;
+    const l: DeepLinks = {
+      current: async () => start,
+      listen: async (f) => {
+        cb = f;
+        return () => (cb = null);
+      },
+    };
+    return { l, open: (u: string) => cb?.([u]), listening: () => cb !== null };
+  }
+  const tokenHandler = (redirect: string) => (path: string, body: URLSearchParams) => {
+    if (path !== '/oauth/token') return json({}, 404);
+    expect(body.get('redirect_uri')).toBe(redirect);
+    expect(body.get('code')).toBe('CODE9');
+    return json(tok(9));
+  };
+
+  it('returns through openwick://auth/callback instead of a loopback port', async () => {
+    const d = links();
+    let authUrl = '';
+    const invoke: Invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd !== 'open_external') throw new Error(`unexpected ${cmd}`);
+      authUrl = String(args?.url);
+      const state = new URL(authUrl).searchParams.get('state');
+      setTimeout(() => d.open(`openwick://auth/callback?code=CODE9&state=${state}`), 0);
+      return undefined as never;
+    });
+    const s = setup(tokenHandler('openwick://auth/callback'), { invoke, deepLinks: d.l });
+    const auth = new PlatformAuth(s.opts);
+    await auth.signIn({ kind: 'provider', provider: 'github' });
+    expect(new URL(authUrl).searchParams.get('redirect_uri')).toBe('openwick://auth/callback');
+    expect(invoke).not.toHaveBeenCalledWith('auth_loopback_start', expect.anything());
+    expect(auth.current()).toMatchObject({ status: 'signed-in' });
+    expect(s.store.map.has('openwick.auth.app-pending')).toBe(false);
+    expect(d.listening()).toBe(false);
+  });
+
+  it('finishes the sign-in after the system restarted the app (the link started it)', async () => {
+    // first run: the request is stored, then the app is "killed" before the browser comes back
+    let state = '';
+    const first = setup(() => json({}, 404), {
+      invoke: (async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === 'open_external')
+          state = new URL(String(args?.url)).searchParams.get('state') ?? '';
+        return undefined;
+      }) as Invoke,
+      deepLinks: links().l,
+    });
+    const a = new PlatformAuth(first.opts);
+    void a.signIn({ kind: 'provider' });
+    await vi.waitFor(() => expect(state).not.toBe(''));
+    // second run: same store, started by the deep link
+    const d = links([`openwick://auth/callback?code=CODE9&state=${state}`]);
+    const second = setup(tokenHandler('openwick://auth/callback'), {
+      invoke: (async () => undefined) as Invoke,
+      deepLinks: d.l,
+      store: first.store,
+    });
+    const b = new PlatformAuth(second.opts);
+    await b.restore();
+    expect(b.current()).toMatchObject({ status: 'signed-in' });
+    expect(first.store.map.has('openwick.auth.app-pending')).toBe(false);
+  });
+
+  it('finishes when the restarted app gets the link after start-up (not as its launch link)', async () => {
+    let state = '';
+    const first = setup(() => json({}, 404), {
+      invoke: (async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === 'open_external')
+          state = new URL(String(args?.url)).searchParams.get('state') ?? '';
+        return undefined;
+      }) as Invoke,
+      deepLinks: links().l,
+    });
+    void new PlatformAuth(first.opts).signIn({ kind: 'provider' });
+    await vi.waitFor(() => expect(state).not.toBe(''));
+    const d = links();
+    const second = setup(tokenHandler('openwick://auth/callback'), {
+      invoke: (async () => undefined) as Invoke,
+      deepLinks: d.l,
+      store: first.store,
+    });
+    const b = new PlatformAuth(second.opts);
+    await b.restore();
+    expect(b.current().status).toBe('signed-out');
+    await vi.waitFor(() => expect(d.listening()).toBe(true));
+    d.open(`openwick://auth/callback?code=CODE9&state=${state}`);
+    await vi.waitFor(() => expect(b.current()).toMatchObject({ status: 'signed-in' }));
+  });
+
+  it('rejects a link whose state does not match', async () => {
+    const d = links();
+    const invoke: Invoke = (async () => {
+      setTimeout(() => d.open('openwick://auth/callback?code=CODE9&state=evil'), 0);
+      return undefined;
+    }) as Invoke;
+    const s = setup(() => json({}, 404), { invoke, deepLinks: d.l });
+    const auth = new PlatformAuth(s.opts);
+    await auth.signIn({ kind: 'provider' });
+    expect(auth.current()).toMatchObject({ status: 'error' });
+    expect(auth.current().error).toMatch(/did not match/);
+  });
+});
 
 describe('LoopbackAuth (desktop)', () => {
   it('runs PKCE through the Tauri commands and keeps the refresh token in the keychain only', async () => {

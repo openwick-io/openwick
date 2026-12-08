@@ -1,5 +1,6 @@
 package io.openwick.app
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
@@ -23,5 +24,12 @@ class MainActivity : TauriActivity() {
       v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  // A sign-in link (openwick://auth/callback) can reach a restarted app before its plugins are loaded; keeping it as
+  // the activity's intent lets the deep-link plugin still read it when it loads.
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
   }
 }

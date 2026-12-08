@@ -5,6 +5,8 @@
  *
  * Flows (all behind the one `AuthSession` interface):
  * - `LoopbackAuth`    desktop: system browser + 127.0.0.1 loopback + PKCE (Tauri commands).
+ *                     Phones (Android, iOS) come back through the `openwick://auth/callback` deep link instead:
+ *                     the system may stop the app's loopback server while the browser is in front.
  * - `RedirectAuth`    web: full-page redirect. Embedded on the platform origin it keeps the HttpOnly
  *                     cookie session (`loginUrl`); standalone web uses authorization code + PKCE with a
  *                     redirect back to the app.
@@ -35,6 +37,11 @@ const PENDING_KEY = 'openwick.auth.pending';
 /** Refresh when fewer than this many ms of lifetime are left. */
 const SKEW_MS = 60_000;
 const LOOPBACK_TIMEOUT_SECS = 180;
+/** Phones: where the browser hands the code back to the app (registered by the deep-link plugin). */
+export const APP_REDIRECT_URI = 'openwick://auth/callback';
+const APP_PENDING_KEY = 'openwick.auth.app-pending';
+/** A sign-in started on a phone that has not come back within this time is dropped. */
+const APP_PENDING_TTL_MS = 15 * 60_000;
 
 // ------------------------------------------------------------------------------------------ types
 
@@ -117,6 +124,33 @@ export const tauriInvoke: Invoke = async (cmd, args) => {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke(cmd, args);
 };
+
+/** Deep links opened in the app (Tauri deep-link plugin). */
+export interface DeepLinks {
+  /** The link that started the app (cold start), if any. */
+  current(): Promise<string[]>;
+  listen(cb: (urls: string[]) => void): Promise<() => void>;
+}
+
+export const tauriDeepLinks: DeepLinks = {
+  async current() {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return (await invoke<string[] | null>('plugin:deep-link|get_current')) ?? [];
+  },
+  async listen(cb) {
+    const { listen } = await import('@tauri-apps/api/event');
+    return listen<string[]>('deep-link://new-url', (e) => cb(e.payload ?? []));
+  },
+};
+
+/** The app on a phone or tablet (Tauri mobile). */
+export function isMobileShell(): boolean {
+  return (
+    isTauri() &&
+    typeof navigator !== 'undefined' &&
+    /android|iphone|ipad|ipod/i.test(navigator.userAgent)
+  );
+}
 
 export interface SecretStore {
   get(key: string): Promise<string | null>;
@@ -215,6 +249,8 @@ export interface AuthOptions {
   /** Persist the refresh token without asking (desktop keychain). Default: true when `invoke`/Tauri. */
   persistRefresh?: boolean;
   env?: BrowserEnv;
+  /** Phones: sign in through the deep link. Default: the Tauri plugin on Android/iOS, none elsewhere. */
+  deepLinks?: DeepLinks | null;
   deviceName?: string;
   scope?: string;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -402,6 +438,80 @@ async function loopbackFlow(
   };
 }
 
+interface AppPending {
+  state: string;
+  verifier: string;
+  base: string;
+  at: number;
+}
+
+const isAppCallback = (u: string) => u.startsWith(APP_REDIRECT_URI);
+
+/**
+ * Phones: system browser, then back into the app through `openwick://auth/callback`. The pending request is kept in
+ * the app's store, so the sign-in also finishes when the system restarted the app meanwhile (see `restore`).
+ */
+async function deepLinkFlow(
+  ctx: Ctx,
+  store: SecretStore,
+  links: DeepLinks,
+  provider: Provider | undefined,
+  h: FlowHooks,
+): Promise<Grant> {
+  const pkce = await createPkce();
+  const state = createState();
+  const pending: AppPending = { state, verifier: pkce.verifier, base: ctx.base, at: ctx.now() };
+  await store.set(APP_PENDING_KEY, JSON.stringify(pending));
+  let arrived: (u: string) => void = () => {};
+  const url = new Promise<string>((resolve) => (arrived = resolve));
+  const stop = await links.listen((urls) => {
+    const u = urls.find(isAppCallback);
+    if (u) arrived(u);
+  });
+  try {
+    h.waiting('browser');
+    await ctx.invoke('open_external', {
+      url: authorizeUrl(ctx, {
+        redirectUri: APP_REDIRECT_URI,
+        challenge: pkce.challenge,
+        state,
+        provider,
+      }),
+    });
+    const tokens = await completeAppCallback(ctx, store, await raceAbort(url, h.signal));
+    if (!tokens) throw new MarketError('Sign-in was rejected: lost the pending request.');
+    return { kind: 'oauth', via: 'oauth', tokens };
+  } finally {
+    stop();
+  }
+}
+
+/** Finish a deep-link sign-in. Null when nothing is pending (already finished, or too old). */
+async function completeAppCallback(
+  ctx: Ctx,
+  store: SecretStore,
+  url: string,
+): Promise<TokenResponse | null> {
+  const raw = await store.get(APP_PENDING_KEY);
+  if (!raw) return null;
+  // single use, whatever happens next
+  await store.delete(APP_PENDING_KEY);
+  let pending: AppPending;
+  try {
+    pending = JSON.parse(raw) as AppPending;
+  } catch {
+    return null;
+  }
+  if (ctx.now() - pending.at > APP_PENDING_TTL_MS) return null;
+  const q = new URL(url).searchParams;
+  if (!safeEqual(q.get('state') ?? '', pending.state) || pending.base !== ctx.base)
+    throw new MarketError('Sign-in was rejected: the response did not match this request.');
+  const code = q.get('code');
+  if (!code)
+    throw new MarketError(q.get('error_description') || q.get('error') || 'Sign-in was cancelled.');
+  return exchangeCode(ctx, code, pending.verifier, APP_REDIRECT_URI);
+}
+
 interface Pending {
   state: string;
   verifier: string;
@@ -546,6 +656,7 @@ export abstract class BaseAuth implements AuthSession {
   protected readonly ctx: Ctx;
   protected readonly store: SecretStore;
   protected readonly env: BrowserEnv | null;
+  protected readonly links: DeepLinks | null;
   readonly #listeners = new Set<(s: AuthState) => void>();
   #state: AuthState = SIGNED_OUT;
   #access: string | null = null;
@@ -557,6 +668,7 @@ export abstract class BaseAuth implements AuthSession {
   #timer: unknown = null;
   #abort: AbortController | null = null;
   #disposed = false;
+  #linkStop: (() => void) | null = null;
   readonly #persistRefresh: boolean;
   readonly #setTimer: (fn: () => void, ms: number) => unknown;
   readonly #clearTimer: (id: unknown) => void;
@@ -582,6 +694,12 @@ export abstract class BaseAuth implements AuthSession {
         : new WebStore(typeof localStorage === 'undefined' ? memoryStorage() : localStorage));
     this.#persistRefresh = options.persistRefresh ?? tauri;
     this.env = options.env ?? (typeof window === 'undefined' ? null : windowEnv());
+    this.links =
+      options.deepLinks !== undefined
+        ? options.deepLinks
+        : options.invoke === undefined && isMobileShell()
+          ? tauriDeepLinks
+          : null;
     // wrapped: calling a bare `setTimeout` with another `this` throws "Illegal invocation" in browsers
     this.#setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.#clearTimer = options.clearTimer ?? ((id) => clearTimeout(id as number));
@@ -800,8 +918,10 @@ export abstract class BaseAuth implements AuthSession {
 
   // -- restore
   async restore(): Promise<void> {
+    if (this.links) this.watchAppLinks(this.links);
     if (this.#state.status !== 'signed-out') return;
     try {
+      if (this.links && (await this.restoreDeepLink(this.links))) return;
       if (this.env && (await this.restoreCallback())) return;
       if (await this.restoreRefresh()) return;
       await this.restoreManual();
@@ -811,6 +931,47 @@ export abstract class BaseAuth implements AuthSession {
         status: 'error',
         error: errMsg(e, 'Could not restore the session.'),
       });
+    }
+  }
+
+  /** Phones: the app was started by the sign-in deep link (the system had stopped it while the browser was open). */
+  protected async restoreDeepLink(links: DeepLinks): Promise<boolean> {
+    const url = (await links.current().catch(() => [] as string[])).find(isAppCallback);
+    return url ? this.finishAppLink(url) : false;
+  }
+
+  /**
+   * Phones: a sign-in link that arrives while no sign-in is running in this app instance (the system restarted the app
+   * and handed the link over after start-up). The running flow handles its own link.
+   */
+  private watchAppLinks(links: DeepLinks): void {
+    if (this.#linkStop) return;
+    this.#linkStop = () => {};
+    void links
+      .listen((urls) => {
+        const url = urls.find(isAppCallback);
+        if (url && !this.#abort && this.#state.status !== 'signed-in') void this.finishAppLink(url);
+      })
+      .then((stop) => {
+        if (this.#disposed) stop();
+        else this.#linkStop = stop;
+      })
+      .catch(() => undefined);
+  }
+
+  private async finishAppLink(url: string): Promise<boolean> {
+    this.set({ status: 'signing-in', waiting: null });
+    try {
+      const tokens = await completeAppCallback(this.ctx, this.store, url);
+      if (!tokens) {
+        this.set({ ...SIGNED_OUT });
+        return false;
+      }
+      await this.adopt({ kind: 'oauth', via: 'oauth', tokens }, true);
+      return true;
+    } catch (e) {
+      this.set({ ...SIGNED_OUT, status: 'error', error: errMsg(e, 'Sign-in failed.') });
+      return true;
     }
   }
 
@@ -895,6 +1056,8 @@ export abstract class BaseAuth implements AuthSession {
 
   dispose(): void {
     this.#disposed = true;
+    this.#linkStop?.();
+    this.#linkStop = null;
     if (this.#timer) this.#clearTimer(this.#timer);
     this.#timer = null;
     this.cancel();
@@ -994,6 +1157,7 @@ export class PlatformAuth extends BaseAuth {
           );
           return { kind: 'navigating' };
         }
+        if (this.links) return deepLinkFlow(this.ctx, this.store, this.links, m.provider, h);
         if (this.options.invoke !== undefined || isTauri())
           return loopbackFlow(this.ctx, m.provider, h);
         if (!this.env) throw unsupported('Browser sign-in');
@@ -1089,7 +1253,9 @@ export function createAuthSession(o: {
   return new PlatformAuth(
     {
       platformUrl: o.embedded ? '' : o.platformUrl,
-      deviceName: o.deviceName ?? (isTauri() ? 'Openwick desktop' : 'Openwick web'),
+      deviceName:
+        o.deviceName ??
+        (isMobileShell() ? 'Openwick mobile' : isTauri() ? 'Openwick desktop' : 'Openwick web'),
     },
     o.embedded,
   );

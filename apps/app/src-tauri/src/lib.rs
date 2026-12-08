@@ -34,7 +34,9 @@ async fn run_script(source: String, input: RunInput) -> RunResult {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default();
+    // openwick://auth/callback brings the browser back into the app after signing in on a phone (Android may stop
+    // the app's loopback server while the browser is in front).
+    let builder = tauri::Builder::default().plugin(tauri_plugin_deep_link::init());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_opener::init());
     builder
