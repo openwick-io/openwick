@@ -15,4 +15,4 @@ Input: one GitHub issue labelled `ready`. Output: one PR.
 5. Open a PR: what was wrong, what you changed, how you verified it (paste test names), `Fixes #<n>`.
    Include a before/after screenshot for visual changes.
 
-Never: merge, touch CI/secrets/SECURITY.md/docs/agents, bundle unrelated changes, use the live network in tests.
+Never: merge, touch CI/secrets/`.github/SECURITY.md`/docs/agents, bundle unrelated changes, use the live network in tests.

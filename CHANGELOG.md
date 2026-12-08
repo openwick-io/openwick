@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to Openwick are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-08
+
+First release.
+
+### Added
+
+- Chart engine written from scratch on Canvas2D: candlesticks and other chart types, panes, scale modes, crosshair,
+  light and dark themes.
+- Live Binance market data (REST history and WebSocket updates), every timeframe from 1s to 1M, watchlist and PNG
+  snapshots. A labelled demo dataset works offline.
+- About 85 drawing tools in 13 groups, with per-drawing styling, magnet snapping, lock, hide and undo/redo.
+- Built-in indicators: SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV and volume.
+- Scripts and backtests: indicators and strategies in Starlark, run on your device (wasm engine in the browser,
+  native engine in the desktop app) with backtest stats and signals.
+- Marketplace as the main section of the library window: listings from openwick.io are visible to everyone, free ones
+  can be added to the chart, installed for offline use or opened in the Studio, paid ones open the website.
+- Community library of free scripts, loaded from the public CDN with SHA-256 verification and an offline snapshot.
+- Studio workspace shared with openwick.io (`@openwick/studio`): file tree, editor, run bar and preview chart.
+- Sign in with an Openwick account (browser redirect, device code or API token) to use what you bought.
+- Desktop app (Tauri 2) for Linux, macOS and Windows, and `scripts/install-linux.sh`.
+- Release workflow: a `v*` tag builds the installers into a draft GitHub Release.
+
+[Unreleased]: https://github.com/openwick-io/openwick/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/openwick-io/openwick/releases/tag/v0.1.0

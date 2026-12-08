@@ -145,7 +145,7 @@ fake IdP page ("Sign in as test-user"), no secrets, no network. The Playwright s
 Open the app with `?platform=http://localhost:4390` (remembered in local storage; also Settings → Advanced → Platform URL).
 Tests: `node --test e2e/mock-platform/tokens.test.mjs` (token logic, part of `pnpm test`) and `e2e/auth.spec.ts`.
 The mock adds `/__test/*` hooks (reset, expire-access, config, approve-device, state) that the real platform never has.
-The existing `?mockmarket=1` mode stays for UI-only work. Real-network tests are not allowed (CONTRIBUTING.md).
+The existing `?mockmarket=1` mode stays for UI-only work. Real-network tests are not allowed (.github/CONTRIBUTING.md).
 
 ## 8. Threat model (short)
 

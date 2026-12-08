@@ -78,6 +78,17 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
+      - name: Release notes from CHANGELOG.md
+        id: notes
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          {
+            echo 'body<<NOTES_EOF'
+            node scripts/release-notes.mjs "${{ github.ref_name }}"
+            echo 'NOTES_EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - uses: tauri-apps/tauri-action@v0
         id: tauri
         env:
@@ -89,7 +100,7 @@ jobs:
           # Without a tag (manual run) nothing is released; the files are kept as artifacts below.
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: ${{ github.ref_type == 'tag' && format('Openwick {0}', github.ref_name) || '' }}
-          releaseBody: 'Desktop installers for Linux, macOS and Windows. These builds are not code-signed yet: macOS and Windows may show a security warning on first start.'
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
 
