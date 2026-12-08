@@ -13,6 +13,7 @@
     "allow-keychain-set",
     "allow-keychain-delete",
     "allow-open-external",
-    "deep-link:default"
+    "deep-link:default",
+    "core:app:allow-exit"
   ]
 }

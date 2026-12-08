@@ -187,6 +187,8 @@ test.describe('phone layout', () => {
       await expect(page.getByTestId(`ph-page-${id}`)).toHaveCount(0);
       await expect(page.getByTestId('ph-page-menu')).toBeVisible();
     }
+    // The exit question is for the Android app only: a browser's back button never shows it.
+    await expect(page.getByTestId('exit-confirm')).toHaveCount(0);
     await page.getByTestId('ph-menu-settings').tap();
     await expect(page.getByRole('dialog')).toBeVisible();
   });
@@ -199,6 +201,33 @@ test.describe('phone layout', () => {
     await expect(page.getByTestId('ph-page-alerts')).toBeVisible();
     await page.getByTestId('ph-tab-chart').tap();
     await expect(page.getByTestId('ph-page-alerts')).toHaveCount(0);
+  });
+
+  test('the back button closes a dialog, like a sheet', async ({ page }) => {
+    await openPhone(page);
+    // From the chart: the create-alert dialog closes, the chart stays.
+    await page.getByRole('button', { name: 'Create alert' }).first().tap();
+    await expect(page.getByTestId('alert-dialog')).toBeVisible();
+    await page.goBack();
+    await expect(page.getByTestId('alert-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('ph-page-alerts')).toHaveCount(0);
+    // From the alerts page: back closes the dialog first, then the page.
+    await page.getByTestId('ph-tab-alerts').tap();
+    await expect(page.getByTestId('ph-page-alerts')).toBeVisible();
+    await page.getByRole('button', { name: 'Create alert' }).first().tap();
+    await expect(page.getByTestId('alert-dialog')).toBeVisible();
+    await page.goBack();
+    await expect(page.getByTestId('alert-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('ph-page-alerts')).toBeVisible();
+    await page.goBack();
+    await expect(page.getByTestId('ph-page-alerts')).toHaveCount(0);
+    // Closed with its own button, the dialog leaves no extra history behind: back still closes the next layer.
+    await page.getByTestId('ph-tab-menu').tap();
+    await page.getByRole('button', { name: 'Create alert' }).first().tap();
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).tap();
+    await expect(page.getByTestId('alert-dialog')).toHaveCount(0);
+    await page.goBack();
+    await expect(page.getByTestId('ph-page-menu')).toHaveCount(0);
   });
 
   test('marketplace opens a listing and back returns to the list', async ({ page }) => {

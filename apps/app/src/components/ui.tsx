@@ -1,5 +1,7 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Icon, type IconName } from './icons';
+import { useBackClose } from './phone/Sheet';
+import { isAndroidApp } from '../lib/androidBack';
 
 /** Call `onClose` on a pointerdown outside `ref` or on Escape while `active`. */
 export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => void, active = true) {
@@ -70,6 +72,7 @@ export function Modal({
   width = 440,
   footer,
   testId,
+  backClose = true,
 }: {
   title: ReactNode;
   onClose: () => void;
@@ -77,9 +80,17 @@ export function Modal({
   width?: number;
   footer?: ReactNode;
   testId?: string;
+  /** On a phone and in the Android app the back button closes the dialog, like a sheet. */
+  backClose?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, onClose);
+  const [onPhone] = useState(
+    () =>
+      isAndroidApp() ||
+      (typeof document !== 'undefined' && document.documentElement.dataset.form === 'phone'),
+  );
+  useBackClose(backClose && onPhone, onClose);
   useEffect(() => {
     const el = ref.current?.querySelector<HTMLElement>('input, select, button:not(.modal-close)');
     el?.focus();
