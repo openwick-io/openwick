@@ -110,13 +110,23 @@ interface PaneState {
 }
 
 type Drag =
-  | { kind: 'pan'; lastX: number; lastY: number; paneId: string }
+  /** `tap` (touch): what a tap without moving selects (a drawing id, or null to clear the selection). */
+  | { kind: 'pan'; lastX: number; lastY: number; paneId: string; tap?: string | null }
   | { kind: 'priceAxis'; paneId: string; lastY: number }
   | { kind: 'timeAxis'; lastX: number }
   | { kind: 'divider'; upper: string; lower: string; lastY: number }
-  | { kind: 'handle'; id: string; index: number; before: Drawing }
+  /** `rel` (touch): the point moves with the finger's offset, so the finger never covers it. */
+  | {
+      kind: 'handle';
+      id: string;
+      index: number;
+      before: Drawing;
+      rel?: { x0: number; y0: number; ox: number; oy: number };
+    }
   | { kind: 'move'; id: string; x0: number; y0: number; origPx: Pt[]; before: Drawing }
   | { kind: 'create'; x0: number; y0: number }
+  /** Touch, while drawing: the finger moves the floating point by its offset; a tap places a point. */
+  | { kind: 'createMove'; x0: number; y0: number; ox: number; oy: number; moved: boolean }
   /** Touch: the finger moves the crosshair (after a long press, or while a crosshair is shown). */
   | { kind: 'crosshair'; moved: boolean };
 
@@ -183,6 +193,10 @@ export class Chart {
   private touchStart: { x: number; y: number; t: number } | null = null;
   private lastTap: { x: number; y: number; t: number } | null = null;
   private panSamples: { x: number; t: number }[] = [];
+  /** The last gesture came from a finger (bigger handles, touch editing). */
+  private lastTouch = false;
+  /** Touch drawing: the floating point was dragged since the last placed point. */
+  private createDragged = false;
   private flingRaf = 0;
   private drawingColor = DEFAULT_DRAWING_COLOR;
 
@@ -222,6 +236,13 @@ export class Chart {
       onCancel: () => this.cancelGesture(),
       onLeave: () => {
         if (this.touchCrosshair === 'sticky') return; // stays until the next tap
+        const edit = this.touchEditPx();
+        if (edit && this.pointer) {
+          // touch drawing: the crosshair stays on the floating point between taps
+          this.pointer = { ...this.pointer, ...edit };
+          this.invalidate();
+          return;
+        }
         this.pointer = null;
         this.setHoveredMarker(null);
         this.emitCrosshair();
@@ -1021,9 +1042,13 @@ export class Chart {
     // --- crosshair
     let crosshair: Scene['crosshair'] = null;
     const p = this.pointer;
-    const dragging = this.drag && this.drag.kind !== 'pan' && this.drag.kind !== 'crosshair';
+    // Touch editing shows the crosshair on the point being moved (the finger is offset from it).
+    const touchEdit =
+      !!p?.touch && (this.drag?.kind === 'handle' || this.drag?.kind === 'createMove');
+    const dragging =
+      this.drag && this.drag.kind !== 'pan' && this.drag.kind !== 'crosshair' && !touchEdit;
     // On touch the crosshair only shows after a long press (or while drawing), never while panning.
-    const touchHidden = !!p?.touch && this.touchCrosshair === 'off' && !this.creating;
+    const touchHidden = !!p?.touch && this.touchCrosshair === 'off' && !this.creating && !touchEdit;
     if (p && !touchHidden && p.x >= 0 && p.x < plotW && p.y >= 0 && p.y < timeAxis.y && !dragging) {
       const pane = panes.find((q) => p.y >= q.rect.y && p.y < q.rect.y + q.rect.h);
       const tm = xScale.fromPx(p.x);
@@ -1034,7 +1059,7 @@ export class Chart {
         x,
         y: pane ? p.y : null,
         timeLabel: formatCrosshairTime(snapT, this.interval),
-        lines: !p.touch || this.drag !== null || this.touchCrosshair !== 'off',
+        lines: !p.touch || this.drag !== null || this.touchCrosshair !== 'off' || !!this.creating,
       };
       if (pane) {
         const v = pane.yScale.fromPx(p.y);
@@ -1067,10 +1092,23 @@ export class Chart {
     if (!this.drawingsHidden) {
       for (const d of this.drawings) {
         if (d.hidden) continue;
-        drawings.push(resolveDrawing(d, ctx, d.id === this.selectedId, d.id === this.hoveredId));
+        const g = resolveDrawing(d, ctx, d.id === this.selectedId, d.id === this.hoveredId);
+        if (this.lastTouch) {
+          g.touch = true;
+          if (this.drag?.kind === 'handle' && this.drag.id === d.id)
+            g.activeHandle = this.drag.index;
+        }
+        drawings.push(g);
       }
     }
-    if (this.creating) drawings.push(resolveDrawing(this.creating, ctx, true, false));
+    if (this.creating) {
+      const g = resolveDrawing(this.creating, ctx, true, false);
+      if (this.lastTouch) {
+        g.touch = true;
+        g.activeHandle = this.creating.points.length - 1;
+      }
+      drawings.push(g);
+    }
     if (this.measureDrawing) drawings.push(resolveDrawing(this.measureDrawing, ctx, false, false));
 
     // --- markers
@@ -1237,7 +1275,7 @@ export class Chart {
     return d.points[d.points.length - 2];
   }
 
-  private hitDrawing(p: Pt): { geom: DrawingGeom; hit: DrawingHit } | null {
+  private hitDrawing(p: Pt, touch = false): { geom: DrawingGeom; hit: DrawingHit } | null {
     const s = this.scene;
     if (!s || this.drawingsHidden) return null;
     // topmost first; the selected drawing's handles take priority
@@ -1246,12 +1284,12 @@ export class Chart {
     );
     const sel = list.find((g) => g.drawing.id === this.selectedId);
     if (sel) {
-      const hit = hitTestDrawing(sel, p, true);
+      const hit = hitTestDrawing(sel, p, true, touch);
       if (hit) return { geom: sel, hit };
     }
     for (let i = list.length - 1; i >= 0; i--) {
       const g = list[i] as DrawingGeom;
-      const hit = hitTestDrawing(g, p, false);
+      const hit = hitTestDrawing(g, p, false, touch);
       if (hit) return { geom: g, hit };
     }
     return null;
@@ -1274,7 +1312,31 @@ export class Chart {
     this.invalidate();
   }
 
+  /** An anchor in CSS px on the main pane. */
+  private anchorPx(a: Anchor): Pt | null {
+    const s = this.scene;
+    const pane = s?.panes[0];
+    return s && pane ? { x: s.xScale.toPx(a.time), y: pane.yScale.toPx(a.price) } : null;
+  }
+
+  /** Touch editing: where the point being moved or placed is (the crosshair goes there, not under the finger). */
+  private touchEditPx(): Pt | null {
+    if (!this.lastTouch) return null;
+    const dr = this.drag;
+    if (dr?.kind === 'handle' && dr.rel) {
+      const a = this.drawings.find((q) => q.id === dr.id)?.points[dr.index];
+      return a ? this.anchorPx(a) : null;
+    }
+    const d = this.creating;
+    if (d && toolDef(d.type).anchors !== 'free') {
+      const a = d.points[d.points.length - 1];
+      return a ? this.anchorPx(a) : null;
+    }
+    return null;
+  }
+
   private startCreate(type: DrawingType, p: PointerInfo, a: Anchor): void {
+    this.createDragged = false;
     const def = toolDef(type);
     const d: Drawing = {
       id: newDrawingId(),
@@ -1298,6 +1360,7 @@ export class Chart {
     const d = this.creating;
     if (!d) return;
     const def = toolDef(d.type);
+    this.createDragged = false;
     d.points[d.points.length - 1] = a;
     if (def.anchors === 'free') {
       this.finishCreate(d);
@@ -1368,6 +1431,7 @@ export class Chart {
       }
     }
     this.pointer = p;
+    this.lastTouch = p.touch;
     const s = this.scene;
     if (!s) return;
     this.measureDrawing = this.creating?.type === 'measure' ? this.measureDrawing : null;
@@ -1389,6 +1453,14 @@ export class Chart {
     const pane = this.paneAt(p.y);
     if (!pane) return;
 
+    // touch: the finger drags the floating point by its offset; placing happens on a tap (see onUp)
+    if (this.creating && p.touch && toolDef(this.creating.type).anchors !== 'free') {
+      const last = this.creating.points[this.creating.points.length - 1];
+      const o = (last && this.anchorPx(last)) ?? { x: p.x, y: p.y };
+      this.drag = { kind: 'createMove', x0: p.x, y0: p.y, ox: o.x, oy: o.y, moved: false };
+      this.invalidate();
+      return;
+    }
     // second click of a click-click drawing
     if (this.creating) {
       const a = this.anchorAt(p.x, p.y, this.magnetMode, this.constrainBase(p));
@@ -1396,7 +1468,10 @@ export class Chart {
       this.invalidate();
       return;
     }
-    if (pane.main && (isDrawingTool(this.tool) || (p.shift && !p.touch))) {
+    // Touch with a drawing tool on: touching an existing drawing selects or edits it instead of starting a new one.
+    const onDrawing =
+      p.touch && pane.main && isDrawingTool(this.tool) && !!this.hitDrawing(p, true);
+    if (pane.main && !onDrawing && (isDrawingTool(this.tool) || (p.shift && !p.touch))) {
       const a = this.anchorAt(p.x, p.y);
       if (a) {
         const type: DrawingType = isDrawingTool(this.tool) ? this.tool : 'measure';
@@ -1406,15 +1481,27 @@ export class Chart {
         return;
       }
     }
+    // Touch: a drawing has to be selected (tap) before it can be edited; until then the finger scrolls the chart.
+    let tap: string | null = null;
     if (pane.main) {
-      const hit = this.hitDrawing(p);
-      if (hit) {
+      const hit = this.hitDrawing(p, p.touch);
+      if (hit && p.touch && hit.geom.drawing.id !== this.selectedId) {
+        tap = hit.geom.drawing.id;
+      } else if (hit) {
         const d = hit.geom.drawing;
         this.select(d.id);
         if (!this.locked && !d.locked) {
-          if (hit.hit.kind === 'handle')
-            this.drag = { kind: 'handle', id: d.id, index: hit.hit.index, before: d };
-          else
+          if (hit.hit.kind === 'handle') {
+            const o = p.touch ? this.anchorPx(d.points[hit.hit.index] as Anchor) : null;
+            this.drag = {
+              kind: 'handle',
+              id: d.id,
+              index: hit.hit.index,
+              before: d,
+              ...(o ? { rel: { x0: p.x, y0: p.y, ox: o.x, oy: o.y } } : {}),
+            };
+            if (o) this.pointer = { ...p, ...o };
+          } else
             this.drag = {
               kind: 'move',
               id: d.id,
@@ -1431,8 +1518,14 @@ export class Chart {
         return;
       }
     }
-    this.select(null);
-    this.drag = { kind: 'pan', lastX: p.x, lastY: p.y, paneId: pane.id };
+    if (!p.touch) this.select(null);
+    this.drag = {
+      kind: 'pan',
+      lastX: p.x,
+      lastY: p.y,
+      paneId: pane.id,
+      ...(p.touch ? { tap } : {}),
+    };
     this.updateCursor('grabbing');
     if (p.touch) {
       // Hold still to turn the finger into a crosshair (like the native trading apps).
@@ -1488,7 +1581,7 @@ export class Chart {
     }
     this.pointer = p;
     const s = this.scene;
-    if (this.creating) {
+    if (this.creating && this.drag?.kind !== 'createMove') {
       const a = this.anchorAt(p.x, p.y, this.magnetMode, this.constrainBase(p));
       const d = this.creating;
       if (a && toolDef(d.type).anchors === 'free') {
@@ -1575,11 +1668,30 @@ export class Chart {
           const base = p.shift
             ? (d?.points[drag.index - 1] ?? d?.points[drag.index + 1])
             : undefined;
-          const a = this.anchorAt(p.x, p.y, this.magnetMode, base);
+          const r = drag.rel;
+          const a = r
+            ? this.anchorAt(r.ox + p.x - r.x0, r.oy + p.y - r.y0, this.magnetMode, base)
+            : this.anchorAt(p.x, p.y, this.magnetMode, base);
           if (d && a) {
             const pts = d.points.slice();
             pts[drag.index] = a;
             this.replaceDrawing({ ...d, points: pts });
+          }
+          break;
+        }
+        case 'createMove': {
+          const d = this.creating;
+          if (!d) break;
+          if (Math.hypot(p.x - drag.x0, p.y - drag.y0) > TAP_SLOP_PX) drag.moved = true;
+          if (!drag.moved) break;
+          const a = this.anchorAt(
+            drag.ox + p.x - drag.x0,
+            drag.oy + p.y - drag.y0,
+            this.magnetMode,
+          );
+          if (a) {
+            d.points[d.points.length - 1] = a;
+            this.createDragged = true;
           }
           break;
         }
@@ -1598,6 +1710,8 @@ export class Chart {
         case 'create':
           break;
       }
+      const edit = this.touchEditPx();
+      if (edit) this.pointer = { ...p, ...edit };
     } else {
       this.updateHover(p);
     }
@@ -1614,10 +1728,11 @@ export class Chart {
     const drag = this.drag;
     this.drag = null;
     this.clearLongPress();
+    let isTap = false;
     if (p.touch) {
       const start = this.touchStart;
       this.touchStart = null;
-      const isTap =
+      isTap =
         !!start &&
         Math.hypot(p.x - start.x, p.y - start.y) <= TAP_SLOP_PX &&
         performance.now() - start.t < 300;
@@ -1672,6 +1787,19 @@ export class Chart {
         }
         break;
       }
+      case 'createMove': {
+        const d = this.creating;
+        if (!d || drag.moved) break;
+        // A tap places the point: where the finger dragged it to, or (no drag since the last point) at the tap.
+        const last = d.points[d.points.length - 1];
+        const a =
+          this.createDragged && last ? { ...last } : this.anchorAt(p.x, p.y, this.magnetMode);
+        if (a) this.placePoint(a);
+        break;
+      }
+      case 'pan':
+        if (isTap && drag.tap !== undefined) this.select(drag.tap);
+        break;
       case 'handle':
       case 'move': {
         const d = this.drawings.find((q) => q.id === drag.id);
@@ -1686,6 +1814,8 @@ export class Chart {
         break;
     }
     this.updateHover(p);
+    const edit = this.touchEditPx();
+    if (edit) this.pointer = { ...p, ...edit };
     this.invalidate();
   }
 

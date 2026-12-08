@@ -689,15 +689,16 @@ export class Canvas2DRenderer implements Renderer {
     ctx.restore();
     ctx.font = `${t.fontSize}px ${t.fontFamily}`;
     if (active && d.type !== 'measure') {
-      for (const p of g.pts) {
+      g.pts.forEach((p, i) => {
+        const on = g.activeHandle === i;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = t.background;
+        ctx.arc(p.x, p.y, g.touch ? (on ? 7 : 6) : 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = on ? (g.selected ? t.selection : d.color) : t.background;
         ctx.fill();
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = g.selected ? t.selection : d.color;
         ctx.stroke();
-      }
+      });
     }
   }
 
