@@ -5,6 +5,8 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-08
+
 ### Added
 
 - Android: pressing back when there is nothing left to close asks "Do you really want to exit the app?" before the app
@@ -92,7 +94,8 @@ no API key are needed to chart, script and backtest.
 - Desktop app (Tauri 2) for Linux, macOS and Windows, and `scripts/install-linux.sh`.
 - Release workflow: a `v*` tag builds the installers into a draft GitHub Release.
 
-[Unreleased]: https://github.com/openwick-io/openwick/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/openwick-io/openwick/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/openwick-io/openwick/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/openwick-io/openwick/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/openwick-io/openwick/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/openwick-io/openwick/compare/v0.1.0...v0.2.0
