@@ -21,6 +21,7 @@ export function ExitConfirmDialog(p: { onCancel(): void; onExit(): void }) {
       }
     >
       <p>Do you really want to exit the app?</p>
+      <p className="muted">Press back again to exit.</p>
     </Modal>
   );
 }
