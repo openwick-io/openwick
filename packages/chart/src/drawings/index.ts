@@ -18,6 +18,10 @@ export interface DrawingGeom {
   axis: { y: number; text: string }[];
   selected: boolean;
   hovered: boolean;
+  /** Touch input: handles are drawn larger. */
+  touch?: boolean;
+  /** Index of the handle being dragged (drawn filled). */
+  activeHandle?: number;
 }
 
 function placeLabel(l: LabelShape, ctx: ResolveCtx): void {
@@ -102,6 +106,9 @@ export type DrawingHit = { kind: 'handle'; index: number } | { kind: 'body' };
 
 const HANDLE_R = 7;
 const LINE_TOL = 6;
+/** A fingertip is far less precise than a mouse. */
+const HANDLE_R_TOUCH = 22;
+const LINE_TOL_TOUCH = 14;
 
 function inPolygon(p: Pt, pts: Pt[]): boolean {
   let inside = false;
@@ -146,14 +153,28 @@ function hitShape(s: Shape, p: Pt, tol: number): boolean {
 }
 
 /** Hit-test one drawing at point p. Handles only count for the selected drawing. */
-export function hitTestDrawing(g: DrawingGeom, p: Pt, withHandles: boolean): DrawingHit | null {
+export function hitTestDrawing(
+  g: DrawingGeom,
+  p: Pt,
+  withHandles: boolean,
+  touch = false,
+): DrawingHit | null {
   if (withHandles) {
+    // the nearest handle wins, so two close handles stay reachable with a finger
+    let best = -1;
+    let bestD = touch ? HANDLE_R_TOUCH : HANDLE_R;
     for (let i = 0; i < g.pts.length; i++) {
       const h = g.pts[i] as Pt;
-      if (Math.hypot(h.x - p.x, h.y - p.y) <= HANDLE_R) return { kind: 'handle', index: i };
+      const dist = Math.hypot(h.x - p.x, h.y - p.y);
+      if (dist <= bestD) {
+        best = i;
+        bestD = dist;
+      }
     }
+    if (best >= 0) return { kind: 'handle', index: best };
   }
-  for (const s of g.shapes) if (hitShape(s, p, LINE_TOL)) return { kind: 'body' };
+  const tol = touch ? LINE_TOL_TOUCH : LINE_TOL;
+  for (const s of g.shapes) if (hitShape(s, p, tol)) return { kind: 'body' };
   return null;
 }
 
