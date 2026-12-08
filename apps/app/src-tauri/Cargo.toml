@@ -24,6 +24,7 @@ openwick-script = { path = "../../../openwick-engine/crates/openwick-script" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tauri-plugin-deep-link = "2"
 
 # OS keychain. Linux: Secret Service over libdbus (pure-Rust crypto, no libsecret/openssl needed).
 [target.'cfg(target_os = "linux")'.dependencies]
