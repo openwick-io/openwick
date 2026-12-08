@@ -9,6 +9,7 @@ All notable changes to Openwick are documented here. The format follows
 
 - Android: pressing back when there is nothing left to close asks "Do you really want to exit the app?" before the app
   closes; pressing back again closes it (#1).
+- Settings → About shows the installed version.
 
 ### Fixed
 

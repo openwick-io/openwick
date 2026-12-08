@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
 /** The phone layout: same app, touch shell (bottom tabs, sheets, full-screen pages). Runs in the `phone` project. */
@@ -191,6 +192,11 @@ test.describe('phone layout', () => {
     await expect(page.getByTestId('exit-confirm')).toHaveCount(0);
     await page.getByTestId('ph-menu-settings').tap();
     await expect(page.getByRole('dialog')).toBeVisible();
+    // Settings shows the installed version, so people can tell which build they run.
+    const { version } = JSON.parse(readFileSync('apps/app/package.json', 'utf8')) as {
+      version: string;
+    };
+    await expect(page.getByTestId('app-version')).toHaveText(`Version ${version}`);
   });
 
   test('watchlist and alerts tabs show their pages', async ({ page }) => {
