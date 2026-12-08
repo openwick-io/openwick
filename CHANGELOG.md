@@ -5,6 +5,8 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
 ### Added
 
 - A phone layout built for touch: bottom tabs (Watchlist, Chart, Marketplace, Alerts, Menu), bottom sheets for the
@@ -60,6 +62,7 @@ no API key are needed to chart, script and backtest.
 - Desktop app (Tauri 2) for Linux, macOS and Windows, and `scripts/install-linux.sh`.
 - Release workflow: a `v*` tag builds the installers into a draft GitHub Release.
 
-[Unreleased]: https://github.com/openwick-io/openwick/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/openwick-io/openwick/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/openwick-io/openwick/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/openwick-io/openwick/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/openwick-io/openwick/releases/tag/v0.1.0
