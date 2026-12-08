@@ -39,7 +39,7 @@ test('sign in with an email code, see the account and the public listings, sign 
   await page.keyboard.press('/');
   await expect(page.getByTestId('library-dialog')).toBeVisible();
   await page.getByTestId('library-tab-market').click();
-  await expect(page.getByText('The Marketplace needs an Openwick account.')).toHaveCount(0);
+  await expect(page.getByTestId('market-connect')).toHaveCount(0); // signed in: no connect hint
   await expect(page.getByTestId('lib-publish')).toHaveCount(0); // publishing is done on openwick.io, never in the app
 
   await page.keyboard.press('Escape');

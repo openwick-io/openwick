@@ -35,13 +35,16 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   long/flat model without fees. "Show on chart" draws the signals of the last run on the main chart. Not done:
   capital, fees, slippage and position sizing, optimisation and walk-forward (removed on purpose: the Studio is
   kept simple and the same on both sites), multi-symbol tests, autocomplete. Publishing is not done in the app: the Studio and My scripts only link to openwick.io, where listings are created.
-- **Marketplace in the Indicators window** (shown only when signed in / connected to Openwick): the listings of
-  openwick.io appear under the **Marketplace** section and in **Everything**, each with a Marketplace tag
-  (plus Paid / Closed where it applies). Detail: inputs, the author's test result and the code with a tab per
-  file. **Open in Studio** makes a local copy (any open-source listing, any number of files); **Add to chart**
-  puts a single-file one on the chart. Paid or closed-source listings are listed too, but only open openwick.io
-  in the browser. (Today the site only serves free open-source listings; the paid handling is ready for when
-  it serves more.) There is no separate Marketplace button.
+- **Marketplace** (the top-bar **Marketplace** button, `/`): the window opens on the Marketplace, the main thing of
+  the app, and shows the listings of openwick.io to everyone, signed in or not. Connecting to Openwick (a small
+  hint, never required) is only for using what you buy or subscribe to later.
+  Search, kind and sort (Newest, Most forked, Name) are done by the server, 24 at a time with "Show more". Each
+  row has a Marketplace tag, the creator, the author's test result in short, a sparkline and Paid / Closed with the
+  price where it applies. Detail: inputs, the author's test result and the code with a tab per file. **Add to
+  chart** (single file), **Install** (offline copy under Installed, with an **Update** badge when the listing has
+  a newer version) and **Open in Studio** (a local copy, any number of files). Paid and closed-source listings
+  only open openwick.io in the browser. Below, **On this device**: Everything, Built-in, Community, Installed and
+  My scripts. Today the site only serves free open-source listings.
 - **Local alerts** (device only, no server, run while the app is open): price crossing a level (up/down/either),
   entering/exiting a range, % move over N minutes, crossing a trend line / ray / horizontal line / fib level of a
   drawing (sloped lines projected to the current time), RSI above/below, EMA/SMA cross. Once / every time /

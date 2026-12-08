@@ -15,6 +15,7 @@ test('watchlist remove button does not cover the change %', async ({ page }) => 
 test('library, bottom tabs and editor are drivable by test id', async ({ page }) => {
   await openApp(page);
   await page.keyboard.press('/');
+  await page.getByTestId('library-tab-all').click(); // the window opens on the Marketplace
   await expect(page.getByTestId('library-dialog')).toBeVisible();
   await page.getByTestId('library-search').fill('EMA Cross');
   await page.locator('[data-testid^="library-item-"]').first().click();
@@ -35,6 +36,7 @@ test('library, bottom tabs and editor are drivable by test id', async ({ page })
 test('tab accessible name excludes the count badge', async ({ page }) => {
   await openApp(page);
   await page.keyboard.press('/');
+  await page.getByTestId('library-tab-all').click(); // the window opens on the Marketplace
   await page.getByTestId('library-search').fill('EMA Cross');
   await page.locator('[data-testid^="library-item-"]').first().click();
   await page.getByTestId('library-add').click();

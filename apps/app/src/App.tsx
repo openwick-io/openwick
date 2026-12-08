@@ -1065,6 +1065,7 @@ export function App() {
             browseUrl={browseUrl}
             loginUrl={loginUrl}
             siteUrl={siteUrl || platformUrl}
+            onConnect={() => setDialog({ kind: 'auth' })}
             onOpenInStudio={(l) => {
               if (!addProjectToStore(l.title, l.files)) {
                 toast({

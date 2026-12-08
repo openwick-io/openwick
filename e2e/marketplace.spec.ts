@@ -22,7 +22,12 @@ const summary = (slug: string, title: string, kind: 'indicator' | 'strategy') =>
 const LIST = [
   summary('rsi-1', 'Simple RSI', 'indicator'),
   summary('cross-1', 'Two file cross', 'strategy'),
-  { ...summary('pro-1', 'Pro Scalper', 'strategy'), price_cents: 1900, source_mode: 'closed' },
+  {
+    ...summary('pro-1', 'Pro Scalper', 'strategy'),
+    from_price_cents: 1900,
+    currency: 'USD',
+    source_mode: 'closed',
+  },
 ];
 const DETAIL: Record<string, unknown> = {
   'rsi-1': { ...LIST[0], files: { 'main.star': 'plot(rsi(close, 14))\n' } },
@@ -46,7 +51,10 @@ const DETAIL: Record<string, unknown> = {
   },
 };
 
+const asked: string[] = [];
+
 async function mockSite(page: Page) {
+  asked.length = 0;
   await page.route('https://openwick.io/api/v1/listings**', async (route) => {
     const url = new URL(route.request().url());
     const slug = url.pathname.split('/listings/')[1];
@@ -55,68 +63,146 @@ async function mockSite(page: Page) {
       const d = DETAIL[decodeURIComponent(slug)];
       return route.fulfill({ status: d ? 200 : 404, json: d ?? {}, headers });
     }
+    asked.push(url.search);
     const q = (url.searchParams.get('q') ?? '').toLowerCase();
     const kind = url.searchParams.get('kind');
-    const items = LIST.filter(
+    let items = LIST.filter(
       (l) => (!q || l.title.toLowerCase().includes(q)) && (!kind || l.kind === kind),
     );
-    return route.fulfill({ json: { items, total: items.length, next_cursor: null }, headers });
+    if (url.searchParams.get('sort') === 'name')
+      items = [...items].sort((a, b) => a.title.localeCompare(b.title));
+    // two pages when nothing is asked for: the second one answers "Show more"
+    const paged = !q && !kind && !url.searchParams.get('cursor');
+    const rest = !q && !kind && url.searchParams.get('cursor') === 'c2';
+    const out = paged ? items.slice(0, 2) : rest ? items.slice(2) : items;
+    return route.fulfill({
+      json: { items: out, total: items.length, next_cursor: paged ? 'c2' : null },
+      headers,
+    });
   });
 }
+
+test.describe.configure({ mode: 'serial' });
 
 const item = (page: Page, slug: string) => page.getByTestId(`library-item-ml:${slug}`);
 
 async function openMarket(page: Page) {
-  await page.getByRole('button', { name: 'Indicators' }).first().click();
+  await page.getByTestId('marketplace-open').click();
   await expect(page.getByTestId('library-dialog')).toBeVisible();
-  await page.getByTestId('library-tab-market').click();
 }
 
-test.describe('marketplace in the Indicators window', () => {
+test.describe('Marketplace in the app', () => {
   test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => {
       if (!window.sessionStorage.getItem('market-test-init')) {
         window.sessionStorage.setItem('market-test-init', '1');
         window.localStorage.removeItem('openwick.studio.v1');
+        window.localStorage.removeItem('openwick.scripts.v1');
       }
     });
     await mockSite(page);
   });
 
-  test('there is no separate Marketplace button, and nothing from the marketplace when signed out', async ({
+  test('the top bar says Marketplace, it is the first section and shows listings without an account', async ({
     page,
   }) => {
     await openApp(page, { symbol: 'BTCUSDT', tf: '1h' });
-    await expect(page.getByTestId('marketplace-open')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Indicators' }).first().click();
-    await expect(page.getByTestId('library-dialog')).toBeVisible();
-    await expect(page.getByTestId('marketplace-tag')).toHaveCount(0);
-    await page.getByTestId('library-tab-market').click();
-    await expect(page.getByText('The Marketplace needs an Openwick account.')).toBeVisible();
+    await expect(page.getByTestId('marketplace-open')).toContainText('Marketplace');
+    await openMarket(page);
+    await expect(page.locator('.lib-nav button').first()).toContainText('Marketplace');
+    await expect(page.locator('.lib-nav button').first()).toHaveClass(/active/);
+    await expect(item(page, 'rsi-1').getByTestId('marketplace-tag')).toBeVisible();
+    expect(asked.length).toBeGreaterThan(0); // signed out, and the listings still load
+    // signing in is only offered, for what you buy later
+    await page.getByTestId('market-connect').click();
+    await expect(page.getByTestId('auth-dialog')).toBeVisible();
   });
 
-  test.describe('signed in', () => {
+  test('signed in, the connect hint is gone', async ({ page }) => {
+    await page.goto('/?demo=1&mockmarket=1&symbol=BTCUSDT&tf=1h');
+    await expect(page.getByTestId('drawbar')).toBeVisible();
+    await openMarket(page);
+    await expect(item(page, 'rsi-1')).toBeVisible();
+    await expect(page.getByTestId('market-connect')).toHaveCount(0);
+  });
+
+  test.describe('browsing', () => {
     test.beforeEach(async ({ page }) => {
-      await page.goto('/?demo=1&mockmarket=1&symbol=BTCUSDT&tf=1h');
-      await expect(page.getByTestId('drawbar')).toBeVisible();
+      await openApp(page, { symbol: 'BTCUSDT', tf: '1h' });
       await openMarket(page);
     });
 
-    test('listings carry a Marketplace tag and can be searched', async ({ page }) => {
-      await expect(item(page, 'rsi-1')).toBeVisible();
+    test('opens on the Marketplace: tagged listings, pages, search and kind go to the server', async ({
+      page,
+    }) => {
       await expect(item(page, 'rsi-1').getByTestId('marketplace-tag')).toBeVisible();
-      await page
-        .getByPlaceholder(/search/i)
-        .first()
-        .fill('simple');
+      await expect(item(page, 'cross-1')).toBeVisible();
+      await expect(item(page, 'pro-1')).toHaveCount(0); // second page
+      await page.getByTestId('market-more').click();
+      await expect(item(page, 'pro-1')).toBeVisible();
+      await page.getByTestId('library-search').fill('simple');
       await expect(item(page, 'cross-1')).toHaveCount(0);
       await expect(item(page, 'rsi-1')).toBeVisible();
+      expect(asked.some((q) => q.includes('q=simple'))).toBe(true);
+      await page.getByTestId('library-search').fill('');
+      await page
+        .getByTestId('library-dialog')
+        .getByRole('button', { name: 'Strategies', exact: true })
+        .click();
+      await expect.poll(() => asked.some((q) => q.includes('kind=strategy'))).toBe(true);
+      await page.getByTestId('market-sort').selectOption('name');
+      await expect.poll(() => asked.some((q) => q.includes('sort=name'))).toBe(true);
     });
 
-    test('a single-file indicator can be put on the chart', async ({ page }) => {
+    test('Everything on this device does not include marketplace listings', async ({ page }) => {
+      await page.getByTestId('library-tab-all').click();
+      await expect(page.getByTestId('marketplace-tag')).toHaveCount(0);
+    });
+
+    test('a single-file indicator: add to chart, install for offline use, uninstall', async ({
+      page,
+    }) => {
       await item(page, 'rsi-1').click();
+      await page.getByTestId('market-install').click();
+      await expect(page.getByRole('button', { name: 'Installed ✓' })).toBeVisible();
+      await page.getByTestId('library-tab-installed').click();
+      await expect(page.getByText('Simple RSI').first()).toBeVisible();
+      await page.getByTestId('library-tab-market').click();
+      await item(page, 'rsi-1').click();
+      await page.getByRole('button', { name: 'Uninstall' }).click();
+      await expect(page.getByTestId('market-install')).toBeVisible();
       await page.getByTestId('market-add-chart').click();
       await expect(page.getByText('Simple RSI added')).toBeVisible();
+    });
+
+    test('an installed copy older than the listing shows an Update', async ({ page }) => {
+      await page.evaluate(() =>
+        localStorage.setItem(
+          'openwick.scripts.v1',
+          JSON.stringify({
+            installed: {
+              'market:rsi-1': {
+                id: 'market:rsi-1',
+                name: 'Simple RSI',
+                kind: 'indicator',
+                category: 'rsi',
+                version: '1',
+                author: 'Ada',
+                license: 'MIT',
+                description: '',
+                sha256: '',
+                source: 'plot(close)',
+                params: [],
+                installedAt: 1,
+              },
+            },
+            mine: [],
+          }),
+        ),
+      );
+      await page.reload();
+      await openMarket(page);
+      await expect(item(page, 'rsi-1').getByText('Update')).toBeVisible();
     });
 
     test('a multi-file listing shows file tabs and opens in the Studio as a local copy', async ({
@@ -133,14 +219,18 @@ test.describe('marketplace in the Indicators window', () => {
       await expect(page.getByLabel('Source of main.star')).toHaveValue(/signal\("buy"/);
     });
 
-    test('a paid listing is tagged and only opens openwick.io in the browser', async ({ page }) => {
-      await expect(item(page, 'pro-1').getByText('Paid')).toBeVisible();
+    test('a paid listing shows its price and only opens openwick.io in the browser', async ({
+      page,
+    }) => {
+      await page.getByTestId('market-more').click();
+      await expect(item(page, 'pro-1').getByText('$19')).toBeVisible();
       await item(page, 'pro-1').click();
       const link = page.getByTestId('market-open-web');
       await expect(link).toHaveAttribute('href', 'https://openwick.io/s/pro-1');
       await expect(link).toHaveAttribute('target', '_blank');
       await expect(page.getByTestId('market-open-studio')).toHaveCount(0);
       await expect(page.getByTestId('market-add-chart')).toHaveCount(0);
+      await expect(page.getByTestId('market-install')).toHaveCount(0);
     });
   });
 });

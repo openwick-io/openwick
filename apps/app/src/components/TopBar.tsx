@@ -351,9 +351,15 @@ export function TopBar(p: TopBarProps) {
       />
       <span className="sep" />
       <ChartTypeMenu value={p.chartType} onChange={p.onChartType} />
-      <button type="button" className="text-btn" onClick={p.onIndicators} data-tip="Indicators (/)">
+      <button
+        type="button"
+        className="text-btn"
+        onClick={p.onIndicators}
+        data-tip="Marketplace, indicators and strategies (/)"
+        data-testid="marketplace-open"
+      >
         <Icon name="indicators" />
-        <span>Indicators</span>
+        <span>Marketplace</span>
       </button>
       {p.onStudio && (
         <button
