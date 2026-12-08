@@ -31,6 +31,7 @@ import {
   useMarketBrowse,
 } from './MarketListing';
 import { Modal } from './ui';
+import { useBackClose } from './phone/Sheet';
 
 export type LibraryTab = 'all' | 'builtin' | 'community' | 'installed' | 'mine' | 'market';
 
@@ -55,7 +56,8 @@ export interface LibraryProps {
   onConnect(): void;
   /** openwick.io, for the public listings shown (signed in only) under Marketplace. */
   siteUrl: string;
-  onOpenInStudio(listing: { title: string; files: Record<string, string> }): void;
+  /** Leave out where there is no Studio (phones). */
+  onOpenInStudio?(listing: { title: string; files: Record<string, string> }): void;
   initialTab?: LibraryTab;
   onAddBuiltin(id: IndicatorId): void;
   onAddScript(spec: AddScriptSpec): void;
@@ -480,6 +482,12 @@ export function LibraryDialog(props: LibraryProps) {
   const [sort, setSort] = useState<'name' | 'category'>('name');
   const [marketSort, setMarketSort] = useState<ListingSort>('newest');
   const [sel, setSel] = useState(0);
+  // Phones show the list and the details one after the other (the desktop shows both side by side).
+  const [detailOpen, setDetailOpen] = useState(false);
+  const phone =
+    typeof document !== 'undefined' && document.documentElement.dataset.form === 'phone';
+  useBackClose(phone && detailOpen, () => setDetailOpen(false));
+  useEffect(() => setDetailOpen(false), [tab]);
   const listRef = useRef<HTMLUListElement>(null);
   const catalogue = state.status === 'ready' ? state.catalogue : null;
   const dq = useDebounced(q.trim(), 250);
@@ -742,7 +750,7 @@ export function LibraryDialog(props: LibraryProps) {
           ))}
         </div>
       </div>
-      <div className="lib-layout" onKeyDown={onKeyDown}>
+      <div className={`lib-layout${detailOpen ? ' detail-open' : ''}`} onKeyDown={onKeyDown}>
         <nav className="lib-nav" aria-label="Library sections">
           {NAV.map((n) => (
             <Fragment key={n.id}>
@@ -780,7 +788,10 @@ export function LibraryDialog(props: LibraryProps) {
                 <button
                   type="button"
                   tabIndex={-1}
-                  onClick={() => setSel(i)}
+                  onClick={() => {
+                    setSel(i);
+                    setDetailOpen(true);
+                  }}
                   onDoubleClick={() => void addSelected()}
                 >
                   <span className="lib-row-main">
@@ -875,13 +886,23 @@ export function LibraryDialog(props: LibraryProps) {
             )}
         </ul>
         {selected ? (
-          <Detail
-            row={selected}
-            catalogue={catalogue}
-            marketEnabled={props.marketEnabled}
-            browseUrl={props.browseUrl}
-            props={props}
-          />
+          <div className="lib-detail-wrap">
+            <button
+              type="button"
+              className="lib-back btn small"
+              onClick={() => setDetailOpen(false)}
+              data-testid="library-back"
+            >
+              <Icon name="chevronRight" size={16} className="flip" /> All results
+            </button>
+            <Detail
+              row={selected}
+              catalogue={catalogue}
+              marketEnabled={props.marketEnabled}
+              browseUrl={props.browseUrl}
+              props={props}
+            />
+          </div>
         ) : (
           <div className="lib-detail empty-detail">
             <p className="empty">Pick something to see details.</p>

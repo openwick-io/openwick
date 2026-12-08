@@ -216,6 +216,15 @@ export function SymbolSearch({
             onDrop={onDrop}
           >
             <div className="search-field">
+              {/* phones show the search full screen: a back arrow closes it */}
+              <button
+                type="button"
+                className="symbol-pop-close icon-btn"
+                aria-label="Close search"
+                onClick={() => setOpen(false)}
+              >
+                <Icon name="close" size={18} />
+              </button>
               <Icon name="search" size={16} />
               <input
                 autoFocus

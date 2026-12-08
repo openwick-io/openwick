@@ -85,6 +85,23 @@ New sources (other exchanges, user API keys, custom endpoints) are new `DataProv
 implementations plus an entry in `SOURCES` and the routers; the UI does not change. The demo fallback is explicit (user clicks "Use demo
 data") and always labelled synthetic, so it is never mistaken for market data.
 
+### Desktop and phone layout
+
+One app, one state, two shells. `useFormFactor()` (`lib/formFactor.ts`) picks `desktop` or `phone` from a media
+query (narrow screens, or a short touch screen in landscape) and follows rotation; `?ui=phone|desktop|auto` forces a
+layout for the session. `App.tsx` builds the chart grid, panels and dialogs once and hands them either to the desktop
+toolbar/sidebar layout or to `components/phone/PhoneShell.tsx`:
+
+- bottom tabs: Watchlist, Chart, Marketplace, Alerts, Menu; every sidebar and bottom panel is a full-screen page;
+- interval, chart type and drawing tools are bottom sheets (`phone/Sheet.tsx`); dialogs become sheets through
+  `[data-form='phone']` CSS (`phone/phone.css`), the Marketplace is full screen with a list/detail flow;
+- the Android back button and the browser back gesture close the innermost sheet or page (`useBackClose`, one guard
+  history entry while anything is open);
+- the chart engine handles touch itself: pinch zoom, pan with momentum, long press for a crosshair that stays until
+  the next tap, double tap to fit, tap-to-place drawing points.
+
+The Studio is desktop only. Nothing else is left out on a phone.
+
 ## Scripts (Indicators & Strategies library)
 
 `apps/app/src/scripts/` holds the library plumbing, none of it engine-specific except `runtime.ts`:

@@ -697,6 +697,17 @@ button.link {
   width: 420px;
   padding: 10px;
 }
+/* shown only in the phone layout (components/phone/phone.css) */
+.symbol-pop-close,
+.lib-back {
+  display: none;
+}
+.lib-detail-wrap {
+  display: contents;
+}
+.flip {
+  transform: rotate(180deg);
+}
 .search-field {
   display: flex;
   align-items: center;
@@ -1841,10 +1852,8 @@ code {
 .tb-extra {
   display: contents;
 }
+/* the desktop layout forced onto a phone (?ui=desktop): a compact toolbar */
 @media (max-width: 560px) {
-  .drawbar {
-    display: none;
-  }
   .topbar .sep,
   .topbar .tb-extra,
   .topbar .text-btn span {

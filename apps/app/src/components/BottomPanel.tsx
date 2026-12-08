@@ -115,58 +115,7 @@ export function BottomPanel(p: {
       {p.open && (
         <div className="bp-body">
           {p.tab === 'signals' ? (
-            p.signals.length ? (
-              <table className="log">
-                <thead>
-                  <tr>
-                    <th>Bar time (UTC)</th>
-                    <th>Strategy</th>
-                    <th>Symbol</th>
-                    <th>TF</th>
-                    <th>Side</th>
-                    <th className="num">Price</th>
-                    <th className="num">Stop</th>
-                    <th className="num">Target</th>
-                    <th>Note</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {p.signals.map((s) => {
-                    const prec = pricePrecision(s.price);
-                    return (
-                      <tr key={s.id} onClick={() => p.onSymbol(s.symbol)}>
-                        <td className="num">{fmtTime(s.bar_time)}</td>
-                        <td>{s.listing_title}</td>
-                        <td>
-                          <b>{s.symbol}</b>
-                        </td>
-                        <td>{s.interval}</td>
-                        <td>
-                          <span className={`side-chip ${sideClass(s.side)}`}>{s.side}</span>
-                        </td>
-                        <td className="num">{formatValue(s.price, prec)}</td>
-                        <td className="num">
-                          {s.stop_loss != null ? formatValue(s.stop_loss, prec) : '—'}
-                        </td>
-                        <td className="num">
-                          {s.take_profit != null ? formatValue(s.take_profit, prec) : '—'}
-                        </td>
-                        <td className="muted">{s.note}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            ) : (
-              <div className="bp-empty">
-                <Icon name="bell" size={22} />
-                <p>
-                  {p.connected
-                    ? 'No signals yet. New signals from your subscribed strategies appear here live.'
-                    : 'Connect the marketplace to log live strategy signals here. Optional — charting works without it.'}
-                </p>
-              </div>
-            )
+            <SignalsLog signals={p.signals} connected={p.connected} onSymbol={p.onSymbol} />
           ) : p.tab === 'strategy' ? (
             p.strategyView
           ) : (
@@ -175,5 +124,63 @@ export function BottomPanel(p: {
         </div>
       )}
     </section>
+  );
+}
+
+/** Live strategy signals from the marketplace, newest first. */
+export function SignalsLog(p: {
+  signals: SignalEvent[];
+  connected: boolean;
+  onSymbol(s: string): void;
+}) {
+  return p.signals.length ? (
+    <table className="log">
+      <thead>
+        <tr>
+          <th>Bar time (UTC)</th>
+          <th>Strategy</th>
+          <th>Symbol</th>
+          <th>TF</th>
+          <th>Side</th>
+          <th className="num">Price</th>
+          <th className="num">Stop</th>
+          <th className="num">Target</th>
+          <th>Note</th>
+        </tr>
+      </thead>
+      <tbody>
+        {p.signals.map((s) => {
+          const prec = pricePrecision(s.price);
+          return (
+            <tr key={s.id} onClick={() => p.onSymbol(s.symbol)}>
+              <td className="num">{fmtTime(s.bar_time)}</td>
+              <td>{s.listing_title}</td>
+              <td>
+                <b>{s.symbol}</b>
+              </td>
+              <td>{s.interval}</td>
+              <td>
+                <span className={`side-chip ${sideClass(s.side)}`}>{s.side}</span>
+              </td>
+              <td className="num">{formatValue(s.price, prec)}</td>
+              <td className="num">{s.stop_loss != null ? formatValue(s.stop_loss, prec) : '—'}</td>
+              <td className="num">
+                {s.take_profit != null ? formatValue(s.take_profit, prec) : '—'}
+              </td>
+              <td className="muted">{s.note}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  ) : (
+    <div className="bp-empty">
+      <Icon name="bell" size={22} />
+      <p>
+        {p.connected
+          ? 'No signals yet. New signals from your subscribed strategies appear here live.'
+          : 'Connect the marketplace to log live strategy signals here. Optional — charting works without it.'}
+      </p>
+    </div>
   );
 }

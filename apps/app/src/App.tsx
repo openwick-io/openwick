@@ -14,7 +14,9 @@ import { AlertsPanel } from './components/AlertsPanel';
 import { isAlertableDrawing } from './alerts/evaluate';
 import { alertStore } from './alerts/store';
 import { useAlerts } from './alerts/useAlerts';
-import { BottomPanel } from './components/BottomPanel';
+import { BottomPanel, SignalsLog } from './components/BottomPanel';
+import { PhoneShell } from './components/phone/PhoneShell';
+import { useFormFactor } from './lib/formFactor';
 import { ChartCell } from './components/ChartCell';
 import {
   ScriptSettingsDialog,
@@ -87,6 +89,7 @@ import {
   sanitizeWorkspace,
   type CellConfig,
   type ScriptStudyConfig,
+  type SidebarTab,
   type StudyConfig,
   type Workspace,
 } from './state/workspace';
@@ -124,6 +127,9 @@ function boot() {
 
 export function App() {
   const init = useMemo(boot, []);
+  // Same state and views on every device; phones get the touch shell (components/phone).
+  const form = useFormFactor();
+  const phone = form === 'phone';
   const [ws, setWs] = useState<Workspace>(init.ws);
   const update = useCallback((patch: Partial<Workspace>) => setWs((w) => applyPatch(w, patch)), []);
   useEffect(() => writeJson(WORKSPACE_KEY, ws), [ws]);
@@ -793,8 +799,8 @@ export function App() {
   const studyDialog =
     dialog?.kind === 'study' ? ws.studies.find((s) => s.id === dialog.id) : undefined;
 
-  const sidebar = (() => {
-    switch (ws.sidebarTab) {
+  const panelView = (tab: SidebarTab | null) => {
+    switch (tab) {
       case 'watchlist':
         return (
           <Watchlist
@@ -870,61 +876,135 @@ export function App() {
       default:
         return null;
     }
-  })();
+  };
+  const sidebar = phone ? null : panelView(ws.sidebarTab);
+
+  const drawingSettings = selectedDrawing && !ws.drawingsLocked && (
+    <DrawingSettings
+      drawing={selectedDrawing}
+      chart={chart}
+      dp={dp}
+      onChange={(patch) => chart?.updateDrawing(selectedDrawing.id, patch)}
+      onEditText={() =>
+        setDialog({
+          kind: 'text',
+          id: selectedDrawing.id,
+          text: selectedDrawing.text ?? '',
+        })
+      }
+      onDelete={() => chart?.removeDrawing(selectedDrawing.id)}
+      onAlert={
+        isAlertableDrawing(selectedDrawing.type)
+          ? () => setDialog({ kind: 'alert', drawingId: selectedDrawing.id })
+          : undefined
+      }
+    />
+  );
+
+  const chartGrid = (
+    <>
+      <DrawingOverlay
+        chart={chart}
+        dp={dp}
+        drawings={drawings}
+        onTool={setTool}
+        onEditText={(id) =>
+          setDialog({ kind: 'text', id, text: drawings.find((x) => x.id === id)?.text ?? '' })
+        }
+      />
+      <LayoutGrid
+        layoutId={ws.layoutId}
+        splits={ws.splits}
+        onSplits={(sp) => setWs((w) => setSplits(w, sp))}
+        render={(i) => {
+          const c = cells[i] as Cell;
+          const cf = ws.cells[i] as CellConfig;
+          const isFocus = i === ws.focused;
+          return (
+            <ChartCell
+              cell={c}
+              symbol={cf.symbol}
+              tfLabel={TF_LABEL[cf.timeframe]}
+              showVolume={ws.showVolume}
+              focused={isFocus}
+              multi={ws.layoutId !== '1'}
+              legendStudies={isFocus ? allStudies : c.studies}
+              syncCrosshair={ws.sync.crosshair}
+              onFocus={() => {
+                leaderRef.current = i;
+                setWs((w) => focusCell(w, i));
+              }}
+              onHover={() => {
+                leaderRef.current = i;
+              }}
+              onToggle={toggleStudy}
+              onSettings={studySettings}
+              onRemove={removeStudy}
+              onUseDemo={() => setForceDemo(true)}
+            />
+          );
+        }}
+      />
+    </>
+  );
+
+  const strategyView = (
+    <StrategyPanel entries={strategyEntries} tfLabel={TF_LABEL[ws.timeframe]} symbol={ws.symbol} />
+  );
+  const editorView = (
+    <Suspense fallback={<div className="bp-empty">Loading the editor…</div>}>
+      <EditorPanel
+        draft={draft}
+        mine={scriptsState.mine}
+        onChart={ws.scripts.some((s) => s.scriptId === `my:${draft.id}`)}
+        onChartRun={
+          scriptRun.runs[ws.scripts.find((s) => s.scriptId === `my:${draft.id}`)?.id ?? '']
+        }
+        onChange={patchDraft}
+        onRun={runDraft}
+        onSave={saveDraft}
+        onNew={newDraft}
+        onOpen={openMine}
+      />
+    </Suspense>
+  );
+  const layoutMenu = (
+    <LayoutMenu
+      layoutId={ws.layoutId}
+      sync={ws.sync}
+      presets={ws.presets}
+      onLayout={(id) => setWs((w) => setLayoutId(w, id))}
+      onSync={(sp) => setWs((w) => setSync(w, sp))}
+      onSave={(name) => setWs((w) => savePreset(w, name))}
+      onLoad={(id) => setWs((w) => loadPreset(w, id))}
+      onRename={(id, name) => setWs((w) => renamePreset(w, id, name))}
+      onDelete={(id) => setWs((w) => deletePreset(w, id))}
+    />
+  );
+  const live = ready && !fc.replay.active ? data.live : 'offline';
 
   return (
-    <div className="app">
-      <TopBar
-        symbol={ws.symbol}
-        timeframe={ws.timeframe}
-        favourites={ws.favouriteTimeframes}
-        chartType={ws.chartType}
-        canUndo={history.current.canUndo}
-        canRedo={history.current.canRedo}
-        fullscreen={fullscreen}
-        market={market.state}
-        marketMode={client?.mode ?? null}
-        loginUrl={loginUrl}
-        siteUrl={siteUrl}
-        live={ready && !fc.replay.active ? data.live : 'offline'}
-        supportedTimeframes={timeframesFor(ws.symbol)}
-        watchlist={ws.watchlist}
-        onToggleWatch={toggleWatch}
-        onExportCsv={exportCsv}
-        tools={
-          <>
-            <LayoutMenu
-              layoutId={ws.layoutId}
-              sync={ws.sync}
-              presets={ws.presets}
-              onLayout={(id) => setWs((w) => setLayoutId(w, id))}
-              onSync={(sp) => setWs((w) => setSync(w, sp))}
-              onSave={(name) => setWs((w) => savePreset(w, name))}
-              onLoad={(id) => setWs((w) => loadPreset(w, id))}
-              onRename={(id, name) => setWs((w) => renamePreset(w, id, name))}
-              onDelete={(id) => setWs((w) => deletePreset(w, id))}
-            />
-            <ReplayButton cell={fc} />
-          </>
-        }
-        onSymbol={setSymbol}
-        onTimeframe={(timeframe) => update({ timeframe })}
-        onFavourites={(favouriteTimeframes) => update({ favouriteTimeframes })}
-        onChartType={(chartType) => update({ chartType })}
-        onIndicators={() => setDialog({ kind: 'indicators' })}
-        onAlert={() => setDialog({ kind: 'alert' })}
-        onUndo={undo}
-        onRedo={redo}
-        onScreenshot={screenshot}
-        onFullscreen={toggleFullscreen}
-        onSettings={() => setDialog({ kind: 'settings' })}
-        studio={studioOpen}
-        onStudio={() => setStudioOpen((o) => !o)}
-        onConnect={() => setDialog({ kind: 'auth' })}
-        onDisconnect={disconnect}
-      />
-      <div className="workspace">
-        <DrawingToolbar
+    <div className={`app${phone ? ' app-phone' : ''}`}>
+      {phone ? (
+        <PhoneShell
+          symbol={ws.symbol}
+          timeframe={ws.timeframe}
+          favourites={ws.favouriteTimeframes}
+          supportedTimeframes={timeframesFor(ws.symbol)}
+          chartType={ws.chartType}
+          live={live}
+          watchlist={ws.watchlist}
+          onToggleWatch={toggleWatch}
+          onSymbol={setSymbol}
+          onTimeframe={(timeframe) => update({ timeframe })}
+          onFavourites={(favouriteTimeframes) => update({ favouriteTimeframes })}
+          onChartType={(chartType) => update({ chartType })}
+          onIndicators={() => setDialog({ kind: 'indicators' })}
+          onAlert={() => setDialog({ kind: 'alert' })}
+          canUndo={history.current.canUndo}
+          canRedo={history.current.canRedo}
+          onUndo={undo}
+          onRedo={redo}
           tool={tool}
           dp={dp}
           stay={ws.stayInDrawing}
@@ -935,125 +1015,130 @@ export function App() {
           onLock={() => update({ drawingsLocked: !ws.drawingsLocked })}
           onHide={() => update({ drawingsHidden: !ws.drawingsHidden })}
           onDeleteAll={() => chart?.removeAllDrawings()}
-        />
-        <div className="center">
-          {selectedDrawing && !ws.drawingsLocked && (
-            <DrawingSettings
-              drawing={selectedDrawing}
-              chart={chart}
-              dp={dp}
-              onChange={(patch) => chart?.updateDrawing(selectedDrawing.id, patch)}
-              onEditText={() =>
-                setDialog({
-                  kind: 'text',
-                  id: selectedDrawing.id,
-                  text: selectedDrawing.text ?? '',
-                })
-              }
-              onDelete={() => chart?.removeDrawing(selectedDrawing.id)}
-              onAlert={
-                isAlertableDrawing(selectedDrawing.type)
-                  ? () => setDialog({ kind: 'alert', drawingId: selectedDrawing.id })
-                  : undefined
-              }
+          chart={chartGrid}
+          drawingSettings={drawingSettings}
+          replayBar={<ReplayBar cell={fc} />}
+          watchlistView={panelView('watchlist')}
+          alertsView={panelView('alerts')}
+          signalsView={panelView('signals')}
+          signalsLogView={
+            <SignalsLog
+              signals={market.recent}
+              connected={market.state.status === 'ready'}
+              onSymbol={setSymbol}
             />
-          )}
-          <DrawingOverlay
-            chart={chart}
-            dp={dp}
-            drawings={drawings}
-            onTool={setTool}
-            onEditText={(id) =>
-              setDialog({ kind: 'text', id, text: drawings.find((x) => x.id === id)?.text ?? '' })
-            }
-          />
-          <LayoutGrid
-            layoutId={ws.layoutId}
-            splits={ws.splits}
-            onSplits={(sp) => setWs((w) => setSplits(w, sp))}
-            render={(i) => {
-              const c = cells[i] as Cell;
-              const cf = ws.cells[i] as CellConfig;
-              const isFocus = i === ws.focused;
-              return (
-                <ChartCell
-                  cell={c}
-                  symbol={cf.symbol}
-                  tfLabel={TF_LABEL[cf.timeframe]}
-                  showVolume={ws.showVolume}
-                  focused={isFocus}
-                  multi={ws.layoutId !== '1'}
-                  legendStudies={isFocus ? allStudies : c.studies}
-                  syncCrosshair={ws.sync.crosshair}
-                  onFocus={() => {
-                    leaderRef.current = i;
-                    setWs((w) => focusCell(w, i));
-                  }}
-                  onHover={() => {
-                    leaderRef.current = i;
-                  }}
-                  onToggle={toggleStudy}
-                  onSettings={studySettings}
-                  onRemove={removeStudy}
-                  onUseDemo={() => setForceDemo(true)}
-                />
-              );
-            }}
-          />
-          <ReplayBar cell={fc} />
-          <BottomPanel
-            open={ws.bottomOpen}
-            tab={ws.bottomTab}
-            strategyCount={strategyEntries.length}
-            strategyView={
-              <StrategyPanel
-                entries={strategyEntries}
-                tfLabel={TF_LABEL[ws.timeframe]}
-                symbol={ws.symbol}
-              />
-            }
-            editorView={
-              <Suspense fallback={<div className="bp-empty">Loading the editor…</div>}>
-                <EditorPanel
-                  draft={draft}
-                  mine={scriptsState.mine}
-                  onChart={ws.scripts.some((s) => s.scriptId === `my:${draft.id}`)}
-                  onChartRun={
-                    scriptRun.runs[
-                      ws.scripts.find((s) => s.scriptId === `my:${draft.id}`)?.id ?? ''
-                    ]
-                  }
-                  onChange={patchDraft}
-                  onRun={runDraft}
-                  onSave={saveDraft}
-                  onNew={newDraft}
-                  onOpen={openMine}
-                />
-              </Suspense>
-            }
-            signals={market.recent}
-            connected={market.state.status === 'ready'}
-            scaleMode={ws.scaleMode}
-            autoScale={autoScale}
-            onTab={(bottomTab) => update({ bottomTab })}
-            onToggle={() => update({ bottomOpen: !ws.bottomOpen })}
-            onScaleMode={(scaleMode) => update({ scaleMode })}
-            onAuto={() => chart?.setAutoScale(true)}
-            onSymbol={setSymbol}
-          />
-        </div>
-        {sidebar && <aside className="sidebar">{sidebar}</aside>}
-        <SidebarTabs
-          tab={ws.sidebarTab}
-          signalBadge={unseen}
+          }
+          strategyView={strategyView}
+          editorView={editorView}
+          objectsView={panelView('objects')}
+          dataView={panelView('data')}
           alertBadge={alerts.unseen}
-          onTab={(sidebarTab) => {
-            if (sidebarTab === 'signals') setUnseen(0);
-            if (sidebarTab === 'alerts') alerts.clearUnseen();
-            update({ sidebarTab });
-          }}
+          signalBadge={unseen}
+          onSeen={(what) => (what === 'alerts' ? alerts.clearUnseen() : setUnseen(0))}
+          scaleMode={ws.scaleMode}
+          autoScale={autoScale}
+          onScaleMode={(scaleMode) => update({ scaleMode })}
+          onAuto={() => chart?.setAutoScale(true)}
+          layoutMenu={layoutMenu}
+          replayButton={<ReplayButton cell={fc} />}
+          onScreenshot={screenshot}
+          onExportCsv={exportCsv}
+          onSettings={() => setDialog({ kind: 'settings' })}
+          market={market.state}
+          marketMode={client?.mode ?? null}
+          siteUrl={siteUrl}
+          onConnect={() => setDialog({ kind: 'auth' })}
+          onDisconnect={disconnect}
         />
-      </div>
+      ) : (
+        <>
+          <TopBar
+            symbol={ws.symbol}
+            timeframe={ws.timeframe}
+            favourites={ws.favouriteTimeframes}
+            chartType={ws.chartType}
+            canUndo={history.current.canUndo}
+            canRedo={history.current.canRedo}
+            fullscreen={fullscreen}
+            market={market.state}
+            marketMode={client?.mode ?? null}
+            loginUrl={loginUrl}
+            siteUrl={siteUrl}
+            live={live}
+            supportedTimeframes={timeframesFor(ws.symbol)}
+            watchlist={ws.watchlist}
+            onToggleWatch={toggleWatch}
+            onExportCsv={exportCsv}
+            tools={
+              <>
+                {layoutMenu}
+                <ReplayButton cell={fc} />
+              </>
+            }
+            onSymbol={setSymbol}
+            onTimeframe={(timeframe) => update({ timeframe })}
+            onFavourites={(favouriteTimeframes) => update({ favouriteTimeframes })}
+            onChartType={(chartType) => update({ chartType })}
+            onIndicators={() => setDialog({ kind: 'indicators' })}
+            onAlert={() => setDialog({ kind: 'alert' })}
+            onUndo={undo}
+            onRedo={redo}
+            onScreenshot={screenshot}
+            onFullscreen={toggleFullscreen}
+            onSettings={() => setDialog({ kind: 'settings' })}
+            studio={studioOpen}
+            onStudio={() => setStudioOpen((o) => !o)}
+            onConnect={() => setDialog({ kind: 'auth' })}
+            onDisconnect={disconnect}
+          />
+          <div className="workspace">
+            <DrawingToolbar
+              tool={tool}
+              dp={dp}
+              stay={ws.stayInDrawing}
+              locked={ws.drawingsLocked}
+              hidden={ws.drawingsHidden}
+              onTool={setTool}
+              onStay={() => update({ stayInDrawing: !ws.stayInDrawing })}
+              onLock={() => update({ drawingsLocked: !ws.drawingsLocked })}
+              onHide={() => update({ drawingsHidden: !ws.drawingsHidden })}
+              onDeleteAll={() => chart?.removeAllDrawings()}
+            />
+            <div className="center">
+              {drawingSettings}
+              {chartGrid}
+              <ReplayBar cell={fc} />
+              <BottomPanel
+                open={ws.bottomOpen}
+                tab={ws.bottomTab}
+                strategyCount={strategyEntries.length}
+                strategyView={strategyView}
+                editorView={editorView}
+                signals={market.recent}
+                connected={market.state.status === 'ready'}
+                scaleMode={ws.scaleMode}
+                autoScale={autoScale}
+                onTab={(bottomTab) => update({ bottomTab })}
+                onToggle={() => update({ bottomOpen: !ws.bottomOpen })}
+                onScaleMode={(scaleMode) => update({ scaleMode })}
+                onAuto={() => chart?.setAutoScale(true)}
+                onSymbol={setSymbol}
+              />
+            </div>
+            {sidebar && <aside className="sidebar">{sidebar}</aside>}
+            <SidebarTabs
+              tab={ws.sidebarTab}
+              signalBadge={unseen}
+              alertBadge={alerts.unseen}
+              onTab={(sidebarTab) => {
+                if (sidebarTab === 'signals') setUnseen(0);
+                if (sidebarTab === 'alerts') alerts.clearUnseen();
+                update({ sidebarTab });
+              }}
+            />
+          </div>
+        </>
+      )}
 
       {dialog?.kind === 'indicators' && (
         <Suspense fallback={null}>
@@ -1066,18 +1151,22 @@ export function App() {
             loginUrl={loginUrl}
             siteUrl={siteUrl || platformUrl}
             onConnect={() => setDialog({ kind: 'auth' })}
-            onOpenInStudio={(l) => {
-              if (!addProjectToStore(l.title, l.files)) {
-                toast({
-                  title: 'Could not open in Studio',
-                  body: 'You have reached the project limit. Delete a project and try again.',
-                });
-                return;
-              }
-              setDialog(null);
-              setStudioKey((k) => k + 1);
-              setStudioOpen(true);
-            }}
+            onOpenInStudio={
+              phone
+                ? undefined
+                : (l) => {
+                    if (!addProjectToStore(l.title, l.files)) {
+                      toast({
+                        title: 'Could not open in Studio',
+                        body: 'You have reached the project limit. Delete a project and try again.',
+                      });
+                      return;
+                    }
+                    setDialog(null);
+                    setStudioKey((k) => k + 1);
+                    setStudioOpen(true);
+                  }
+            }
             onAddBuiltin={addStudy}
             onAddScript={addScript}
             onToggleMarket={(id, on) =>
@@ -1183,7 +1272,7 @@ export function App() {
           onClose={() => setDialog(null)}
         />
       )}
-      {studioOpen && (
+      {studioOpen && !phone && (
         <Suspense fallback={<div className="bp-empty">Loading the Studio…</div>}>
           <StudioView
             key={studioKey}
