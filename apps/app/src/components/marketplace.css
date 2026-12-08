@@ -104,3 +104,16 @@
 .lib-market-empty .btn {
   margin-top: 10px;
 }
+.lib-tagline .linklike {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.lib-tagline .linklike:hover {
+  filter: brightness(1.15);
+}
