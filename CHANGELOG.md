@@ -13,7 +13,7 @@ from [openwick.io/download](https://openwick.io/download), which now picks the r
 
 ### Added
 
-- Android app (`Openwick_<version>_android.apk`, one file for all Android architectures), built and signed by the
+- Android app (`Openwick_<version>_android.apk`, one file for 64-bit phones and tablets, Android 7 or newer), built and signed by the
   release workflow and attached to the GitHub Release.
 - On Android, sign-in tokens are kept in the app's private storage, and links open in the system browser.
 
