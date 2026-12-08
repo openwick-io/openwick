@@ -16,6 +16,7 @@ import { alertStore } from './alerts/store';
 import { useAlerts } from './alerts/useAlerts';
 import { BottomPanel, SignalsLog } from './components/BottomPanel';
 import { PhoneShell } from './components/phone/PhoneShell';
+import { PhoneDrawingBar } from './components/phone/PhoneDrawingBar';
 import { useFormFactor } from './lib/formFactor';
 import { ChartCell } from './components/ChartCell';
 import {
@@ -879,8 +880,9 @@ export function App() {
   };
   const sidebar = phone ? null : panelView(ws.sidebarTab);
 
+  const DrawingBar = phone ? PhoneDrawingBar : DrawingSettings;
   const drawingSettings = selectedDrawing && !ws.drawingsLocked && (
-    <DrawingSettings
+    <DrawingBar
       drawing={selectedDrawing}
       chart={chart}
       dp={dp}
