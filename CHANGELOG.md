@@ -5,6 +5,16 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Android: pressing back when there is nothing left to close asks "Do you really want to exit the app?" before the app
+  closes (#1).
+
+### Fixed
+
+- On a phone and in the Android app the back button now closes an open dialog (creating an alert, settings, sign-in
+  and others) instead of the page behind it.
+
 ## [0.3.1] - 2026-12-08
 
 ### Fixed

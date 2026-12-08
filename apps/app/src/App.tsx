@@ -27,6 +27,8 @@ import {
 } from './components/Dialogs';
 import { StrategyPanel } from './components/StrategyPanel';
 import { DrawingSettings } from './components/DrawingSettings';
+import { ExitConfirmDialog } from './components/ExitConfirmDialog';
+import { useAndroidExitConfirm } from './lib/androidBack';
 import { DrawingOverlay } from './components/DrawingOverlay';
 import { DrawingToolbar } from './components/DrawingToolbar';
 import { useDrawingPrefs } from './state/drawingPrefs';
@@ -131,6 +133,7 @@ export function App() {
   // Same state and views on every device; phones get the touch shell (components/phone).
   const form = useFormFactor();
   const phone = form === 'phone';
+  const exitConfirm = useAndroidExitConfirm();
   const [ws, setWs] = useState<Workspace>(init.ws);
   const update = useCallback((patch: Partial<Workspace>) => setWs((w) => applyPatch(w, patch)), []);
   useEffect(() => writeJson(WORKSPACE_KEY, ws), [ws]);
@@ -1264,6 +1267,9 @@ export function App() {
           onDisconnect={disconnect}
           onClose={() => setDialog(null)}
         />
+      )}
+      {exitConfirm.open && (
+        <ExitConfirmDialog onCancel={exitConfirm.close} onExit={exitConfirm.exitApp} />
       )}
       {dialog?.kind === 'auth' && auth && (
         <AuthDialog
