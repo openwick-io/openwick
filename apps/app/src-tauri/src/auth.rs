@@ -7,6 +7,7 @@ use std::time::Duration;
 use openwick_core::auth::{self, Callback, Loopback};
 use serde::Serialize;
 
+#[cfg(desktop)]
 const SERVICE: &str = "io.openwick.app";
 const MAX_TIMEOUT_SECS: u64 = 600;
 
@@ -62,54 +63,165 @@ pub async fn auth_loopback_wait(
         .map_err(|e| e.to_string())
 }
 
-fn entry(key: &str) -> Result<keyring::Entry, String> {
-    auth::validate_keychain_key(key)?;
-    keyring::Entry::new(SERVICE, key).map_err(keychain_err)
-}
+// Desktop: the OS keychain.
+#[cfg(desktop)]
+mod store {
+    use super::{auth, SERVICE};
 
-fn keychain_err(e: keyring::Error) -> String {
-    match e {
-        keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_) => {
-            format!("keychain unavailable: {e}")
+    fn entry(key: &str) -> Result<keyring::Entry, String> {
+        auth::validate_keychain_key(key)?;
+        keyring::Entry::new(SERVICE, key).map_err(keychain_err)
+    }
+
+    fn keychain_err(e: keyring::Error) -> String {
+        match e {
+            keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_) => {
+                format!("keychain unavailable: {e}")
+            }
+            other => format!("keychain error: {other}"),
         }
-        other => format!("keychain error: {other}"),
+    }
+
+    pub async fn keychain_get(key: String) -> Result<Option<String>, String> {
+        let e = entry(&key)?;
+        tauri::async_runtime::spawn_blocking(move || match e.get_password() {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(keychain_err(e)),
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn keychain_set(key: String, value: String) -> Result<(), String> {
+        auth::validate_keychain_value(&value)?;
+        let e = entry(&key)?;
+        tauri::async_runtime::spawn_blocking(move || e.set_password(&value).map_err(keychain_err))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    pub async fn keychain_delete(key: String) -> Result<(), String> {
+        let e = entry(&key)?;
+        tauri::async_runtime::spawn_blocking(move || match e.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(keychain_err(e)),
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 }
 
+// Android and iOS have no keychain crate here: the tokens live in a file in the app's private data directory,
+// which other apps cannot read.
+#[cfg(mobile)]
+mod store {
+    use super::auth;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use tauri::Manager;
+
+    fn file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+        let dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| format!("keychain unavailable: {e}"))?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("keychain unavailable: {e}"))?;
+        Ok(dir.join("auth.json"))
+    }
+
+    fn load(app: &tauri::AppHandle) -> Result<BTreeMap<String, String>, String> {
+        match std::fs::read(file(app)?) {
+            Ok(b) => Ok(serde_json::from_slice(&b).unwrap_or_default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(e) => Err(format!("keychain error: {e}")),
+        }
+    }
+
+    fn save(app: &tauri::AppHandle, m: &BTreeMap<String, String>) -> Result<(), String> {
+        let b = serde_json::to_vec(m).map_err(|e| format!("keychain error: {e}"))?;
+        std::fs::write(file(app)?, b).map_err(|e| format!("keychain error: {e}"))
+    }
+
+    pub async fn keychain_get(
+        app: tauri::AppHandle,
+        key: String,
+    ) -> Result<Option<String>, String> {
+        auth::validate_keychain_key(&key)?;
+        Ok(load(&app)?.remove(&key))
+    }
+
+    pub async fn keychain_set(
+        app: tauri::AppHandle,
+        key: String,
+        value: String,
+    ) -> Result<(), String> {
+        auth::validate_keychain_key(&key)?;
+        auth::validate_keychain_value(&value)?;
+        let mut m = load(&app)?;
+        m.insert(key, value);
+        save(&app, &m)
+    }
+
+    pub async fn keychain_delete(app: tauri::AppHandle, key: String) -> Result<(), String> {
+        auth::validate_keychain_key(&key)?;
+        let mut m = load(&app)?;
+        if m.remove(&key).is_some() {
+            save(&app, &m)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn keychain_get(key: String) -> Result<Option<String>, String> {
-    let e = entry(&key)?;
-    tauri::async_runtime::spawn_blocking(move || match e.get_password() {
-        Ok(v) => Ok(Some(v)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(keychain_err(e)),
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    store::keychain_get(key).await
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn keychain_set(key: String, value: String) -> Result<(), String> {
-    auth::validate_keychain_value(&value)?;
-    let e = entry(&key)?;
-    tauri::async_runtime::spawn_blocking(move || e.set_password(&value).map_err(keychain_err))
-        .await
-        .map_err(|e| e.to_string())?
+    store::keychain_set(key, value).await
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn keychain_delete(key: String) -> Result<(), String> {
-    let e = entry(&key)?;
-    tauri::async_runtime::spawn_blocking(move || match e.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(keychain_err(e)),
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    store::keychain_delete(key).await
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn keychain_get(app: tauri::AppHandle, key: String) -> Result<Option<String>, String> {
+    store::keychain_get(app, key).await
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn keychain_set(app: tauri::AppHandle, key: String, value: String) -> Result<(), String> {
+    store::keychain_set(app, key, value).await
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn keychain_delete(app: tauri::AppHandle, key: String) -> Result<(), String> {
+    store::keychain_delete(app, key).await
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 pub fn open_external(url: String) -> Result<(), String> {
     auth::validate_external_url(&url)?;
     opener::open_browser(&url).map_err(|e| format!("could not open the browser: {e}"))
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    auth::validate_external_url(&url)?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| format!("could not open the browser: {e}"))
 }

@@ -387,10 +387,13 @@ export function TopBar(p: TopBarProps) {
           <span>Alert</span>
         </button>
       )}
-      <span className="sep" />
-      <IconButton icon="undo" label="Undo (Ctrl+Z)" onClick={p.onUndo} disabled={!p.canUndo} />
-      <IconButton icon="redo" label="Redo (Ctrl+Y)" onClick={p.onRedo} disabled={!p.canRedo} />
-      {p.tools}
+      {/* desktop-only extras: hidden on phone-sized screens (styles.css, max-width 560px) */}
+      <span className="tb-extra">
+        <span className="sep" />
+        <IconButton icon="undo" label="Undo (Ctrl+Z)" onClick={p.onUndo} disabled={!p.canUndo} />
+        <IconButton icon="redo" label="Redo (Ctrl+Y)" onClick={p.onRedo} disabled={!p.canRedo} />
+        {p.tools}
+      </span>
       <span className="spacer" />
       <span className={`live-pill ${p.live}`} data-tip={`Stream: ${p.live}`}>
         <span className="live-dot" />
@@ -402,20 +405,22 @@ export function TopBar(p: TopBarProps) {
               ? 'Reconnecting'
               : 'Offline'}
       </span>
-      <IconButton icon="camera" label="Take a snapshot (PNG)" onClick={p.onScreenshot} />
-      {p.onExportCsv && (
+      <span className="tb-extra">
+        <IconButton icon="camera" label="Take a snapshot (PNG)" onClick={p.onScreenshot} />
+        {p.onExportCsv && (
+          <IconButton
+            icon="data"
+            label="Export visible bars (CSV)"
+            onClick={p.onExportCsv}
+            testId="export-csv"
+          />
+        )}
         <IconButton
-          icon="data"
-          label="Export visible bars (CSV)"
-          onClick={p.onExportCsv}
-          testId="export-csv"
+          icon={p.fullscreen ? 'exitFullscreen' : 'fullscreen'}
+          label={p.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+          onClick={p.onFullscreen}
         />
-      )}
-      <IconButton
-        icon={p.fullscreen ? 'exitFullscreen' : 'fullscreen'}
-        label={p.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-        onClick={p.onFullscreen}
-      />
+      </span>
       <IconButton icon="settings" label="Settings" onClick={p.onSettings} />
       <span className="sep" />
       <Account

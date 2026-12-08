@@ -1838,12 +1838,32 @@ code {
     display: none;
   }
 }
+.tb-extra {
+  display: contents;
+}
 @media (max-width: 560px) {
   .drawbar {
     display: none;
   }
-  .topbar .sep {
+  .topbar .sep,
+  .topbar .tb-extra,
+  .topbar .text-btn span {
     display: none;
+  }
+  .topbar .logo {
+    max-width: 22px; /* the mark only: the wordmark starts with it */
+    overflow: hidden;
+    flex: none;
+  }
+  .topbar .logo svg {
+    max-width: none;
+  }
+  .topbar {
+    gap: 2px;
+  }
+  .sidebar {
+    left: 8px;
+    width: auto;
   }
 }
 
