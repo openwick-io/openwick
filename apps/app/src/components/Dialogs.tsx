@@ -13,6 +13,7 @@ import type { ParamValue } from '../scripts/types';
 import { DEFAULT_SITE_URL } from '../market';
 import { Icon } from './icons';
 import { Modal, Switch } from './ui';
+import { version as APP_VERSION } from '../../package.json';
 
 export function StudySettingsDialog({
   study,
@@ -374,6 +375,9 @@ export function SettingsDialog(p: {
           <p className="muted">
             Openwick is free and open source (Apache-2.0). Market data: Binance public API. Times in
             UTC.
+          </p>
+          <p className="muted" data-testid="app-version">
+            Version {APP_VERSION}
           </p>
         </section>
       </div>
