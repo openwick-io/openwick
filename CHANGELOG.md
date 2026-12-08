@@ -5,6 +5,25 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-08
+
+### Fixed
+
+- Signing in on an Android phone: the browser now returns to the app through the `openwick://auth/callback` link
+  instead of a local port that Android may close while the browser is in front. The sign-in also finishes when Android
+  restarted the app in the meantime.
+
+### Changed
+
+- Editing drawings by touch works like in the common trading apps: tap a drawing to select it, then drag one of its
+  points; the point moves with the finger's offset (so the finger never covers it) and a crosshair with price and time
+  sits on it. Touching an unselected drawing scrolls the chart instead of moving it, touch targets are larger, and a
+  touch on an existing drawing edits it even while a drawing tool is on.
+- Placing points by touch: a tap places the next point where you tap; drag first to move the point precisely, then
+  tap to place it.
+- On a phone, the selected drawing gets a compact toolbar (colour, width, line style, lock, delete) with all other
+  settings in a sheet.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
@@ -62,7 +81,8 @@ no API key are needed to chart, script and backtest.
 - Desktop app (Tauri 2) for Linux, macOS and Windows, and `scripts/install-linux.sh`.
 - Release workflow: a `v*` tag builds the installers into a draft GitHub Release.
 
-[Unreleased]: https://github.com/openwick-io/openwick/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/openwick-io/openwick/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/openwick-io/openwick/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/openwick-io/openwick/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/openwick-io/openwick/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/openwick-io/openwick/releases/tag/v0.1.0
