@@ -14,8 +14,11 @@ does not match the version in the files. A tag with a hyphen (`v0.2.0-rc.1`) is 
 
 ## Android
 
-The `android` job builds one universal `.apk` after the desktop builds and attaches it to the same draft release as
+The Release (Android) workflow builds one universal `.apk` next to the desktop builds and attaches it to the same draft release as
 `Openwick_<version>_android.apk`. It signs with the release key from the repository secrets `ANDROID_KEYSTORE_BASE64`
 (the `.jks` file, base64), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Without them it signs with a one-off
 key and warns: such an APK installs, but the next version cannot update it in place. Keep the release key safe, a lost
 key means users have to uninstall and reinstall.
+
+If only the Android build failed, push a tag `android-vX.Y.Z` on the release commit: it rebuilds the APK and attaches it to
+release `vX.Y.Z` without touching the desktop installers.
