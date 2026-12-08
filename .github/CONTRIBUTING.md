@@ -18,6 +18,7 @@ pnpm dev          # web app at http://localhost:5173
 
 ```sh
 pnpm typecheck && pnpm lint && pnpm test && pnpm build
+pnpm e2e                         # Playwright against the real app (starts the dev server itself)
 cargo fmt --all --check
 cargo clippy -p openwick-core --all-targets -- -D warnings
 cargo test -p openwick-core
@@ -32,11 +33,16 @@ checks.
   with unit tests.
 - Tests must not use the live network. Use fixtures or a local mock server.
 - No telemetry or analytics, and never commit API keys or secrets.
+- Drawing tools are registry entries (`packages/chart/src/drawings/*.ts`): add a `ToolDef` and the type to
+  `DRAWING_TYPES` in `types.ts`; the toolbar, hit-testing, persistence and tests pick it up (the test suite fails
+  if a type has no tool).
+- New UI needs `data-testid`s / ARIA so tests and agents can drive it (list in
+  [docs/agents/harness.md](../docs/agents/harness.md)).
 - Keep the README honest: document only what works today.
 - Commit messages: short imperative summary, details in the body if needed.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit together.
+See [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) for how the pieces fit together.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the [Apache License 2.0](LICENSE).
+By contributing, you agree that your contributions are licensed under the [Apache License 2.0](../LICENSE).

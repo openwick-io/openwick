@@ -2,10 +2,10 @@ import { defineConfig, devices } from '@playwright/test';
 
 /**
  * End-to-end tests and the trader-agent harness drive the real app in Chromium.
- * `pnpm e2e` starts the dev server itself (or reuses one on :5173).
+ * `pnpm e2e` (playwright test -c e2e) starts the dev server itself (or reuses one on :5173).
  */
 export default defineConfig({
-  testDir: 'e2e',
+  testDir: '.',
   timeout: 60_000,
   fullyParallel: true,
   reporter: [['list']],
@@ -26,6 +26,7 @@ export default defineConfig({
       : [
           {
             command: 'pnpm dev --port 5173 --strictPort',
+            cwd: '..',
             url: 'http://localhost:5173',
             reuseExistingServer: true,
             timeout: 120_000,
@@ -33,7 +34,7 @@ export default defineConfig({
         ]),
     // Mock Openwick platform (auth + marketplace API) for e2e/auth.spec.ts
     {
-      command: 'node e2e/mock-platform/server.mjs',
+      command: 'node mock-platform/server.mjs',
       url: 'http://localhost:4390/health',
       reuseExistingServer: true,
       timeout: 30_000,
