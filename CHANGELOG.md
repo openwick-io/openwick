@@ -8,7 +8,7 @@ All notable changes to Openwick are documented here. The format follows
 ### Added
 
 - Android: pressing back when there is nothing left to close asks "Do you really want to exit the app?" before the app
-  closes (#1).
+  closes; pressing back again closes it (#1).
 
 ### Fixed
 

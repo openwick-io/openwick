@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backAction, isAndroidApp } from './androidBack';
 
 describe('backAction', () => {
-  it('closes the open exit dialog first', () => {
-    expect(backAction({ dialogOpen: true, canGoBack: true })).toBe('dismiss');
-    expect(backAction({ dialogOpen: true, canGoBack: false })).toBe('dismiss');
+  it('a second back press while the exit question is open closes the app', () => {
+    expect(backAction({ dialogOpen: true, canGoBack: true })).toBe('exit');
+    expect(backAction({ dialogOpen: true, canGoBack: false })).toBe('exit');
   });
   it('navigates back inside the app while there is history', () => {
     expect(backAction({ dialogOpen: false, canGoBack: true })).toBe('history');

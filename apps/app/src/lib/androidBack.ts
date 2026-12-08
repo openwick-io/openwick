@@ -6,21 +6,26 @@ export function isAndroidApp(): boolean {
   return isTauri() && typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
 }
 
-export type BackAction = 'dismiss' | 'history' | 'confirm';
+export type BackAction = 'exit' | 'history' | 'confirm';
 
 /**
- * What the Android back button does: close the exit dialog if it is open, otherwise go back inside the app (sheets
- * and pages push a history entry, see `useBackClose`), and only when nothing is left ask before leaving the app.
+ * What the Android back button does: go back inside the app (sheets, pages and dialogs push a history entry, see
+ * `useBackClose`); when nothing is left ask before leaving the app, and a second back press while that question is
+ * open closes the app.
  */
 export function backAction(s: { dialogOpen: boolean; canGoBack: boolean }): BackAction {
-  if (s.dialogOpen) return 'dismiss';
+  if (s.dialogOpen) return 'exit';
   if (s.canGoBack) return 'history';
   return 'confirm';
 }
 
+function exitApp(): void {
+  void import('@tauri-apps/api/app').then(({ exit }) => exit(0)).catch(() => undefined);
+}
+
 /**
  * Android app only: intercepts the back button (Tauri's `back-button` event) and asks "Do you really want to exit
- * the app?" instead of closing at once. Browsers and the desktop app are not affected.
+ * the app?" instead of closing at once; back again while it is open closes the app. Browsers and the desktop app are not affected.
  */
 export function useAndroidExitConfirm(): { open: boolean; close(): void; exitApp(): void } {
   const [open, setOpen] = useState(false);
@@ -34,7 +39,7 @@ export function useAndroidExitConfirm(): { open: boolean; close(): void; exitApp
       .then(({ onBackButtonPress }) =>
         onBackButtonPress(({ canGoBack }) => {
           const a = backAction({ dialogOpen: openRef.current, canGoBack });
-          if (a === 'dismiss') setOpen(false);
+          if (a === 'exit') exitApp();
           else if (a === 'history') window.history.back();
           else setOpen(true);
         }),
@@ -53,8 +58,6 @@ export function useAndroidExitConfirm(): { open: boolean; close(): void; exitApp
   return {
     open,
     close: () => setOpen(false),
-    exitApp: () => {
-      void import('@tauri-apps/api/app').then(({ exit }) => exit(0)).catch(() => undefined);
-    },
+    exitApp,
   };
 }
