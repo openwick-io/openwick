@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkline, highlightLine, lineModes } from '@openwick/studio';
 import {
   fetchListing,
@@ -6,9 +6,12 @@ import {
   listingFiles,
   normalise,
   type ListingDetail,
+  type ListingKind,
+  type ListingSort,
   type ListingSummary,
 } from '../market/listings';
 import { extractParams } from '../scripts/header';
+import { useScriptStore } from '../scripts/store';
 import type { AddScriptSpec } from './Library';
 import { Icon } from './icons';
 import '@openwick/studio/editor.css';
@@ -18,42 +21,82 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something wen
 
 /** Paid or closed-source listings cannot be opened here: they are bought and used on openwick.io. */
 export const isPaidListing = (l: ListingSummary): boolean =>
-  (l.price_cents ?? 0) > 0 || l.source_mode === 'closed';
+  (l.from_price_cents ?? 0) > 0 || l.source_mode === 'closed';
 
-const MAX_PAGES = 6;
+export const priceLabel = (l: ListingSummary): string =>
+  (l.from_price_cents ?? 0) > 0
+    ? `${(l.currency ?? 'USD') === 'USD' ? '$' : `${l.currency} `}${((l.from_price_cents ?? 0) / 100).toFixed(2).replace(/\.00$/, '')}`
+    : '';
 
-/** The public listings of openwick.io, all pages (up to ~290). Only fetched when `enabled` (signed in). */
-export function useMarketListings(siteUrl: string, enabled: boolean) {
+/** Installed (offline) copy of a listing: the id the script store uses. */
+export const installedId = (slug: string) => `market:${slug}`;
+/** A newer version of the listing than the installed copy. */
+export const hasUpdate = (installedVersion: string | undefined, version: number): boolean =>
+  installedVersion !== undefined && Number(installedVersion) < version;
+
+const PAGE = 24;
+
+/**
+ * The listings of openwick.io, asked page by page: the server does the search, kind filter and sort.
+ * Only fetched when `enabled` (signed in and the Marketplace section is open).
+ */
+export function useMarketBrowse(
+  siteUrl: string,
+  enabled: boolean,
+  query: { q: string; kind?: ListingKind; sort: ListingSort },
+) {
   const [items, setItems] = useState<ListingSummary[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [total, setTotal] = useState(0);
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [message, setMessage] = useState('');
+  const [tick, setTick] = useState(0);
+  const more = useRef<AbortController | null>(null);
+  const { q, kind, sort } = query;
+
   useEffect(() => {
     if (!enabled) {
       setItems([]);
+      setNext(null);
       setStatus('idle');
       return;
     }
     const ctl = new AbortController();
+    more.current?.abort();
     setStatus('loading');
-    (async () => {
-      const all: ListingSummary[] = [];
-      let cursor: string | undefined;
-      for (let i = 0; i < MAX_PAGES; i++) {
-        const r = await fetchListings(siteUrl, { cursor, limit: 48 }, ctl.signal);
-        all.push(...r.items);
-        if (!r.next_cursor) break;
-        cursor = r.next_cursor;
-      }
-      setItems(all);
-      setStatus('ready');
-    })().catch((e) => {
-      if (ctl.signal.aborted) return;
-      setMessage(errText(e));
-      setStatus('error');
-    });
+    fetchListings(siteUrl, { q, kind, sort, limit: PAGE }, ctl.signal)
+      .then((r) => {
+        setItems(r.items);
+        setNext(r.next_cursor);
+        setTotal(r.total);
+        setStatus('ready');
+      })
+      .catch((e) => {
+        if (ctl.signal.aborted) return;
+        setMessage(errText(e));
+        setStatus('error');
+      });
     return () => ctl.abort();
-  }, [siteUrl, enabled]);
-  return { items, status, message };
+  }, [siteUrl, enabled, q, kind, sort, tick]);
+
+  const loadMore = () => {
+    if (!next || status === 'loading') return;
+    const ctl = new AbortController();
+    more.current = ctl;
+    setStatus('loading');
+    fetchListings(siteUrl, { q, kind, sort, cursor: next, limit: PAGE }, ctl.signal)
+      .then((r) => {
+        setItems((x) => [...x, ...r.items]);
+        setNext(r.next_cursor);
+        setStatus('ready');
+      })
+      .catch((e) => {
+        if (ctl.signal.aborted) return;
+        setMessage(errText(e));
+        setStatus('error');
+      });
+  };
+  return { items, next, total, status, message, loadMore, retry: () => setTick((t) => t + 1) };
 }
 
 /** Read-only code with the Studio's highlighting; a tab per file when the listing has several. */
@@ -109,6 +152,8 @@ export function ListingView(p: {
   const [l, setL] = useState<ListingDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const { store, state: local } = useScriptStore();
+  const inst = local.installed[installedId(p.slug)];
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -161,20 +206,10 @@ export function ListingView(p: {
             Open on openwick.io <Icon name="external" size={13} />
           </a>
         )}
-        {files && (
-          <button
-            type="button"
-            className="btn primary"
-            data-testid="market-open-studio"
-            onClick={() => p.onOpenInStudio({ title: l.title, files })}
-          >
-            Open in Studio
-          </button>
-        )}
         {single !== undefined && (
           <button
             type="button"
-            className="btn"
+            className="btn primary"
             data-testid="market-add-chart"
             onClick={() =>
               p.onAddScript({
@@ -188,6 +223,50 @@ export function ListingView(p: {
             }
           >
             Add to chart
+          </button>
+        )}
+        {files && (
+          <button
+            type="button"
+            className={single === undefined ? 'btn primary' : 'btn'}
+            data-testid="market-open-studio"
+            onClick={() => p.onOpenInStudio({ title: l.title, files })}
+          >
+            Open in Studio
+          </button>
+        )}
+        {single !== undefined &&
+          (inst && !hasUpdate(inst.version, l.version) ? (
+            <button type="button" className="btn installed" disabled>
+              Installed ✓
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              data-testid="market-install"
+              onClick={() =>
+                store.installRemote({
+                  id: installedId(l.slug),
+                  name: l.title,
+                  kind: l.kind,
+                  category: l.tags?.[0] ?? 'marketplace',
+                  version: String(l.version),
+                  author: l.creator.display_name || l.creator.username,
+                  license: l.license ?? '',
+                  description: l.summary,
+                  sha256: '',
+                  source: single,
+                  params: extractParams(single),
+                })
+              }
+            >
+              {inst ? `Update to v${l.version}` : 'Install'}
+            </button>
+          ))}
+        {inst && (
+          <button type="button" className="btn danger" onClick={() => store.uninstall(inst.id)}>
+            Uninstall
           </button>
         )}
         {!p.paid && (

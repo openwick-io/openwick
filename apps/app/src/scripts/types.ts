@@ -65,5 +65,4 @@ export interface MyScript {
   kind: ScriptKind;
   source: string;
   updatedAt: number;
-  /** Set once published on the Openwick platform (free listing). */
 }

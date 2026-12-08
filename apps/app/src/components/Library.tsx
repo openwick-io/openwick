@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { INDICATORS, type IndicatorDef, type IndicatorId } from '@openwick/indicators';
 import type { FeedItem } from '../market';
 import type { MarketState } from '../state/useMarketplace';
@@ -20,7 +20,16 @@ import type {
 import { extractParams } from '../scripts/header';
 import type { ListingSummary } from '../market/listings';
 import { Icon } from './icons';
-import { ListingView, isPaidListing, useMarketListings } from './MarketListing';
+import { Sparkline } from '@openwick/studio';
+import { normalise, type ListingSort } from '../market/listings';
+import {
+  ListingView,
+  hasUpdate,
+  installedId,
+  isPaidListing,
+  priceLabel,
+  useMarketBrowse,
+} from './MarketListing';
 import { Modal } from './ui';
 
 export type LibraryTab = 'all' | 'builtin' | 'community' | 'installed' | 'mine' | 'market';
@@ -42,6 +51,8 @@ export interface LibraryProps {
   marketEnabled: Record<string, boolean>;
   browseUrl: string;
   loginUrl: string | null;
+  /** Opens the Connect to Openwick dialog. */
+  onConnect(): void;
   /** openwick.io, for the public listings shown (signed in only) under Marketplace. */
   siteUrl: string;
   onOpenInStudio(listing: { title: string; files: Record<string, string> }): void;
@@ -73,14 +84,30 @@ interface Row {
   listing?: ListingSummary;
 }
 
-const NAV: { id: LibraryTab; label: string }[] = [
-  { id: 'all', label: 'Everything' },
+/** The Marketplace comes first; everything else lives on this device. */
+const NAV: { id: LibraryTab; label: string; group?: string }[] = [
+  { id: 'market', label: 'Marketplace' },
+  { id: 'all', label: 'Everything', group: 'On this device' },
   { id: 'builtin', label: 'Built-in' },
   { id: 'community', label: 'Community' },
   { id: 'installed', label: 'Installed' },
   { id: 'mine', label: 'My scripts' },
-  { id: 'market', label: 'Marketplace' },
 ];
+
+const MARKET_SORTS: { id: ListingSort; label: string }[] = [
+  { id: 'newest', label: 'Newest' },
+  { id: 'forks', label: 'Most forked' },
+  { id: 'name', label: 'Name' },
+];
+
+function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
 
 const catLabel = (c: string) => c.replace(/-/g, ' ').replace(/^./, (m) => m.toUpperCase());
 
@@ -446,15 +473,22 @@ function Detail(p: {
 export function LibraryDialog(props: LibraryProps) {
   const { state, reload } = useCatalogue(props.libraryUrl);
   const { state: local } = useScriptStore();
-  const [tab, setTab] = useState<LibraryTab>(props.initialTab ?? 'all');
+  const [tab, setTab] = useState<LibraryTab>(props.initialTab ?? 'market');
   const [q, setQ] = useState('');
   const [kind, setKind] = useState<'all' | ScriptKind>('all');
   const [cat, setCat] = useState<string>('all');
   const [sort, setSort] = useState<'name' | 'category'>('name');
+  const [marketSort, setMarketSort] = useState<ListingSort>('newest');
   const [sel, setSel] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
   const catalogue = state.status === 'ready' ? state.catalogue : null;
-  const listings = useMarketListings(props.siteUrl, props.market.status === 'ready');
+  const dq = useDebounced(q.trim(), 250);
+  // The server does the search, kind filter and sort of the Marketplace. Browsing needs no account.
+  const listings = useMarketBrowse(props.siteUrl, tab === 'market', {
+    q: dq,
+    kind: kind === 'all' ? undefined : kind,
+    sort: marketSort,
+  });
 
   const all = useMemo(() => {
     const builtin: Row[] = INDICATORS.map((d) => ({
@@ -527,12 +561,7 @@ export function LibraryDialog(props: LibraryProps) {
         description: l.summary,
         listing: l,
       }));
-    return {
-      builtin,
-      community: [...community, ...orphans],
-      mine,
-      market: [...market, ...published],
-    };
+    return { builtin, community: [...community, ...orphans], mine, market: market, published };
   }, [catalogue, local, props.feed, listings.items]);
 
   const scoped = useMemo<Row[]>(() => {
@@ -548,7 +577,7 @@ export function LibraryDialog(props: LibraryProps) {
       case 'market':
         return all.market;
       default:
-        return [...all.builtin, ...all.community, ...all.mine, ...all.market];
+        return [...all.builtin, ...all.community, ...all.mine];
     }
   }, [tab, all]);
 
@@ -570,15 +599,16 @@ export function LibraryDialog(props: LibraryProps) {
           r.category.includes(query) ||
           (r.entry?.tags ?? []).some((t) => t.toLowerCase().includes(query))),
     );
-    return list.sort((a, b) =>
+    const sorted = list.sort((a, b) =>
       sort === 'category'
         ? a.category.localeCompare(b.category) || a.name.localeCompare(b.name)
         : a.name.localeCompare(b.name),
     );
-  }, [scoped, q, kind, cat, sort]);
+    return tab === 'market' ? [...sorted, ...all.published] : sorted;
+  }, [scoped, q, kind, cat, sort, tab, all.published]);
 
   // keep selection valid; reset when the filters change
-  useEffect(() => setSel(0), [tab, q, kind, cat, sort]);
+  useEffect(() => setSel(0), [tab, q, kind, cat, sort, marketSort]);
   useEffect(() => {
     listRef.current?.querySelector('li.sel')?.scrollIntoView({ block: 'nearest' });
   }, [sel, rows]);
@@ -624,32 +654,38 @@ export function LibraryDialog(props: LibraryProps) {
     community: catalogue ? all.community.length : null,
     installed: Object.keys(local.installed).length,
     mine: local.mine.length,
-    market: props.market.status === 'ready' ? all.market.length : null,
+    market: listings.status === 'ready' ? listings.total + all.market.length : null,
   };
 
-  const marketEmpty =
-    tab === 'market' && rows.length === 0 && !q && kind === 'all' && cat === 'all';
-
   return (
-    <Modal
-      title="Indicators & Strategies"
-      onClose={props.onClose}
-      width={980}
-      testId="library-dialog"
-    >
+    <Modal title="Marketplace" onClose={props.onClose} width={980} testId="library-dialog">
       <p className="lib-tagline">
-        Free and open source, runs on your device, no account needed. Marketplace listings appear
-        when you are signed in.
+        Open-source indicators and strategies from the community. They run on your device and need
+        no account.
+        {props.market.status !== 'ready' && props.market.status !== 'loading' && (
+          <>
+            {' '}
+            Connect to Openwick to use what you buy later.{' '}
+            <button
+              type="button"
+              className="linklike"
+              onClick={props.onConnect}
+              data-testid="market-connect"
+            >
+              Connect to Openwick
+            </button>
+          </>
+        )}
       </p>
       <div className="search-field big">
         <Icon name="search" size={18} />
         <input
-          placeholder="Search indicators and strategies"
+          placeholder="Search by name, tag or author"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={onKeyDown}
           data-testid="library-search"
-          aria-label="Search indicators and strategies"
+          aria-label="Search"
         />
       </div>
       <div className="lib-filters">
@@ -667,12 +703,26 @@ export function LibraryDialog(props: LibraryProps) {
         </div>
         <label className="lib-sort">
           <span>Sort</span>
-          <select value={sort} onChange={(e) => setSort(e.target.value as 'name' | 'category')}>
-            <option value="name">Name</option>
-            <option value="category">Category</option>
-          </select>
+          {tab === 'market' ? (
+            <select
+              value={marketSort}
+              onChange={(e) => setMarketSort(e.target.value as ListingSort)}
+              data-testid="market-sort"
+            >
+              {MARKET_SORTS.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <select value={sort} onChange={(e) => setSort(e.target.value as 'name' | 'category')}>
+              <option value="name">Name</option>
+              <option value="category">Category</option>
+            </select>
+          )}
         </label>
-        <div className="lib-chips" role="group" aria-label="Category">
+        <div className="lib-chips" role="group" aria-label="Category" hidden={tab === 'market'}>
           <button
             type="button"
             className={cat === 'all' ? 'active' : ''}
@@ -695,16 +745,18 @@ export function LibraryDialog(props: LibraryProps) {
       <div className="lib-layout" onKeyDown={onKeyDown}>
         <nav className="lib-nav" aria-label="Library sections">
           {NAV.map((n) => (
-            <button
-              type="button"
-              key={n.id}
-              data-testid={`library-tab-${n.id}`}
-              className={n.id === tab ? 'active' : ''}
-              onClick={() => setTab(n.id)}
-            >
-              <span>{n.label}</span>
-              {counts[n.id] !== null && <small>{counts[n.id]}</small>}
-            </button>
+            <Fragment key={n.id}>
+              {n.group && <span className="lib-nav-head">{n.group}</span>}
+              <button
+                type="button"
+                data-testid={`library-tab-${n.id}`}
+                className={n.id === tab ? 'active' : ''}
+                onClick={() => setTab(n.id)}
+              >
+                <span>{n.label}</span>
+                {counts[n.id] !== null && <small>{counts[n.id]}</small>}
+              </button>
+            </Fragment>
           ))}
           <a href={props.browseUrl} target="_blank" rel="noreferrer" className="lib-nav-link">
             Browse marketplace <Icon name="external" size={13} />
@@ -735,21 +787,43 @@ export function LibraryDialog(props: LibraryProps) {
                     <b>{r.name}</b>
                     <small>{r.description}</small>
                     <span className="lib-row-meta">
-                      {r.author} · {catLabel(r.category)}
+                      {r.listing
+                        ? [
+                            r.author,
+                            r.listing.stats
+                              ? `${r.listing.stats.net_return_pct >= 0 ? '+' : ''}${r.listing.stats.net_return_pct.toFixed(1)}% in the author's test`
+                              : null,
+                            r.listing.forks
+                              ? `${r.listing.forks} fork${r.listing.forks === 1 ? '' : 's'}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : `${r.author} · ${catLabel(r.category)}`}
                     </span>
                   </span>
                   <span className="lib-row-tags">
+                    {r.listing && normalise(r.listing.preview ?? []).length > 1 && (
+                      <Sparkline points={normalise(r.listing.preview)} width={56} height={20} />
+                    )}
                     {upd && <span className="lib-badge upd">Update</span>}
                     {r.installed && !upd && <span className="lib-badge">Installed</span>}
+                    {r.origin === 'market' &&
+                      !r.feed &&
+                      r.listing &&
+                      (() => {
+                        const inst = local.installed[installedId(r.listing.slug)];
+                        return inst && hasUpdate(inst.version, r.listing.version) ? (
+                          <span className="lib-badge upd">Update</span>
+                        ) : null;
+                      })()}
                     {r.origin === 'market' && (
                       <span className="lib-badge mk-tag" data-testid="marketplace-tag">
                         Marketplace
                       </span>
                     )}
                     {r.listing && isPaidListing(r.listing) && (
-                      <span className="lib-badge mk-paid">
-                        {(r.listing.price_cents ?? 0) > 0 ? 'Paid' : 'Closed'}
-                      </span>
+                      <span className="lib-badge mk-paid">{priceLabel(r.listing) || 'Closed'}</span>
                     )}
                     {tab === 'all' && (r.origin === 'builtin' || r.origin === 'mine') && (
                       <span className="lib-badge">
@@ -762,19 +836,43 @@ export function LibraryDialog(props: LibraryProps) {
               </li>
             );
           })}
-          {rows.length === 0 && !(tab === 'community' && state.status === 'loading') && (
-            <li className="lib-msg">
-              {marketEmpty ? (
-                <MarketEmpty props={props} listings={listings} />
-              ) : tab === 'installed' && !q ? (
-                'Nothing installed yet. Install a script from Community and it works offline.'
-              ) : tab === 'mine' && !q ? (
-                'No scripts of your own yet. Open the Editor tab at the bottom to write one.'
-              ) : (
-                `Nothing matches${q ? ` “${q}”` : ''}.`
-              )}
+          {tab === 'market' && listings.status === 'loading' && (
+            <li className="lib-msg">Loading…</li>
+          )}
+          {tab === 'market' && listings.status === 'error' && (
+            <li className="lib-msg" role="alert">
+              {listings.message}{' '}
+              <button type="button" className="btn small" onClick={listings.retry}>
+                Try again
+              </button>
             </li>
           )}
+          {tab === 'market' && listings.next && listings.status !== 'loading' && (
+            <li className="lib-msg">
+              <button
+                type="button"
+                className="btn small"
+                onClick={listings.loadMore}
+                data-testid="market-more"
+              >
+                Show more ({Math.max(0, listings.total - listings.items.length)} left)
+              </button>
+            </li>
+          )}
+          {rows.length === 0 &&
+            !(tab === 'community' && state.status === 'loading') &&
+            !(
+              tab === 'market' &&
+              (listings.status === 'loading' || listings.status === 'error')
+            ) && (
+              <li className="lib-msg">
+                {tab === 'installed' && !q
+                  ? 'Nothing installed yet. Install a script from the Marketplace or Community and it works offline.'
+                  : tab === 'mine' && !q
+                    ? 'No scripts of your own yet. Open the Editor tab at the bottom to write one.'
+                    : `Nothing matches${q ? ` “${q}”` : ''}.`}
+              </li>
+            )}
         </ul>
         {selected ? (
           <Detail
@@ -811,35 +909,6 @@ export function LibraryDialog(props: LibraryProps) {
         </a>
       </div>
     </Modal>
-  );
-}
-
-function MarketEmpty({
-  props,
-  listings,
-}: {
-  props: LibraryProps;
-  listings: { status: string; message: string };
-}) {
-  const s = props.market;
-  return (
-    <span className="lib-market-empty">
-      <b>The Marketplace needs an Openwick account.</b>
-      <br />
-      {s.status === 'ready'
-        ? listings.status === 'error'
-          ? `Could not load the listings: ${listings.message}`
-          : listings.status === 'loading'
-            ? 'Loading the listings…'
-            : 'No listings yet.'
-        : s.status === 'loading'
-          ? 'Checking your account…'
-          : s.status === 'error'
-            ? `Could not reach the marketplace: ${s.message}`
-            : 'Sign in or connect to Openwick to browse the marketplace here. Everything else in this window works without an account and stays on your device.'}
-      <br />
-      {props.loginUrl && s.status === 'signed-out' && <a href={props.loginUrl}>Sign in</a>}
-    </span>
   );
 }
 

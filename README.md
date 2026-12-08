@@ -31,10 +31,11 @@ desktop releases and mobile builds.
 
 ## Indicators & Strategies library
 
-Press `/` (or click **Indicators**) to open the library: **Built-in** TypeScript indicators, the free
+Press `/` (or click **Marketplace**) to open the library: **Built-in** TypeScript indicators, the free
 **Community** library ([openwick-library](https://github.com/openwick-io/openwick-library)), your
-**Installed** and **My scripts**. The **Marketplace** section (listings of openwick.io, tagged as such) appears when you are signed in:
-open one in the Studio, put it on the chart, or open paid ones on the website. Free
+**Installed** and **My scripts**. The **Marketplace** (top bar, the first section) shows the listings of openwick.io to everyone: add one to the
+chart, install it for offline use, open it in the Studio, or open paid ones on the website. An account is only
+needed later, for what you buy. Free
 scripts run on your device (a Web Worker around the wasm engine in the browser, the native Rust engine in
 the desktop app), need no account and no Openwick server, and installed scripts work offline. The
 **Editor** tab in the bottom panel is where you write your own; the **Strategy** tab shows backtest stats

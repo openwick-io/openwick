@@ -30,9 +30,12 @@ export interface ListingSummary {
   license: string | null;
   params: ListingParam[];
   forks?: number;
-  /** Set for paid listings (cents); free listings have none or 0. */
-  price_cents?: number;
+  /** The cheapest price in cents; 0 or missing for free listings. */
+  from_price_cents?: number;
+  currency?: string;
   source_mode?: 'open' | 'closed';
+  /** The author's test result in short (strategies). */
+  stats?: ListingSample['stats'];
 }
 
 /** The author's test result stored with the listing. */

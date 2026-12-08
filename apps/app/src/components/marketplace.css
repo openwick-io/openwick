@@ -89,3 +89,18 @@
 .lib-detail .mk-actions a.btn {
   text-decoration: none;
 }
+.lib-nav-head {
+  display: block;
+  margin: 14px 0 4px;
+  padding: 0 10px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.lib-chips[hidden] {
+  display: none;
+}
+.lib-market-empty .btn {
+  margin-top: 10px;
+}

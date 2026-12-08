@@ -130,13 +130,16 @@ mounted underneath so markers survive closing it). No network, no account.
 
 ### Marketplace in the app
 
-- Listings are shown inside the Library dialog (`components/Library.tsx`, origin `market`, "Marketplace" tag), only
-  when the signed-in marketplace state is `ready`. `market/listings.ts` reads `GET {site}/api/v1/listings` and
-  `/listings/:slug` (CORS `*` on the Worker, the desktop CSP already allows openwick.io) with a plain `fetch`, no
-  token. The endpoints are public (no token); the sign-in only gates what the UI shows.
-  `components/MarketListing.tsx` has the hook that pages through them (`useMarketListings`) and the detail view
-  (file tabs, read-only, highlighted by the shared package). Paid or closed listings (`price_cents > 0` or
-  `source_mode: 'closed'`) get no code view and a link to openwick.io instead.
+- The Library dialog (`components/Library.tsx`) is the Marketplace window: its first section and default tab is
+  Marketplace (origin `market`, "Marketplace" tag), the local sections come under "On this device". Browsing
+  needs no account: whenever the Marketplace section is open, `useMarketBrowse`
+  (`components/MarketListing.tsx`) asks `GET {site}/api/v1/listings` (public, no token) per search / kind / sort,
+  24 at a time with the server's `next_cursor`; `market/listings.ts` is the fetch client. When not
+  connected the tagline offers "Connect to Openwick" (for later purchases); subscribed feeds (`props.feed`, signed
+  in only) are shown first. `ListingView` is the detail (file tabs, read-only, highlighted by the shared
+  package). Paid or closed listings (`from_price_cents > 0` or `source_mode: 'closed'`) get no code view, only a
+  link to openwick.io. Install keeps an offline copy as an `InstalledScript` with id `market:<slug>` (`ScriptStore.installRemote`);
+  the Update badge compares its version with the listing's.
 - Open in Studio: `addProjectToStore(name, files)` (`studio/store.ts`) writes a sanitised local copy and makes it
   active; `App` remounts the Studio (`studioKey`). `useLocalStudio` only saves state it changed itself, so the
   unmount of the old Studio cannot overwrite the imported project. Add to chart (single-file listings only) goes
