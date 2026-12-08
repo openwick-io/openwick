@@ -23,6 +23,22 @@ const body = lines
   .filter((l) => !/^\[[^\]]+\]: https?:/.test(l))
   .join('\n')
   .trim();
-console.log(
-  `${body}\n\nThe installers are not code-signed yet: macOS and Windows may show a security warning on first start.`,
-);
+const tag = `v${version}`;
+const repo = 'https://github.com/openwick-io/openwick';
+console.log(`${body}
+
+## Download
+
+| Platform | File |
+| --- | --- |
+| Linux (x64) | \`.AppImage\`, \`.deb\`, \`.rpm\` |
+| macOS (Apple Silicon, Intel) | \`.dmg\` |
+| Windows (x64) | \`.msi\`, \`.exe\` |
+
+Or use the web app at [openwick.io/app](https://openwick.io/app) with nothing to install. The installers are not
+code-signed yet, so macOS and Windows may show a security warning on first start. Linux users can also build from
+source with \`./scripts/install-linux.sh\`, see [docs/install.md](${repo}/blob/${tag}/docs/install.md).
+
+---
+
+**Full changelog:** [CHANGELOG.md](${repo}/blob/${tag}/CHANGELOG.md)`);

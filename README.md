@@ -8,9 +8,6 @@ Runs in your browser or as a desktop app. No account and no API key.
 [![CI](https://github.com/openwick-io/openwick/actions/workflows/ci.yml/badge.svg)](https://github.com/openwick-io/openwick/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/openwick-io/openwick?display_name=tag&sort=semver)](https://github.com/openwick-io/openwick/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![TypeScript](https://img.shields.io/badge/TypeScript-React-3178c6.svg)](apps/app)
-[![Rust](https://img.shields.io/badge/Rust-Tauri%202-orange.svg)](apps/app/src-tauri)
-[![Platforms](https://img.shields.io/badge/platforms-web%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-lightgrey.svg)](docs/install.md)
 
 [**Open the web app**](https://openwick.io/app) · [Download](https://openwick.io/download) · [Marketplace](https://openwick.io) · [Docs](docs/)
 

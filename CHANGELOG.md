@@ -7,7 +7,10 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [0.1.0] - 2026-12-08
 
-First release.
+The first public release of Openwick: a free, open-source charting app for crypto markets that runs in the browser and
+as a desktop app for Linux, macOS and Windows. It draws its own chart, streams live Binance data, runs your indicators
+and strategies in a sandbox on your own device, and puts the openwick.io Marketplace next to your chart. No account and
+no API key are needed to chart, script and backtest.
 
 ### Added
 
