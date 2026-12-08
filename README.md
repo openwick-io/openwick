@@ -3,7 +3,7 @@
 # Openwick
 
 **A free, open-source charting app for crypto markets, with scripts, backtests and a marketplace.**<br>
-Runs in your browser or as a desktop app. No account and no API key.
+Runs in your browser, on your desktop and on Android. No account and no API key.
 
 [![CI](https://github.com/openwick-io/openwick/actions/workflows/ci.yml/badge.svg)](https://github.com/openwick-io/openwick/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/openwick-io/openwick?display_name=tag&sort=semver)](https://github.com/openwick-io/openwick/releases/latest)
@@ -56,8 +56,10 @@ or [openwick.io/download](https://openwick.io/download), or use the web app with
 | Linux    | `.AppImage`, `.deb`, `.rpm`   |
 | macOS    | `.dmg` (Apple Silicon, Intel) |
 | Windows  | `.msi`, `.exe`                |
+| Android  | `.apk`                        |
 
-The builds are not code-signed yet, so macOS and Windows may warn on first start. On Linux you can also build and
+The desktop builds are not code-signed yet, so macOS and Windows may warn on first start. On Android, allow installing
+apps from your browser when asked. On Linux you can also build and
 install from source with `./scripts/install-linux.sh`. Details: [docs/install.md](docs/install.md).
 
 ## Quick start
@@ -102,7 +104,7 @@ See [docs/development.md](docs/development.md) for the desktop app, tests and la
 - More exchanges and user-supplied data sources
 - Saved layouts with multiple charts
 - A WebGL rendering backend
-- Signed desktop releases, Android and iOS builds
+- Signed desktop and Android releases, an iOS build
 
 ## Security
 

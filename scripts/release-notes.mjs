@@ -34,6 +34,7 @@ console.log(`${body}
 | Linux (x64) | \`.AppImage\`, \`.deb\`, \`.rpm\` |
 | macOS (Apple Silicon, Intel) | \`.dmg\` |
 | Windows (x64) | \`.msi\`, \`.exe\` |
+| Android | \`.apk\` (allow installs from your browser when asked) |
 
 Or use the web app at [openwick.io/app](https://openwick.io/app) with nothing to install. The installers are not
 code-signed yet, so macOS and Windows may show a security warning on first start. Linux users can also build from

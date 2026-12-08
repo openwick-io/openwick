@@ -111,3 +111,77 @@ jobs:
           name: openwick-${{ runner.os }}-${{ runner.arch }}-${{ strategy.job-index }}
           path: ${{ join(fromJSON(steps.tauri.outputs.artifactPaths), '\n') }}
           if-no-files-found: error
+
+  android:
+    name: Android (APK)
+    needs: build # the draft release exists once the desktop builds have run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Install the NDK
+        run: sdkmanager --install "ndk;27.2.12479018" && echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android,wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack@0.15.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build the APK (all Android architectures in one file)
+        run: pnpm --filter @openwick/app tauri android build --apk --ci
+
+      - name: Sign the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          version=$(node scripts/set-version.mjs --check | tail -1)
+          unsigned=$(find apps/app/src-tauri/gen/android/app/build/outputs/apk -name '*-release-unsigned.apk' | head -1)
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.jks
+          else
+            # No release key configured yet: sign with a one-off key so the APK installs. Updates then need an uninstall.
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; signing with a one-off key"
+            KEYSTORE_PASSWORD=$(openssl rand -hex 16); KEY_ALIAS=openwick
+            keytool -genkeypair -keystore release.jks -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" \
+              -alias "$KEY_ALIAS" -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Openwick"
+          fi
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$bt/zipalign" -f -p 4 "$unsigned" aligned.apk
+          "$bt/apksigner" sign --ks release.jks --ks-pass "pass:$KEYSTORE_PASSWORD" --ks-key-alias "$KEY_ALIAS" \
+            --out "Openwick_${version}_android.apk" aligned.apk
+          "$bt/apksigner" verify "Openwick_${version}_android.apk"
+          rm -f release.jks aligned.apk
+          echo "APK=Openwick_${version}_android.apk" >> "$GITHUB_ENV"
+
+      - name: Attach the APK to the draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" "$APK" --clobber
+
+      - name: Keep the APK as an artifact (manual runs)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwick-android
+          path: ${{ env.APK }}
+          if-no-files-found: error

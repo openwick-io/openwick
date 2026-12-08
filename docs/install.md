@@ -14,6 +14,7 @@ Installers for Linux, macOS and Windows are attached to each
 | Linux (x64)          | `.AppImage`, `.deb`, `.rpm` |
 | macOS (Apple, Intel) | `.dmg`                      |
 | Windows (x64)        | `.msi`, `.exe`              |
+| Android (7 or newer) | `.apk`                      |
 
 The builds are not code-signed yet. macOS and Windows may show a security warning on first start.
 

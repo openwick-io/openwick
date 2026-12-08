@@ -15,6 +15,10 @@ import {
   type Timeframe,
 } from '../data';
 
+/** Phone-sized screen (the sidebar would cover the chart). */
+const narrowScreen = () =>
+  typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 820px)').matches;
+
 export type SidebarTab = 'watchlist' | 'signals' | 'objects' | 'data' | 'alerts';
 export type BottomTab = 'signals' | 'strategy' | 'editor';
 export type ThemeName = 'dark' | 'light';
@@ -239,8 +243,9 @@ export function defaultWorkspace(): Workspace {
     splits: { ...DEFAULT_SPLITS },
     presets: [],
     watchlist: migrateSymbolList(DEFAULT_WATCHLIST),
-    sidebarTab: 'watchlist',
-    bottomOpen: true,
+    // phones start with the chart alone; the sidebar and bottom panel are one tap away
+    sidebarTab: narrowScreen() ? null : 'watchlist',
+    bottomOpen: !narrowScreen(),
     bottomTab: 'signals',
     magnet: false,
     stayInDrawing: true,

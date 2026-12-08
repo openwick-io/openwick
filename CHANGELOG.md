@@ -5,6 +5,23 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+Openwick on Android. This release adds an Android app next to the desktop installers: the same charts, drawing tools,
+scripts, backtests and Marketplace, with the native script engine running on your phone. Download the `.apk` below or
+from [openwick.io/download](https://openwick.io/download), which now picks the right file for your system on its own.
+
+### Added
+
+- Android app (`Openwick_<version>_android.apk`, one file for all Android architectures), built and signed by the
+  release workflow and attached to the GitHub Release.
+- On Android, sign-in tokens are kept in the app's private storage, and links open in the system browser.
+
+### Changed
+
+- Release notes include a download table for every platform and a link to the full changelog.
+- Leaner README badges and a tidier repository root (contributing and security files live in `.github/`).
+
 ## [0.1.0] - 2026-12-08
 
 The first public release of Openwick: a free, open-source charting app for crypto markets that runs in the browser and
@@ -30,5 +47,6 @@ no API key are needed to chart, script and backtest.
 - Desktop app (Tauri 2) for Linux, macOS and Windows, and `scripts/install-linux.sh`.
 - Release workflow: a `v*` tag builds the installers into a draft GitHub Release.
 
-[Unreleased]: https://github.com/openwick-io/openwick/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/openwick-io/openwick/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/openwick-io/openwick/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/openwick-io/openwick/releases/tag/v0.1.0

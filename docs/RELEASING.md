@@ -11,3 +11,11 @@ Releases are tag-driven. Pushing a tag `v*` builds the installers for Linux, mac
 
 `node scripts/release-notes.mjs X.Y.Z` prints the notes the workflow will use. The workflow fails if the tag
 does not match the version in the files. A tag with a hyphen (`v0.2.0-rc.1`) is marked as a pre-release.
+
+## Android
+
+The `android` job builds one universal `.apk` after the desktop builds and attaches it to the same draft release as
+`Openwick_<version>_android.apk`. It signs with the release key from the repository secrets `ANDROID_KEYSTORE_BASE64`
+(the `.jks` file, base64), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Without them it signs with a one-off
+key and warns: such an APK installs, but the next version cannot update it in place. Keep the release key safe, a lost
+key means users have to uninstall and reinstall.
