@@ -5,6 +5,19 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+### Added
+
+- Tooltips on the toolbar, top bar, legend, object tree and bottom panel buttons, with keyboard shortcuts shown as
+  key caps (for example "Undo Ctrl+Z").
+
+### Changed
+
+- The chart is smoother: moving the mouse over it now only repaints the crosshair, axis tags and tooltips instead of
+  the whole chart. Panning, zooming and resizing still repaint fully.
+- Adding, hiding or recolouring an indicator no longer recalculates the other indicators.
+
 ## [0.3.3] - 2026-12-08
 
 ### Fixed
