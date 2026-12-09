@@ -368,49 +368,72 @@ button.link {
   padding: 0;
 }
 
-/* tooltips */
+/* tooltips (see components/Tooltip.tsx: one fixed node, driven by data-tip attributes).
+   Same surface, hairline and type as the popovers, just smaller. */
 [data-tip] {
   position: relative;
 }
-[data-tip]:hover::after {
-  content: attr(data-tip);
-  position: absolute;
-  z-index: 100;
-  top: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
+.tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  max-width: 220px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-2);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.1s ease,
+    visibility 0s linear 0.1s;
+}
+.tip.show {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.tip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   white-space: nowrap;
-  background: var(--tip-bg);
-  color: var(--tip-fg);
+}
+.tip-title {
   font-size: 11.5px;
   font-weight: 500;
-  padding: 4px 8px;
-  border-radius: var(--radius-xs);
-  pointer-events: none;
-  box-shadow: var(--shadow-1);
-  animation: tip-in 0.12s ease 0.45s both;
+  line-height: 1.3;
 }
-[data-tip-side='right']:hover::after {
-  top: 50%;
-  left: calc(100% + 8px);
-  transform: translateY(-50%);
+.tip-keys {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 2px;
 }
-[data-tip-side='left']:hover::after {
-  top: 50%;
-  left: auto;
-  right: calc(100% + 8px);
-  transform: translateY(-50%);
+.tip-keys[hidden],
+.tip-desc[hidden] {
+  display: none;
 }
-[data-tip-side='top']:hover::after {
-  top: auto;
-  bottom: calc(100% + 6px);
+.tip kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 3px;
+  color: var(--muted);
 }
-@keyframes tip-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
+.tip-desc {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tip {
+    transition: none;
   }
 }
 

@@ -132,7 +132,9 @@ export function EditorPanel(p: {
           className="btn small"
           data-testid="editor-save"
           onClick={p.onSave}
-          data-tip="Ctrl/Cmd+S"
+          data-tip="Save"
+          data-tip-desc="Keep this script in My scripts."
+          data-tip-key="Ctrl+S"
           data-tip-side="top"
         >
           {draft.saved ? 'Saved ✓' : 'Save'}
@@ -142,7 +144,9 @@ export function EditorPanel(p: {
           className="btn small primary"
           data-testid="editor-run"
           onClick={p.onRun}
-          data-tip="Ctrl/Cmd+Enter"
+          data-tip={p.onChart ? 'Update chart' : 'Add to chart'}
+          data-tip-desc="Run the script on this chart."
+          data-tip-key="Ctrl+Enter"
           data-tip-side="top"
         >
           {p.onChart ? 'Update chart' : 'Add to chart'}

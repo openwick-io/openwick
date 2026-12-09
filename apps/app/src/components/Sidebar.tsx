@@ -413,16 +413,27 @@ export function ObjectTree(p: {
               <button
                 type="button"
                 aria-label="Toggle visibility"
+                data-tip={s.visible ? 'Hide' : 'Show'}
                 onClick={() => p.onToggleStudy(s.id)}
               >
                 <Icon name={s.visible ? 'eye' : 'eyeOff'} size={15} />
               </button>
               {(s.config || s.scriptId) && (
-                <button type="button" aria-label="Settings" onClick={() => p.onStudySettings(s.id)}>
+                <button
+                  type="button"
+                  aria-label="Settings"
+                  data-tip="Settings"
+                  onClick={() => p.onStudySettings(s.id)}
+                >
                   <Icon name="settings" size={15} />
                 </button>
               )}
-              <button type="button" aria-label="Remove" onClick={() => p.onRemoveStudy(s.id)}>
+              <button
+                type="button"
+                aria-label="Remove"
+                data-tip="Remove"
+                onClick={() => p.onRemoveStudy(s.id)}
+              >
                 <Icon name="trash" size={15} />
               </button>
             </span>
@@ -450,6 +461,7 @@ export function ObjectTree(p: {
                 <button
                   type="button"
                   aria-label="Toggle visibility"
+                  data-tip={d.hidden ? 'Show' : 'Hide'}
                   onClick={(e) => {
                     e.stopPropagation();
                     p.onToggleDrawing(d.id);
@@ -460,6 +472,7 @@ export function ObjectTree(p: {
                 <button
                   type="button"
                   aria-label="Remove"
+                  data-tip="Remove"
                   onClick={(e) => {
                     e.stopPropagation();
                     p.onRemoveDrawing(d.id);

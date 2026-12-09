@@ -36,6 +36,7 @@ import { LayoutGrid, LayoutMenu } from './components/Layouts';
 import { ReplayBar, ReplayButton } from './components/Replay';
 import { DataWindow, ObjectTree, SidebarTabs, SignalsPanel, Watchlist } from './components/Sidebar';
 import { Toasts, useToasts } from './components/Toasts';
+import { TooltipLayer } from './components/Tooltip';
 import { TopBar } from './components/TopBar';
 import {
   TF_LABEL,
@@ -1297,6 +1298,7 @@ export function App() {
         </Suspense>
       )}
       <Toasts toasts={toasts} onDismiss={dismiss} />
+      <TooltipLayer />
     </div>
   );
 }

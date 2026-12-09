@@ -96,6 +96,12 @@ export interface Renderer {
   /** Called when the CSS size or devicePixelRatio changes. */
   resize(width: number, height: number, dpr: number): void;
   render(scene: Scene): void;
+  /**
+   * Repaint only the crosshair (lines, axis tags, time label, marker tooltip) on top of the base
+   * layer drawn by the last `render`. `scene` has the same geometry as that render; only
+   * `crosshair` / `pane.crosshairTag` differ. Optional: without it every frame is a full render.
+   */
+  renderOverlay?(scene: Scene): void;
   /** Width in CSS px of `text` in the chart font (used for axis sizing and hit boxes). */
   measureText(text: string): number;
   /** Drop cached text metrics (call after web fonts finish loading). */

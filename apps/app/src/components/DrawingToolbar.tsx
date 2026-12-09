@@ -82,6 +82,7 @@ export function DrawingToolbar(p: {
           key={t.tool}
           icon={t.icon}
           label={t.label}
+          desc={t.tool === 'cursor' ? 'Plain pointer. Select and move drawings, no crosshair.' : 'Follow the pointer with price and time readouts.'}
           active={p.tool === t.tool}
           onClick={() => p.onTool(t.tool)}
           size={20}
@@ -91,7 +92,9 @@ export function DrawingToolbar(p: {
       <span className="drawbar-sep" />
       <IconButton
         icon="search"
-        label="Find a drawing tool (Ctrl+Shift+D)"
+        label="Find a drawing tool"
+        desc="Search every drawing tool by name."
+        shortcut="Ctrl+Shift+D"
         onClick={() => dp.setSearchOpen(true)}
         size={20}
         tipSide="right"
@@ -105,6 +108,7 @@ export function DrawingToolbar(p: {
               className={`icon-btn${p.tool === t ? ' active' : ''}`}
               aria-label={`Favourite: ${LABEL.get(t) ?? t}`}
               data-tip={LABEL.get(t) ?? t}
+              data-tip-desc="Favourite tool. Click to draw."
               data-tip-side="right"
               data-testid={`draw-fav-${t}`}
               onClick={() => p.onTool(p.tool === t ? 'crosshair' : t)}
@@ -127,6 +131,7 @@ export function DrawingToolbar(p: {
               aria-haspopup="menu"
               aria-expanded={open === g.id}
               data-tip={`${g.label}: ${label}`}
+              data-tip-desc="Click to draw, or open the menu for more tools."
               data-tip-side="right"
               data-testid={`draw-group-${g.id}`}
               onClick={(e) => {
@@ -216,6 +221,7 @@ export function DrawingToolbar(p: {
         className={`icon-btn${dp.magnetMode !== 'off' ? ' active' : ''}`}
         aria-label={`Magnet: ${dp.magnetMode} (click to change)`}
         data-tip={`Magnet: ${dp.magnetMode}`}
+        data-tip-desc="Snap points to OHLC. Click to cycle off, weak, strong."
         data-tip-side="right"
         data-testid="draw-magnet"
         data-mode={dp.magnetMode}
@@ -231,6 +237,7 @@ export function DrawingToolbar(p: {
       <IconButton
         icon="pencil"
         label={p.stay ? 'Stay in drawing mode: on' : 'Stay in drawing mode: off'}
+        desc="Keep the tool active after each drawing. Esc leaves it."
         active={p.stay}
         onClick={p.onStay}
         size={20}
@@ -239,6 +246,7 @@ export function DrawingToolbar(p: {
       <IconButton
         icon={p.locked ? 'lock' : 'unlock'}
         label={p.locked ? 'Unlock drawings' : 'Lock all drawings'}
+        desc="Locked drawings can be selected but not moved."
         active={p.locked}
         onClick={p.onLock}
         size={20}
@@ -247,6 +255,7 @@ export function DrawingToolbar(p: {
       <IconButton
         icon={p.hidden ? 'eyeOff' : 'eye'}
         label={p.hidden ? 'Show drawings' : 'Hide all drawings'}
+        desc="Hide every drawing without deleting it."
         active={p.hidden}
         onClick={p.onHide}
         size={20}
@@ -255,6 +264,7 @@ export function DrawingToolbar(p: {
       <IconButton
         icon="trash"
         label="Remove all drawings"
+        desc="Delete every drawing on this symbol."
         onClick={p.onDeleteAll}
         size={20}
         tipSide="right"

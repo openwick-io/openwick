@@ -15,7 +15,8 @@ function UtcClock() {
   const d = new Date(now);
   const p = (n: number) => String(n).padStart(2, '0');
   return (
-    <span className="clock num" data-tip="All times are UTC">
+    <span className="clock num" data-tip="All times are UTC"
+      data-tip-desc="Chart and clock use UTC, not your local time zone.">
       {p(d.getUTCHours())}:{p(d.getUTCMinutes())}:{p(d.getUTCSeconds())} UTC
     </span>
   );
@@ -80,6 +81,7 @@ export function BottomPanel(p: {
           className={`scale-btn${p.scaleMode === 'percent' ? ' active' : ''}`}
           onClick={() => p.onScaleMode(p.scaleMode === 'percent' ? 'linear' : 'percent')}
           data-tip="Percent scale"
+          data-tip-desc="Show price as % change from the first visible bar."
           data-tip-side="top"
         >
           %
@@ -89,6 +91,7 @@ export function BottomPanel(p: {
           className={`scale-btn${p.scaleMode === 'log' ? ' active' : ''}`}
           onClick={() => p.onScaleMode(p.scaleMode === 'log' ? 'linear' : 'log')}
           data-tip="Logarithmic scale"
+          data-tip-desc="Equal percentage moves take equal height."
           data-tip-side="top"
         >
           log
@@ -98,6 +101,7 @@ export function BottomPanel(p: {
           className={`scale-btn${p.autoScale ? ' active' : ''}`}
           onClick={p.onAuto}
           data-tip="Auto-fit price scale"
+          data-tip-desc="Rescale to the visible bars. Double-click the axis does the same."
           data-tip-side="top"
         >
           auto
@@ -108,6 +112,8 @@ export function BottomPanel(p: {
           className="icon-btn"
           onClick={p.onToggle}
           aria-label={p.open ? 'Collapse panel' : 'Expand panel'}
+          data-tip={p.open ? 'Collapse panel' : 'Expand panel'}
+          data-tip-side="top"
         >
           <Icon name={p.open ? 'chevronDown' : 'chevronUp'} size={16} />
         </button>
