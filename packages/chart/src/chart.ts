@@ -207,7 +207,8 @@ export class Chart {
   private readonly listeners = new Map<keyof ChartEvents, Set<(v: never) => void>>();
 
   private raf = 0;
-  private dirty = false;
+  /** 0 = clean, 1 = crosshair overlay only, 2 = full repaint. */
+  private dirty: 0 | 1 | 2 = 0;
   private destroyed = false;
   private readonly resizeObserver: ResizeObserver;
   private readonly detachInput: () => void;
@@ -246,7 +247,7 @@ export class Chart {
         this.pointer = null;
         this.setHoveredMarker(null);
         this.emitCrosshair();
-        this.invalidate();
+        this.invalidateOverlay();
       },
       onZoom: (factor, anchorX) => this.zoomAt(factor, anchorX),
       onScroll: (dx) => this.panBy(dx),
@@ -857,18 +858,37 @@ export class Chart {
 
   // ---------------------------------------------------------------- rendering
 
+  /** Schedule a full repaint (scene rebuilt, base layer redrawn). */
   private invalidate(): void {
-    this.dirty = true;
+    this.schedule(2);
+  }
+
+  /**
+   * Schedule a repaint of the crosshair only. The base layer (candles, studies, drawings, axes) is
+   * reused, so pointer moves stay cheap however many elements are on the chart.
+   */
+  private invalidateOverlay(): void {
+    this.schedule(1);
+  }
+
+  private schedule(level: 1 | 2): void {
+    if (level > this.dirty) this.dirty = level;
     if (this.raf || this.destroyed) return;
     this.raf = requestAnimationFrame(() => {
       this.raf = 0;
-      if (this.destroyed || !this.dirty) return;
-      this.dirty = false;
-      if (this.width > 0 && this.height > 0) {
-        const scene = this.buildScene();
-        this.renderer.render(scene);
-        this.emitLayout(scene);
+      const mode = this.dirty;
+      this.dirty = 0;
+      if (this.destroyed || mode === 0) return;
+      if (this.width <= 0 || this.height <= 0) return;
+      const cached = this.scene;
+      if (mode === 1 && cached && this.renderer.renderOverlay) {
+        this.applyCrosshair(cached);
+        this.renderer.renderOverlay(cached);
+        return;
       }
+      const scene = this.buildScene();
+      this.renderer.render(scene);
+      this.emitLayout(scene);
     });
   }
 
@@ -1039,42 +1059,6 @@ export class Chart {
     const timeAxis: Rect = { x: 0, y: this.height - this.axisH, w: this.width, h: this.axisH };
     const mainPane = panes[0] as PaneScene;
 
-    // --- crosshair
-    let crosshair: Scene['crosshair'] = null;
-    const p = this.pointer;
-    // Touch editing shows the crosshair on the point being moved (the finger is offset from it).
-    const touchEdit =
-      !!p?.touch && (this.drag?.kind === 'handle' || this.drag?.kind === 'createMove');
-    const dragging =
-      this.drag && this.drag.kind !== 'pan' && this.drag.kind !== 'crosshair' && !touchEdit;
-    // On touch the crosshair only shows after a long press (or while drawing), never while panning.
-    const touchHidden = !!p?.touch && this.touchCrosshair === 'off' && !this.creating && !touchEdit;
-    if (p && !touchHidden && p.x >= 0 && p.x < plotW && p.y >= 0 && p.y < timeAxis.y && !dragging) {
-      const pane = panes.find((q) => p.y >= q.rect.y && p.y < q.rect.y + q.rect.h);
-      const tm = xScale.fromPx(p.x);
-      const idx = nearestIndex(candles, tm - this.interval / 2);
-      const snapT = idx >= 0 ? (candles[idx] as Candle).time : tm;
-      const x = idx >= 0 ? xScale.toPx(snapT + this.interval / 2) : p.x;
-      crosshair = {
-        x,
-        y: pane ? p.y : null,
-        timeLabel: formatCrosshairTime(snapT, this.interval),
-        lines: !p.touch || this.drag !== null || this.touchCrosshair !== 'off' || !!this.creating,
-      };
-      if (pane) {
-        const v = pane.yScale.fromPx(p.y);
-        let text: string;
-        if (pane.main && this.scaleMode === 'percent')
-          text = formatPercent(toScaleSpace(v, 'percent', (pane.yScale as PriceScale).base));
-        else if (pane.main) text = formatValue(v, precision);
-        else {
-          const s = this.studies.find((q) => q.id === pane.id);
-          text = this.studyFormatter(s?.precision ?? 'price', precision)(v);
-        }
-        pane.crosshairTag = { y: p.y, text, bg: t.crosshairLabel, fg: t.onCrosshairLabel };
-      }
-    }
-
     // --- drawings (main pane)
     const ctx = {
       plot: mainPane.rect,
@@ -1174,13 +1158,55 @@ export class Chart {
       panes,
       lastPriceLine,
       overlayLines: overlayPx,
-      crosshair,
+      crosshair: null,
       drawings,
       markers,
       precision,
     };
+    this.applyCrosshair(scene);
     this.scene = scene;
     return scene;
+  }
+
+  /** (Re)compute the crosshair and its axis tags on `s` from the current pointer. */
+  private applyCrosshair(s: Scene): void {
+    const t = this.theme;
+    const { panes, xScale, timeAxis, candles, precision } = s;
+    const plotW = s.axisX;
+    for (const pane of panes) pane.crosshairTag = null;
+    s.crosshair = null;
+    const p = this.pointer;
+    // Touch editing shows the crosshair on the point being moved (the finger is offset from it).
+    const touchEdit =
+      !!p?.touch && (this.drag?.kind === 'handle' || this.drag?.kind === 'createMove');
+    const dragging =
+      this.drag && this.drag.kind !== 'pan' && this.drag.kind !== 'crosshair' && !touchEdit;
+    // On touch the crosshair only shows after a long press (or while drawing), never while panning.
+    const touchHidden = !!p?.touch && this.touchCrosshair === 'off' && !this.creating && !touchEdit;
+    if (!p || touchHidden || dragging || p.x < 0 || p.x >= plotW || p.y < 0 || p.y >= timeAxis.y)
+      return;
+    const pane = panes.find((q) => p.y >= q.rect.y && p.y < q.rect.y + q.rect.h);
+    const tm = xScale.fromPx(p.x);
+    const idx = nearestIndex(candles, tm - this.interval / 2);
+    const snapT = idx >= 0 ? (candles[idx] as Candle).time : tm;
+    const x = idx >= 0 ? xScale.toPx(snapT + this.interval / 2) : p.x;
+    s.crosshair = {
+      x,
+      y: pane ? p.y : null,
+      timeLabel: formatCrosshairTime(snapT, this.interval),
+      lines: !p.touch || this.drag !== null || this.touchCrosshair !== 'off' || !!this.creating,
+    };
+    if (!pane) return;
+    const v = pane.yScale.fromPx(p.y);
+    let text: string;
+    if (pane.main && this.scaleMode === 'percent')
+      text = formatPercent(toScaleSpace(v, 'percent', (pane.yScale as PriceScale).base));
+    else if (pane.main) text = formatValue(v, precision);
+    else {
+      const st = this.studies.find((q) => q.id === pane.id);
+      text = this.studyFormatter(st?.precision ?? 'price', precision)(v);
+    }
+    pane.crosshairTag = { y: p.y, text, bg: t.crosshairLabel, fg: t.onCrosshairLabel };
   }
 
   private studyFormatter(
@@ -1716,7 +1742,10 @@ export class Chart {
       this.updateHover(p);
     }
     this.emitCrosshair();
-    this.invalidate();
+    // Plain hovering only moves the crosshair; every other gesture changes the base layer.
+    if (this.drag && pressed) this.invalidate();
+    else if (this.creating) this.invalidate();
+    else this.invalidateOverlay();
   }
 
   private replaceDrawing(d: Drawing): void {

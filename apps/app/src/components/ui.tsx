@@ -27,6 +27,8 @@ export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => vo
 export function IconButton({
   icon,
   label,
+  desc,
+  shortcut,
   onClick,
   active,
   disabled,
@@ -39,6 +41,10 @@ export function IconButton({
   testId?: string;
   icon: IconName;
   label: string;
+  /** One-line explanation shown under the title in the tooltip. */
+  desc?: string;
+  /** Keyboard shortcut shown as key caps, e.g. `Alt+T`. */
+  shortcut?: string;
   onClick?: () => void;
   active?: boolean;
   disabled?: boolean;
@@ -54,6 +60,8 @@ export function IconButton({
       aria-label={label}
       aria-pressed={active}
       data-tip={label}
+      data-tip-desc={desc}
+      data-tip-key={shortcut}
       data-tip-side={tipSide}
       disabled={disabled}
       onClick={onClick}

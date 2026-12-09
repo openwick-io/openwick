@@ -16,7 +16,7 @@ import {
 import { TIMEFRAME_MS } from '../data';
 import { readJson, writeJson } from '../lib/storage';
 import { ReplayEngine, indexAtTime, type ReplayView } from '../replay/engine';
-import { buildIndicatorStudy, type ComputedStudy } from '../studies/build';
+import { buildIndicatorStudy, type ComputedStudy, type IndicatorCache } from '../studies/build';
 import { setCrosshair } from './crosshair';
 import { useMarketData } from './useMarketData';
 import { useScripts, type ScriptRun } from './useScripts';
@@ -277,15 +277,21 @@ export function useCell(o: UseCellOpts) {
   }, [chart, index, persistDrawings]);
 
   // ---------------------------------------------------------------- studies & scripts (visible candles only)
+  const indicatorCache = useRef<IndicatorCache>(new Map());
   const builtin = useMemo<ComputedStudy[]>(() => {
     if (!ready) return [];
     const candles = candlesRef.current;
-    return cfg.studies
-      .map((s) => buildIndicatorStudy(s, candles))
+    const cache = indicatorCache.current;
+    const rev = `${cfg.symbol}|${cfg.timeframe}|${version}`;
+    const out = cfg.studies
+      .map((s) => buildIndicatorStudy(s, candles, cache, rev))
       .filter((s): s is ComputedStudy => s !== null);
+    const live = new Set(cfg.studies.map((s) => s.id));
+    for (const id of [...cache.keys()]) if (!live.has(id)) cache.delete(id);
+    return out;
     // version: recompute on live ticks and replay steps
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cfg.studies, version, ready]);
+  }, [cfg.studies, cfg.symbol, cfg.timeframe, version, ready]);
 
   const scriptRun = useScripts({
     scripts: cfg.scripts,

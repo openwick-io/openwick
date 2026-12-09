@@ -13,6 +13,10 @@ export class Canvas2DRenderer implements Renderer {
   private dpr = 1;
   private font = '';
   private readonly textWidths = new Map<string, number>();
+  /** Copy of the last base layer (everything but the crosshair), blitted by `renderOverlay`. */
+  private readonly base: HTMLCanvasElement = document.createElement('canvas');
+  private baseCtx: CanvasRenderingContext2D;
+  private baseValid = false;
 
   constructor(canvas?: HTMLCanvasElement) {
     this.canvas = canvas ?? document.createElement('canvas');
@@ -20,6 +24,9 @@ export class Canvas2DRenderer implements Renderer {
     const ctx = this.canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Canvas 2D context unavailable');
     this.ctx = ctx;
+    const baseCtx = this.base.getContext('2d', { alpha: false });
+    if (!baseCtx) throw new Error('Canvas 2D context unavailable');
+    this.baseCtx = baseCtx;
   }
 
   resize(width: number, height: number, dpr: number): void {
@@ -28,10 +35,12 @@ export class Canvas2DRenderer implements Renderer {
     this.canvas.style.height = `${height}px`;
     this.canvas.width = Math.max(1, Math.round(width * dpr));
     this.canvas.height = Math.max(1, Math.round(height * dpr));
+    this.baseValid = false;
   }
 
   clearTextCache(): void {
     this.textWidths.clear();
+    this.baseValid = false;
   }
 
   measureText(text: string): number {
@@ -52,6 +61,16 @@ export class Canvas2DRenderer implements Renderer {
     return (Math.floor(v * this.dpr) + 0.5) / this.dpr;
   }
 
+  private prepare(s: Scene): void {
+    const { ctx, dpr } = this;
+    const t = s.theme;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = `${t.fontSize}px ${t.fontFamily}`;
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'butt';
+  }
+
   render(s: Scene): void {
     const { ctx, dpr } = this;
     const t = s.theme;
@@ -63,11 +82,7 @@ export class Canvas2DRenderer implements Renderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = t.background;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.font = font;
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'butt';
+    this.prepare(s);
 
     for (const pane of s.panes) this.drawPane(s, pane);
 
@@ -80,6 +95,70 @@ export class Canvas2DRenderer implements Renderer {
 
     this.drawPriceAxes(s);
     this.drawTimeAxis(s);
+
+    // Keep the crosshair-free frame so pointer moves can skip all of the above.
+    const { base } = this;
+    if (base.width !== this.canvas.width || base.height !== this.canvas.height) {
+      base.width = this.canvas.width;
+      base.height = this.canvas.height;
+    }
+    this.baseCtx.setTransform(1, 0, 0, 1, 0, 0);
+    this.baseCtx.drawImage(this.canvas, 0, 0);
+    this.baseValid = true;
+
+    this.prepare(s);
+    this.drawOverlay(s);
+  }
+
+  renderOverlay(s: Scene): void {
+    if (!this.baseValid) return this.render(s);
+    const { ctx } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.base, 0, 0);
+    this.prepare(s);
+    this.drawOverlay(s);
+  }
+
+  /** Everything that follows the pointer, drawn over the base layer. */
+  private drawOverlay(s: Scene): void {
+    const { ctx } = this;
+    const t = s.theme;
+    const c = s.crosshair;
+    if (c && c.lines) {
+      ctx.lineWidth = 1 / this.dpr;
+      ctx.strokeStyle = t.crosshair;
+      ctx.setLineDash([4, 4]);
+      for (const pane of s.panes) {
+        const r = pane.rect;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(r.x, r.y, r.w, r.h);
+        ctx.clip();
+        ctx.beginPath();
+        const x = this.snap(c.x);
+        ctx.moveTo(x, r.y);
+        ctx.lineTo(x, r.y + r.h);
+        if (c.y !== null && c.y >= r.y && c.y < r.y + r.h) {
+          const y = this.snap(c.y);
+          ctx.moveTo(r.x, y);
+          ctx.lineTo(r.x + r.w, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.setLineDash([]);
+    }
+    for (const pane of s.panes) {
+      if (!pane.crosshairTag) continue;
+      const r = pane.rect;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(s.axisX, r.y, s.width - s.axisX, r.h);
+      ctx.clip();
+      this.tag(s, pane, pane.crosshairTag);
+      ctx.restore();
+    }
+    if (c) this.drawTimeLabel(s, c);
     const hovered = s.markers.find((m) => m.hovered);
     if (hovered) this.drawMarkerTooltip(s, hovered);
   }
@@ -147,24 +226,6 @@ export class Canvas2DRenderer implements Renderer {
       // pane title watermark-ish is rendered by the host legend
     }
 
-    // crosshair
-    const c = s.crosshair;
-    if (c && c.lines) {
-      ctx.lineWidth = 1 / this.dpr;
-      ctx.strokeStyle = t.crosshair;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      const x = this.snap(c.x);
-      ctx.moveTo(x, r.y);
-      ctx.lineTo(x, r.y + r.h);
-      if (c.y !== null && c.y >= r.y && c.y < r.y + r.h) {
-        const y = this.snap(c.y);
-        ctx.moveTo(r.x, y);
-        ctx.lineTo(r.x + r.w, y);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
     ctx.restore();
   }
 
@@ -846,7 +907,6 @@ export class Canvas2DRenderer implements Renderer {
           }
         }
       }
-      if (pane.crosshairTag) this.tag(s, pane, pane.crosshairTag);
       ctx.restore();
     }
   }
@@ -911,19 +971,28 @@ export class Canvas2DRenderer implements Renderer {
         : `${t.fontSize}px ${t.fontFamily}`;
       ctx.fillText(tick.label, Math.round(x * dpr) / dpr, mid);
     }
-    ctx.font = `${t.fontSize}px ${t.fontFamily}`;
-    const c = s.crosshair;
-    if (c) {
-      const w = this.measureText(c.timeLabel) + 16;
-      const h = ax.h - 6;
-      let x = c.x - w / 2;
-      x = Math.max(0, Math.min(x, s.axisX - w));
-      ctx.fillStyle = t.crosshairLabel;
-      this.roundRect(x, ax.y + 3, w, h, 2);
-      ctx.fill();
-      ctx.fillStyle = t.onCrosshairLabel;
-      ctx.fillText(c.timeLabel, x + w / 2, mid);
-    }
+    ctx.restore();
+  }
+
+  private drawTimeLabel(s: Scene, c: NonNullable<Scene['crosshair']>): void {
+    const { ctx } = this;
+    const t = s.theme;
+    const ax = s.timeAxis;
+    const mid = ax.y + ax.h / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, ax.y, s.axisX, ax.h);
+    ctx.clip();
+    ctx.textAlign = 'center';
+    const w = this.measureText(c.timeLabel) + 16;
+    const h = ax.h - 6;
+    let x = c.x - w / 2;
+    x = Math.max(0, Math.min(x, s.axisX - w));
+    ctx.fillStyle = t.crosshairLabel;
+    this.roundRect(x, ax.y + 3, w, h, 2);
+    ctx.fill();
+    ctx.fillStyle = t.onCrosshairLabel;
+    ctx.fillText(c.timeLabel, x + w / 2, mid);
     ctx.restore();
   }
 
