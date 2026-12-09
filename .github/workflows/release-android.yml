@@ -1,0 +1,113 @@
+name: Release (Android)
+
+# Builds the Android APK and attaches it to the GitHub Release of the same version.
+#   v1.2.3          runs next to the desktop release workflow and waits for its draft release
+#   android-v1.2.3  rebuilds only the APK for release v1.2.3 (e.g. after a failed run)
+# "Run workflow" builds without releasing and keeps the APK as a workflow artifact.
+on:
+  push:
+    tags: ['v*', 'android-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Android (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Use the runner's Android SDK and NDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "SDK: $ANDROID_SDK_ROOT, NDK: $ANDROID_NDK_LATEST_HOME"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android,wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack@0.15.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Version
+        run: |
+          version=$(node scripts/set-version.mjs --check | tail -1)
+          case "$GITHUB_REF_NAME" in
+            v*|android-v*)
+              want="${GITHUB_REF_NAME#android-}"; want="${want#v}"
+              [ "$version" = "$want" ] || { echo "Tag $GITHUB_REF_NAME does not match version $version" >&2; exit 1; } ;;
+          esac
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # 64-bit only: the script engine's Starlark dependency (pagable) does not build for 32-bit targets.
+      # arm64 covers practically every phone since 2017; x86_64 is for emulators and Chromebooks.
+      - name: Build the APK (arm64 and x86_64 in one file)
+        run: pnpm --filter @openwick/app tauri android build --apk --ci --target aarch64 --target x86_64
+
+      - name: Sign the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          unsigned=$(find apps/app/src-tauri/gen/android/app/build/outputs/apk -name '*-release-unsigned.apk' | head -1)
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.jks
+          else
+            # No release key configured yet: sign with a one-off key so the APK installs. Updates then need an uninstall.
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; signing with a one-off key"
+            KEYSTORE_PASSWORD=$(openssl rand -hex 16); KEY_ALIAS=openwick
+            keytool -genkeypair -keystore release.jks -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" \
+              -alias "$KEY_ALIAS" -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Openwick"
+          fi
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$bt/zipalign" -f -p 4 "$unsigned" aligned.apk
+          "$bt/apksigner" sign --ks release.jks --ks-pass "pass:$KEYSTORE_PASSWORD" --ks-key-alias "$KEY_ALIAS" \
+            --out "Openwick_${VERSION}_android.apk" aligned.apk
+          "$bt/apksigner" verify "Openwick_${VERSION}_android.apk"
+          rm -f release.jks aligned.apk
+          echo "APK=Openwick_${VERSION}_android.apk" >> "$GITHUB_ENV"
+
+      - name: Attach the APK to release v${{ env.VERSION }}
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The desktop workflow creates the (draft) release; wait for it for up to an hour.
+          for i in $(seq 1 60); do
+            if gh release view "v$VERSION" >/dev/null 2>&1; then
+              gh release upload "v$VERSION" "$APK" --clobber
+              exit 0
+            fi
+            echo "Release v$VERSION does not exist yet, waiting"; sleep 60
+          done
+          echo "Release v$VERSION was not created" >&2; exit 1
+
+      - name: Keep the APK as an artifact (manual runs)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwick-android
+          path: ${{ env.APK }}
+          if-no-files-found: error

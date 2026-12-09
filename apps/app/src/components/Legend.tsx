@@ -8,6 +8,7 @@ import {
 } from '@openwick/chart';
 import { useCrosshairIndex } from '../state/crosshair';
 import type { ComputedStudy } from '../studies/build';
+import { displaySymbol, sourceOf, SOURCES } from '../data';
 import { Icon } from './icons';
 
 export function fmt(v: number | undefined, precision: Precision, pricePrec: number): string {
@@ -44,16 +45,30 @@ function StudyRow({
         <button
           type="button"
           aria-label={s.visible ? 'Hide' : 'Show'}
+          data-tip={s.visible ? 'Hide' : 'Show'}
+          data-tip-desc={s.visible ? 'Hide from the chart, keep the settings.' : 'Show on the chart again.'}
           onClick={() => onToggle(s.id)}
         >
           <Icon name={s.visible ? 'eye' : 'eyeOff'} size={15} />
         </button>
         {(s.config || s.scriptId) && (
-          <button type="button" aria-label="Settings" onClick={() => onSettings(s.id)}>
+          <button
+            type="button"
+            aria-label="Settings"
+            data-tip="Settings"
+            data-tip-desc="Change inputs and colors."
+            onClick={() => onSettings(s.id)}
+          >
             <Icon name="settings" size={15} />
           </button>
         )}
-        <button type="button" aria-label="Remove" onClick={() => onRemove(s.id)}>
+        <button
+          type="button"
+          aria-label="Remove"
+          data-tip="Remove"
+          data-tip-desc="Take it off the chart. Undo with Ctrl+Z."
+          onClick={() => onRemove(s.id)}
+        >
           <Icon name="close" size={15} />
         </button>
       </span>
@@ -73,11 +88,13 @@ export function Legend(p: {
   synthetic: boolean;
   pricePrec: number;
   showVolume: boolean;
+  /** Layout cell whose crosshair to follow (default 0). */
+  cell?: number;
   onToggle(id: string): void;
   onSettings(id: string): void;
   onRemove(id: string): void;
 }) {
-  const hoverIndex = useCrosshairIndex();
+  const hoverIndex = useCrosshairIndex(p.cell ?? 0);
   const candles = p.candlesRef.current;
   if (!p.layout || candles.length === 0) return null;
   const index = hoverIndex ?? candles.length - 1;
@@ -92,12 +109,19 @@ export function Legend(p: {
       {main && (
         <div className="legend" style={{ top: main.top + 6, maxWidth: p.layout.plotWidth - 16 }}>
           <div className="legend-row head">
-            <span className="legend-symbol">{p.symbol}</span>
+            <span className="legend-symbol">{displaySymbol(p.symbol)}</span>
+            {sourceOf(p.symbol) !== 'binance' && (
+              <span className="source-tag">{SOURCES[sourceOf(p.symbol)].short}</span>
+            )}
             <span className="legend-dot">·</span>
             <span className="legend-meta">{p.tfLabel}</span>
             <span className="legend-dot">·</span>
             {p.synthetic ? (
-              <span className="badge warn" title="Synthetic demo data, not real prices">
+              <span
+                className="badge warn"
+                data-tip="Demo data"
+                data-tip-desc="Synthetic prices for offline use. Not real market data."
+              >
                 Demo data
               </span>
             ) : (

@@ -1,0 +1,46 @@
+/* The Studio is the shared @openwick/studio workspace; this file only places it inside the app. */
+.studio-view {
+  display: contents;
+}
+/* The app's top bar is 46px high (the workspace sits below it). */
+.studio-view .sx-ide {
+  --header-h: 46px;
+}
+.sx-projsel {
+  max-width: 190px;
+  height: 28px;
+  padding-block: 0;
+}
+.studio-menu-anchor {
+  position: relative;
+}
+.studio-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 60;
+  width: 320px;
+  max-height: 70vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-2);
+}
+.studio-menu button {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.studio-menu button:hover,
+.studio-menu button:focus-visible {
+  background: var(--surface-2);
+}

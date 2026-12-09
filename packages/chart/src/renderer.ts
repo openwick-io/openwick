@@ -20,6 +20,18 @@ export interface AxisTag {
   fg: string;
   /** Optional second line (bar countdown). */
   sub?: string;
+  /** Small glyph drawn before the text. */
+  icon?: 'bell';
+  /** Hide the tag when its y is outside the pane (host overlay lines) instead of pinning it to the edge. */
+  hideOffscreen?: boolean;
+}
+
+/** A host-supplied horizontal price line (e.g. an alert level) with a tag on the price axis. */
+export interface OverlayLine {
+  id: string;
+  price: number;
+  color: string;
+  icon?: 'bell';
 }
 
 export interface PaneScene {
@@ -70,11 +82,12 @@ export interface Scene {
   volume: YScale | null;
   panes: PaneScene[];
   lastPriceLine: { y: number; color: string } | null;
+  /** Host price lines (main pane), y in CSS px. */
+  overlayLines?: { y: number; color: string }[];
   crosshair: { x: number; y: number | null; timeLabel: string; lines: boolean } | null;
   drawings: DrawingGeom[];
   /** Drawing being created / transient measure, drawn on top. */
   markers: MarkerGeom[];
-  watermark: string;
   /** Price precision (decimals) of the main series. */
   precision: number;
 }
@@ -83,6 +96,12 @@ export interface Renderer {
   /** Called when the CSS size or devicePixelRatio changes. */
   resize(width: number, height: number, dpr: number): void;
   render(scene: Scene): void;
+  /**
+   * Repaint only the crosshair (lines, axis tags, time label, marker tooltip) on top of the base
+   * layer drawn by the last `render`. `scene` has the same geometry as that render; only
+   * `crosshair` / `pane.crosshairTag` differ. Optional: without it every frame is a full render.
+   */
+  renderOverlay?(scene: Scene): void;
   /** Width in CSS px of `text` in the chart font (used for axis sizing and hit boxes). */
   measureText(text: string): number;
   /** Drop cached text metrics (call after web fonts finish loading). */

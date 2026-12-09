@@ -7,6 +7,7 @@ export interface Toast {
   body?: ReactNode;
   tone?: 'up' | 'down' | 'neutral' | 'error';
   onClick?: () => void;
+  testId?: string;
 }
 
 export function useToasts() {
@@ -27,7 +28,12 @@ function ToastItem({ t, onDismiss }: { t: Toast; onDismiss(id: number): void }) 
     return () => clearTimeout(timer);
   }, [t.id, onDismiss]);
   return (
-    <div className={`toast ${t.tone ?? 'neutral'}`} role="status" onClick={t.onClick}>
+    <div
+      className={`toast ${t.tone ?? 'neutral'}`}
+      role="status"
+      data-testid={t.testId}
+      onClick={t.onClick}
+    >
       <div className="toast-bar" />
       <div className="toast-content">
         <div className="toast-title">{t.title}</div>

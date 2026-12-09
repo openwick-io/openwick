@@ -226,6 +226,30 @@ const PATHS = {
   star: <path d="M12 4l2.3 4.9 5.2.6-3.9 3.6 1.1 5.2L12 15.6l-4.7 2.7 1.1-5.2-3.9-3.6 5.2-.6z" />,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   logout: <path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h9" />,
+  replay: (
+    <>
+      <path d="M4 12a8 8 0 108-8H8" />
+      <path d="M10.5 1.5L7.5 4l3 2.5" />
+      <path d="M10.5 9v6l4.5-3z" />
+    </>
+  ),
+  layout: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
+      <path d="M12 4.5v15M3.5 12H12" />
+    </>
+  ),
+  scissors: (
+    <>
+      <circle cx="6.5" cy="6.5" r="2.5" />
+      <circle cx="6.5" cy="17.5" r="2.5" />
+      <path d="M8.4 8.2L20 18M8.4 15.8L20 6" />
+    </>
+  ),
+  stepBack: <path d="M17 6v12M15 12L7 6v12z" />,
+  stepForward: <path d="M7 6v12M9 12l8-6v12z" />,
+  play: <path d="M8 5.5v13l11-6.5z" fill="currentColor" />,
+  pause: <path d="M8 5.5v13M16 5.5v13" strokeWidth="3" />,
   drag: <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" strokeWidth="3" />,
 } as const;
 

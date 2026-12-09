@@ -1,20 +1,31 @@
 export { Chart } from './chart';
 export type { ChartOptions, ChartEvents } from './chart';
 export { Canvas2DRenderer } from './canvas2d';
-export type { Renderer, Scene, Rect, PaneScene, AxisTag, MarkerGeom } from './renderer';
+export type {
+  Renderer,
+  Scene,
+  Rect,
+  PaneScene,
+  AxisTag,
+  MarkerGeom,
+  OverlayLine,
+} from './renderer';
 export { darkTheme, lightTheme } from './theme';
 export type { Theme } from './theme';
-export { CHART_TYPES } from './types';
+export { CHART_TYPES, DRAWING_TYPES, STYLE_KEYS, isDrawingType, styleOf } from './types';
 export type {
   Anchor,
   Candle,
   ChartLayout,
   ChartType,
   CrosshairInfo,
+  DashStyle,
   Drawing,
   DrawingTool,
+  DrawingStyle,
   DrawingType,
   IndexRange,
+  MagnetMode,
   Marker,
   PaneLayout,
   PlotSpec,
@@ -24,7 +35,18 @@ export type {
   Tick,
   TimeRange,
 } from './types';
-export { ANCHOR_COUNT } from './drawings';
+export {
+  anchorCount,
+  toolDef,
+  toolGroups,
+  TOOLS,
+  GROUP_LABEL,
+  levelColor,
+  levelsOf,
+  STICKERS,
+} from './drawings';
+export type { ToolDef, ToolGroup } from './drawings';
+export { toolIconSvg, toolFillable, toolHasLabels } from './drawings/icon';
 export { LinearScale, zoomRange, panRange, clampRange } from './math/scale';
 export { PriceScale, priceScaleTicks, formatPercent } from './math/price-scale';
 export type { ScaleMode, YScale } from './math/price-scale';

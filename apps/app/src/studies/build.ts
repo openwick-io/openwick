@@ -28,13 +28,32 @@ export interface ComputedStudy {
   scriptId?: string;
 }
 
+/**
+ * Indicator outputs by study id. An entry is reused while the study's type and params and the data
+ * revision are unchanged, so hiding, recolouring or adding another study doesn't recompute it.
+ */
+export type IndicatorCache = Map<
+  string,
+  { sig: string; rev: string; values: Record<string, Float64Array> }
+>;
+
 export function buildIndicatorStudy(
   cfg: StudyConfig,
   candles: readonly Candle[],
+  cache?: IndicatorCache,
+  /** Identifies the data the candles hold (bump it whenever they change). */
+  rev = '',
 ): ComputedStudy | null {
   const def: IndicatorDef | undefined = getIndicator(cfg.type);
   if (!def) return null;
-  const values = def.compute(candles, cfg.params);
+  const sig = `${cfg.type}|${JSON.stringify(cfg.params)}`;
+  let values: Record<string, Float64Array>;
+  const hit = cache?.get(cfg.id);
+  if (hit && hit.sig === sig && hit.rev === rev) values = hit.values;
+  else {
+    values = def.compute(candles, cfg.params);
+    cache?.set(cfg.id, { sig, rev, values });
+  }
   const plots: PlotSpec[] = def.outputs.map((o) => ({
     key: o.key,
     label: o.label,

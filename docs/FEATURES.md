@@ -1,0 +1,95 @@
+# Openwick: what it is and what it isn't
+
+Openwick is a **free, open-source charting and backtesting app** — the alternative to TradingView that you
+never have to pay for. It runs in the browser and as a desktop app. No account, no key, no server of ours.
+
+## In scope
+
+- **Charting:** own Canvas2D engine; candles, hollow, bars, line, area, Heikin-Ashi; log/percent scales;
+  panes for indicators; light and dark themes; PNG snapshots.
+- **Markets:** Binance public data (REST + WebSocket), synthetic demo data offline. More exchanges later via `DataProvider`.
+- **Timeframes:** everything Binance offers: 1s 1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d 3d 1w 1M, with
+  user-pinned favourites.
+- **Drawing tools** (everything TradingView lets you draw, as a registry in `packages/chart/src/drawings/`):
+  lines · channels & regression · pitchforks (Andrews, Schiff, modified Schiff, inside) · Fibonacci
+  (retracement, extension, channel, time zones, trend-based time, speed fan, circles, spiral, arcs, wedge) ·
+  Gann (box, square, fixed square, fan) · patterns (XABCD, Cypher, ABCD, triangle, head & shoulders, three
+  drives) · Elliott waves (impulse, correction, triangle, double/triple combo) · cycles · projection (long/short
+  position, forecast, anchored VWAP, fixed-range volume profile, date/price ranges, measure) · brushes ·
+  arrows · shapes · text & notes · bars pattern, ghost feed, emoji stickers (curated set, no assets). Per-drawing
+  colour, width, dash, extend, fib levels and per-level colours, fill opacity, font size, label visibility, lock;
+  named style templates and per-tool defaults; tool search (Ctrl+Shift+D) and favourites; magnet off/weak/strong.
+- **Indicators:** built-in TypeScript set + community library (Starlark scripts).
+- **Scripts & backtesting:** the engine in `openwick-engine/` (Starlark dialect, sandbox, backtester; Rust, runs as
+  wasm in the browser and natively in the desktop app). Everything runs on the user's device.
+- **Studio** (top bar "Studio" or Alt+S; local only, **no login, nothing is sent anywhere**): a full-height
+  strategy editor over the chart, the same workspace as the Studio on openwick.io (the shared `@openwick/studio`
+  package): file tree and tabs, Starlark highlighting, find, quick open (Ctrl+P), multi-file projects
+  (`main.star` + `lib/*.star`, `load()`), live problems from the engine's `compileProject`, and a Params panel
+  generated from `param()` calls. Eight bundled templates (seven `openwick-engine/examples` strategies and the
+  three-file trend-filter project); projects are saved on this device (localStorage) and can be created,
+  renamed, switched and deleted. A run is deliberately simple: pick test data (the candles on the main chart by
+  default, or an uploaded CSV, which is kept in this browser) and the last 500 to 20,000 bars, and press Run
+  (Ctrl/Cmd+Enter). Preview: candle chart with the plots and buy / sell markers. Strategy test: trades, win
+  rate, net return, max drawdown, an equity curve of the closed trades and the trade list, from the engine's own
+  long/flat model without fees. "Show on chart" draws the signals of the last run on the main chart. Not done:
+  capital, fees, slippage and position sizing, optimisation and walk-forward (removed on purpose: the Studio is
+  kept simple and the same on both sites), multi-symbol tests, autocomplete. Publishing is not done in the app: the Studio and My scripts only link to openwick.io, where listings are created.
+- **Marketplace** (the top-bar **Marketplace** button, `/`): the window opens on the Marketplace, the main thing of
+  the app, and shows the listings of openwick.io to everyone, signed in or not. Connecting to Openwick (a small
+  hint, never required) is only for using what you buy or subscribe to later.
+  Search, kind and sort (Newest, Most forked, Name) are done by the server, 24 at a time with "Show more". Each
+  row has a Marketplace tag, the creator, the author's test result in short, a sparkline and Paid / Closed with the
+  price where it applies. Detail: inputs, the author's test result and the code with a tab per file. **Add to
+  chart** (single file), **Install** (offline copy under Installed, with an **Update** badge when the listing has
+  a newer version) and **Open in Studio** (a local copy, any number of files). Paid and closed-source listings
+  only open openwick.io in the browser. Below, **On this device**: Everything, Built-in, Community, Installed and
+  My scripts. Today the site only serves free open-source listings.
+- **Local alerts** (device only, no server, run while the app is open): price crossing a level (up/down/either),
+  entering/exiting a range, % move over N minutes, crossing a trend line / ray / horizontal line / fib level of a
+  drawing (sloped lines projected to the current time), RSI above/below, EMA/SMA cross. Once / every time /
+  once per bar close, expiry, message, sound. Delivery: toast, alert log tab with unseen badge, WebAudio beep,
+  browser Notification (when permitted; the desktop webview uses the same API). Alert levels show as dashed
+  lines with a bell tag on the price axis. Create from the top-bar bell, price-axis right-click / long-press, or
+  a selected drawing. Not done: strategy-signal alerts, a native Tauri notification plugin, alerts while the app
+  is closed, drawing alerts do not auto-pause when the drawing is deleted (they keep the last anchors).
+- **Data sources:** every symbol is `source:SYMBOL`. Binance spot (curated list, any pair can be typed), Bybit
+  spot, Coinbase Exchange and Kraken spot (symbol lists fetched on demand, cached 12 h), each with REST history
+  and WebSocket live updates (reconnect with backoff; Bybit/Kraken stream klines, Coinbase builds the live bar
+  from its ticker). Timeframes a source lacks are greyed out with a tooltip (Bybit: no 1s/8h/3d; Coinbase: only
+  1m 5m 15m 1h 6h 1d; Kraken: 1m 5m 15m 30m 1h 4h 1d 1w) and switching to such a source moves to the closest
+  supported one. Kraken only serves its newest 720 bars (API limit). The symbol search has source chips and
+  the watchlist can mix sources. Old workspaces (plain `BTCUSDT`) migrate silently and keep their drawings.
+  Verified against the public docs and live endpoints for CORS; tests use fixtures only. Not done: OKX, futures,
+  authenticated feeds.
+- **Imported data (CSV / JSON):** file picker or drag and drop into the symbol search under "Imported". Auto-detects
+  delimiter, header, decimal mark (comma or dot), epoch seconds / ms / us / ns, ISO and dd.mm.yyyy dates, with
+  a time-zone choice for dates that carry none; maps Time/Open/High/Low/Close/Volume columns (volume optional);
+  validates rows (reports skipped lines), sorts, dedupes, fixes inconsistent high/low, detects the timeframe
+  and offers multiples of it (aggregated on the fly). Stored in IndexedDB on the device (caps: 1 M bars per
+  dataset, 3 M in total, 50 datasets, 100 MB per file; a clear message explains a refusal), never uploaded.
+  Works with drawings, indicators and Studio like any symbol; delete from the list; "Export visible bars (CSV)"
+  in the top bar exports the visible range of any chart. Not done: Excel files, live updates for imported
+  data, editing a dataset after import, datasets are not exported with a workspace backup.
+- **Local-first:** workspace and drawings stored in the browser / desktop app only.
+
+## Planned next (in priority order)
+
+1. Marketplace: paid and closed listings in the app, installed-listing updates.
+2. Drawing polish, remaining: floating (draggable) toolbar, sync of drawings across timeframes/symbols, image
+   stickers, multi-select. (Done: templates, per-tool defaults, tool search + favourites, magnet off/weak/strong,
+   bars pattern, ghost feed, emoji stickers, fill/font/level-colour/label settings, per-drawing lock, z-order,
+   duplicate / copy / paste, right-click menu, arrow nudge, Shift angle constraint.)
+3. Saved multi-chart layouts, replay mode. (Local alerts shipped, see below.)
+4. More data sources, remaining: OKX and other exchanges, futures/perpetual markets, user API keys and custom
+   endpoints, older-history paging while scrolling left (the providers paginate already, the chart does not
+   ask yet), live ticker for imported data. (Done: see "Data sources" below.)
+
+5. **One-click Connect** with Google/GitHub (brokered through the marketplace): see [AUTH.md](AUTH.md).
+
+6. **Marketplace in the app, Signals, paid cloud Backtest**: product and pricing proposal in [PRODUCTS.md](PRODUCTS.md).
+
+## Not in scope
+
+Accounts, subscriptions, telemetry, ads, broker/trading connections, social features, anything that sends
+the user's data or scripts to a server by default.

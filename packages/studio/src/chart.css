@@ -1,0 +1,23 @@
+/* Candle preview chart. */
+.cchart {
+  position: relative;
+}
+.cchart canvas {
+  display: block;
+  touch-action: pan-y;
+}
+.cchart-legend {
+  position: absolute;
+  left: 4px;
+  top: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  padding: 2px 6px;
+  border-radius: 4px;
+  max-width: calc(100% - 80px);
+}

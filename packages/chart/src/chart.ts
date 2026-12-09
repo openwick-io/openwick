@@ -5,17 +5,28 @@ import type {
   ChartType,
   CrosshairInfo,
   Drawing,
+  DrawingStyle,
   DrawingTool,
   DrawingType,
+  MagnetMode,
   Marker,
   PaneLayout,
   PriceRange,
   StudySpec,
   TimeRange,
 } from './types';
+import { styleOf } from './types';
 import { darkTheme, type Theme } from './theme';
 import { Canvas2DRenderer } from './canvas2d';
-import type { AxisTag, MarkerGeom, PaneScene, Rect, Renderer, Scene } from './renderer';
+import type {
+  AxisTag,
+  MarkerGeom,
+  OverlayLine,
+  PaneScene,
+  Rect,
+  Renderer,
+  Scene,
+} from './renderer';
 import { LinearScale, clampRange, panRange, zoomRange } from './math/scale';
 import {
   candleExtent,
@@ -39,7 +50,7 @@ import { formatCompact, formatCountdown, formatValue, pricePrecision } from './m
 import { heikinAshi, heikinAshiBar } from './math/heikin-ashi';
 import type { Pt } from './math/geometry';
 import {
-  ANCHOR_COUNT,
+  toolDef,
   hitTestDrawing,
   newDrawingId,
   resolveDrawing,
@@ -47,6 +58,9 @@ import {
   type DrawingHit,
 } from './drawings';
 import { attachInput, type PointerInfo } from './input';
+
+/** Drawing copied with `copyDrawing` (shared by all charts in the page). */
+let drawingClipboard: Drawing | null = null;
 
 export interface ChartOptions {
   theme?: Partial<Theme>;
@@ -69,6 +83,10 @@ export interface ChartEvents {
   paneWeights: Record<string, number>;
   scale: { mode: ScaleMode; auto: boolean };
   markerHover: Marker | null;
+  /** The visible time window changed (pan, zoom, new data). Used to sync several charts. */
+  view: TimeRange;
+  /** Right-click on a drawing (selected first). Client px; `id` null never fires (native menu is kept). */
+  drawingMenu: { id: string; x: number; y: number };
 }
 
 type Listener<K extends keyof ChartEvents> = (v: ChartEvents[K]) => void;
@@ -81,6 +99,7 @@ const MIN_PANE_H = 48;
 const MAIN_PANE_WEIGHT = 3;
 const DIVIDER_HIT = 4;
 const DEFAULT_DRAWING_COLOR = '#5d9cff';
+const WEAK_MAGNET_PX = 16;
 const MAIN = 'price';
 
 interface PaneState {
@@ -91,13 +110,34 @@ interface PaneState {
 }
 
 type Drag =
-  | { kind: 'pan'; lastX: number; lastY: number; paneId: string }
+  /** `tap` (touch): what a tap without moving selects (a drawing id, or null to clear the selection). */
+  | { kind: 'pan'; lastX: number; lastY: number; paneId: string; tap?: string | null }
   | { kind: 'priceAxis'; paneId: string; lastY: number }
   | { kind: 'timeAxis'; lastX: number }
   | { kind: 'divider'; upper: string; lower: string; lastY: number }
-  | { kind: 'handle'; id: string; index: number; before: Drawing }
+  /** `rel` (touch): the point moves with the finger's offset, so the finger never covers it. */
+  | {
+      kind: 'handle';
+      id: string;
+      index: number;
+      before: Drawing;
+      rel?: { x0: number; y0: number; ox: number; oy: number };
+    }
   | { kind: 'move'; id: string; x0: number; y0: number; origPx: Pt[]; before: Drawing }
-  | { kind: 'create'; x0: number; y0: number };
+  | { kind: 'create'; x0: number; y0: number }
+  /** Touch, while drawing: the finger moves the floating point by its offset; a tap places a point. */
+  | { kind: 'createMove'; x0: number; y0: number; ox: number; oy: number; moved: boolean }
+  /** Touch: the finger moves the crosshair (after a long press, or while a crosshair is shown). */
+  | { kind: 'crosshair'; moved: boolean };
+
+/** Touch gestures (phones, tablets). */
+const LONG_PRESS_MS = 380;
+const TAP_SLOP_PX = 8;
+const DOUBLE_TAP_MS = 320;
+const DOUBLE_TAP_PX = 32;
+/** Momentum scrolling after a flick: start above this speed (px/ms), friction per 16 ms frame. */
+const FLING_MIN_V = 0.25;
+const FLING_FRICTION = 0.95;
 
 const isDrawingTool = (t: DrawingTool): t is DrawingType => t !== 'cursor' && t !== 'crosshair';
 
@@ -127,15 +167,17 @@ export class Chart {
   private scaleMode: ScaleMode = 'linear';
   private showVolume = true;
   private precisionOverride: number | null = null;
-  private watermark = '';
   private studies: StudySpec[] = [];
   private markers: Marker[] = [];
+  private overlayLines: OverlayLine[] = [];
   private paneWeights = new Map<string, number>();
   private paneStates = new Map<string, PaneState>();
 
   private drawings: Drawing[] = [];
   private tool: DrawingTool = 'crosshair';
-  private magnet = false;
+  private magnetMode: MagnetMode = 'off';
+  private toolDefaults: Partial<Record<string, DrawingStyle>> = {};
+  private detachMenu: () => void = () => {};
   private stayInDrawing = true;
   private locked = false;
   private drawingsHidden = false;
@@ -145,15 +187,28 @@ export class Chart {
   private creating: Drawing | null = null;
   private measureDrawing: Drawing | null = null;
   private drag: Drag | null = null;
+  /** Touch crosshair: off, following the finger, or left on screen after the finger lifted. */
+  private touchCrosshair: 'off' | 'tracking' | 'sticky' = 'off';
+  private longPress: ReturnType<typeof setTimeout> | null = null;
+  private touchStart: { x: number; y: number; t: number } | null = null;
+  private lastTap: { x: number; y: number; t: number } | null = null;
+  private panSamples: { x: number; t: number }[] = [];
+  /** The last gesture came from a finger (bigger handles, touch editing). */
+  private lastTouch = false;
+  /** Touch drawing: the floating point was dragged since the last placed point. */
+  private createDragged = false;
+  private flingRaf = 0;
   private drawingColor = DEFAULT_DRAWING_COLOR;
 
   private scene: Scene | null = null;
   private lastLayoutKey = '';
+  private lastViewKey = '';
   private lastCrosshairKey = '';
   private readonly listeners = new Map<keyof ChartEvents, Set<(v: never) => void>>();
 
   private raf = 0;
-  private dirty = false;
+  /** 0 = clean, 1 = crosshair overlay only, 2 = full repaint. */
+  private dirty: 0 | 1 | 2 = 0;
   private destroyed = false;
   private readonly resizeObserver: ResizeObserver;
   private readonly detachInput: () => void;
@@ -181,10 +236,18 @@ export class Chart {
       onUp: (p) => this.onUp(p),
       onCancel: () => this.cancelGesture(),
       onLeave: () => {
+        if (this.touchCrosshair === 'sticky') return; // stays until the next tap
+        const edit = this.touchEditPx();
+        if (edit && this.pointer) {
+          // touch drawing: the crosshair stays on the floating point between taps
+          this.pointer = { ...this.pointer, ...edit };
+          this.invalidate();
+          return;
+        }
         this.pointer = null;
         this.setHoveredMarker(null);
         this.emitCrosshair();
-        this.invalidate();
+        this.invalidateOverlay();
       },
       onZoom: (factor, anchorX) => this.zoomAt(factor, anchorX),
       onScroll: (dx) => this.panBy(dx),
@@ -193,6 +256,17 @@ export class Chart {
         if (this.handleKey(e)) e.preventDefault();
       },
     });
+    const menuEl = el ?? container;
+    const onCtx = (ev: MouseEvent) => {
+      const r = menuEl.getBoundingClientRect();
+      const hit = this.hitDrawing({ x: ev.clientX - r.left, y: ev.clientY - r.top });
+      if (!hit) return;
+      ev.preventDefault();
+      this.select(hit.geom.drawing.id);
+      this.emit('drawingMenu', { id: hit.geom.drawing.id, x: ev.clientX, y: ev.clientY });
+    };
+    menuEl.addEventListener('contextmenu', onCtx);
+    this.detachMenu = () => menuEl.removeEventListener('contextmenu', onCtx);
     // Re-render once a second while live so the bar countdown ticks.
     this.clock = setInterval(() => {
       if (this.countdownText()) this.invalidate();
@@ -285,6 +359,14 @@ export class Chart {
     return { ...this.view };
   }
 
+  /** Set the visible time window (clamped like a user pan/zoom). No-op when unchanged. */
+  setVisibleTimeRange(range: TimeRange): void {
+    const v = this.clampView(range.from, range.to);
+    if (v.from === this.view.from && v.to === this.view.to) return;
+    this.view = v;
+    this.invalidate();
+  }
+
   // ---------------------------------------------------------------- appearance
 
   setTheme(theme: Partial<Theme>): void {
@@ -333,11 +415,6 @@ export class Chart {
     return pricePrecision(last ? last.close : 0);
   }
 
-  setWatermark(text: string): void {
-    this.watermark = text;
-    this.invalidate();
-  }
-
   setStudies(studies: StudySpec[]): void {
     this.studies = studies;
     for (const s of studies) {
@@ -349,6 +426,24 @@ export class Chart {
   setMarkers(markers: Marker[]): void {
     this.markers = markers;
     this.invalidate();
+  }
+
+  /** Host-owned horizontal price lines (alert levels): dashed line plus a tagged label on the price axis. */
+  setOverlayLines(lines: OverlayLine[]): void {
+    this.overlayLines = lines;
+    this.invalidate();
+  }
+
+  /** Price under a viewport point (main pane), and whether the point is on the price axis. */
+  priceAtClient(clientX: number, clientY: number): { price: number; onAxis: boolean } | null {
+    const s = this.scene;
+    const pane = s?.panes.find((p) => p.main);
+    if (!s || !pane || !this.canvas) return null;
+    const r = this.canvas.getBoundingClientRect();
+    const x = clientX - r.left;
+    const y = clientY - r.top;
+    if (y < pane.rect.y || y > pane.rect.y + pane.rect.h || x < 0 || x > s.width) return null;
+    return { price: pane.yScale.fromPx(y), onAxis: x >= s.axisX };
   }
 
   getPaneWeights(): Record<string, number> {
@@ -374,8 +469,96 @@ export class Chart {
     return this.tool;
   }
 
+  /** Boolean shorthand kept for older callers: on = strong. */
   setMagnet(on: boolean): void {
-    this.magnet = on;
+    this.magnetMode = on ? 'strong' : 'off';
+  }
+
+  /** off / weak (snap to OHLC only within ~16px) / strong (always snap to the nearest bar and OHLC value). */
+  setMagnetMode(mode: MagnetMode): void {
+    this.magnetMode = mode;
+  }
+
+  getMagnetMode(): MagnetMode {
+    return this.magnetMode;
+  }
+
+  /** Style new drawings of a tool start with (colour, width, dash, levels, ...), keyed by drawing type. */
+  setToolDefaults(map: Partial<Record<string, DrawingStyle>>): void {
+    this.toolDefaults = map;
+  }
+
+  bringToFront(id: string): void {
+    const i = this.drawings.findIndex((d) => d.id === id);
+    if (i < 0 || i === this.drawings.length - 1) return;
+    this.drawings.push(this.drawings.splice(i, 1)[0] as Drawing);
+    this.commitDrawings();
+  }
+
+  sendToBack(id: string): void {
+    const i = this.drawings.findIndex((d) => d.id === id);
+    if (i <= 0) return;
+    this.drawings.unshift(this.drawings.splice(i, 1)[0] as Drawing);
+    this.commitDrawings();
+  }
+
+  private cloneShifted(d: Drawing, bars: number): Drawing {
+    return {
+      ...d,
+      id: newDrawingId(),
+      points: d.points.map((p) => ({ time: p.time + bars * this.interval, price: p.price })),
+      levels: d.levels ? [...d.levels] : undefined,
+      levelColors: d.levelColors ? { ...d.levelColors } : undefined,
+    };
+  }
+
+  /** Duplicate a drawing a few bars to the right, select the copy and return its id. */
+  duplicateDrawing(id: string | null = this.selectedId): string | null {
+    const d = this.drawings.find((q) => q.id === id);
+    if (!d) return null;
+    const c = this.cloneShifted(d, 3);
+    this.drawings.push(c);
+    this.select(c.id);
+    this.commitDrawings();
+    return c.id;
+  }
+
+  copyDrawing(id: string | null = this.selectedId): boolean {
+    const d = this.drawings.find((q) => q.id === id);
+    if (!d) return false;
+    drawingClipboard = { ...d, points: d.points.map((p) => ({ ...p })) };
+    return true;
+  }
+
+  hasCopiedDrawing(): boolean {
+    return drawingClipboard !== null;
+  }
+
+  /** Paste the copied drawing (offset a few bars, so it is visible), select it and return its id. */
+  pasteDrawing(): string | null {
+    if (!drawingClipboard) return null;
+    const c = this.cloneShifted(drawingClipboard, 3);
+    delete c.locked;
+    this.drawings.push(c);
+    drawingClipboard = { ...c, points: c.points.map((p) => ({ ...p })) };
+    this.select(c.id);
+    this.commitDrawings();
+    return c.id;
+  }
+
+  /** Move a drawing by whole bars and screen pixels (positive px = down). */
+  nudgeDrawing(id: string, bars: number, px: number): void {
+    const d = this.drawings.find((q) => q.id === id);
+    const yScale = this.scene?.panes[0]?.yScale;
+    if (!d || !yScale) return;
+    this.replaceDrawing({
+      ...d,
+      points: d.points.map((p) => ({
+        time: p.time + bars * this.interval,
+        price: px ? yScale.fromPx(yScale.toPx(p.price) + px) : p.price,
+      })),
+    });
+    this.commitDrawings();
   }
 
   /**
@@ -456,8 +639,28 @@ export class Chart {
    * Keyboard shortcuts (also callable by the host for global key handling). Arrows pan, +/-
    * and up/down zoom, Del removes the selected drawing, Esc cancels. Returns true if handled.
    */
-  handleKey(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>): boolean {
+  handleKey(
+    e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'> & { shiftKey?: boolean },
+  ): boolean {
     const w = this.plotWidth();
+    const sel = this.drawings.find((d) => d.id === this.selectedId);
+    if (
+      sel &&
+      !this.locked &&
+      !sel.locked &&
+      !this.drawingsHidden &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      e.key.startsWith('Arrow')
+    ) {
+      // arrows nudge the selected drawing: one bar sideways, ~3px (Shift: 10x) up / down
+      const k = e.shiftKey ? 10 : 1;
+      if (e.key === 'ArrowLeft') this.nudgeDrawing(sel.id, -k, 0);
+      else if (e.key === 'ArrowRight') this.nudgeDrawing(sel.id, k, 0);
+      else this.nudgeDrawing(sel.id, 0, (e.key === 'ArrowUp' ? -3 : 3) * k);
+      return true;
+    }
     switch (e.key) {
       case 'ArrowLeft':
         this.panBy(w * 0.08);
@@ -479,6 +682,12 @@ export class Chart {
       case 'Backspace':
         if (this.selectedId) {
           this.removeDrawing(this.selectedId);
+          return true;
+        }
+        return false;
+      case 'Enter':
+        if (this.creating) {
+          this.finishPoly();
           return true;
         }
         return false;
@@ -547,9 +756,12 @@ export class Chart {
   destroy(): void {
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
+    this.stopFling();
+    this.clearLongPress();
     clearInterval(this.clock);
     this.resizeObserver.disconnect();
     this.detachInput();
+    this.detachMenu();
     this.renderer.destroy();
     this.listeners.clear();
   }
@@ -646,18 +858,37 @@ export class Chart {
 
   // ---------------------------------------------------------------- rendering
 
+  /** Schedule a full repaint (scene rebuilt, base layer redrawn). */
   private invalidate(): void {
-    this.dirty = true;
+    this.schedule(2);
+  }
+
+  /**
+   * Schedule a repaint of the crosshair only. The base layer (candles, studies, drawings, axes) is
+   * reused, so pointer moves stay cheap however many elements are on the chart.
+   */
+  private invalidateOverlay(): void {
+    this.schedule(1);
+  }
+
+  private schedule(level: 1 | 2): void {
+    if (level > this.dirty) this.dirty = level;
     if (this.raf || this.destroyed) return;
     this.raf = requestAnimationFrame(() => {
       this.raf = 0;
-      if (this.destroyed || !this.dirty) return;
-      this.dirty = false;
-      if (this.width > 0 && this.height > 0) {
-        const scene = this.buildScene();
-        this.renderer.render(scene);
-        this.emitLayout(scene);
+      const mode = this.dirty;
+      this.dirty = 0;
+      if (this.destroyed || mode === 0) return;
+      if (this.width <= 0 || this.height <= 0) return;
+      const cached = this.scene;
+      if (mode === 1 && cached && this.renderer.renderOverlay) {
+        this.applyCrosshair(cached);
+        this.renderer.renderOverlay(cached);
+        return;
       }
+      const scene = this.buildScene();
+      this.renderer.render(scene);
+      this.emitLayout(scene);
     });
   }
 
@@ -670,6 +901,11 @@ export class Chart {
       timeAxisHeight: s.timeAxis.h,
       panes: s.panes.map((p) => ({ id: p.id, top: p.rect.y, height: p.rect.h })),
     };
+    const vkey = `${this.view.from}|${this.view.to}`;
+    if (vkey !== this.lastViewKey) {
+      this.lastViewKey = vkey;
+      this.emit('view', { ...this.view });
+    }
     const key = JSON.stringify(layout);
     if (key === this.lastLayoutKey) return;
     this.lastLayoutKey = key;
@@ -782,6 +1018,15 @@ export class Chart {
             sub: this.countdownText(),
           });
         }
+        for (const o of this.overlayLines)
+          tags.push({
+            y: yScale.toPx(o.price),
+            text: formatValue(o.price, precision),
+            bg: o.color,
+            fg: '#1a1205',
+            icon: o.icon,
+            hideOffscreen: true,
+          });
         if (this.showVolume) {
           let maxVol = 0;
           for (let i = visible.start; i < visible.end; i++) {
@@ -792,7 +1037,7 @@ export class Chart {
         }
       }
       for (const k of ticks) maxLabel = Math.max(maxLabel, measureText(k.label));
-      for (const g of tags) maxLabel = Math.max(maxLabel, measureText(g.text));
+      for (const g of tags) maxLabel = Math.max(maxLabel, measureText(g.text) + (g.icon ? 14 : 0));
       panes.push({
         id: L.id,
         main,
@@ -814,36 +1059,6 @@ export class Chart {
     const timeAxis: Rect = { x: 0, y: this.height - this.axisH, w: this.width, h: this.axisH };
     const mainPane = panes[0] as PaneScene;
 
-    // --- crosshair
-    let crosshair: Scene['crosshair'] = null;
-    const p = this.pointer;
-    const dragging = this.drag && this.drag.kind !== 'pan' ? true : false;
-    if (p && p.x >= 0 && p.x < plotW && p.y >= 0 && p.y < timeAxis.y && !dragging) {
-      const pane = panes.find((q) => p.y >= q.rect.y && p.y < q.rect.y + q.rect.h);
-      const tm = xScale.fromPx(p.x);
-      const idx = nearestIndex(candles, tm - this.interval / 2);
-      const snapT = idx >= 0 ? (candles[idx] as Candle).time : tm;
-      const x = idx >= 0 ? xScale.toPx(snapT + this.interval / 2) : p.x;
-      crosshair = {
-        x,
-        y: pane ? p.y : null,
-        timeLabel: formatCrosshairTime(snapT, this.interval),
-        lines: !p.touch || this.drag !== null,
-      };
-      if (pane) {
-        const v = pane.yScale.fromPx(p.y);
-        let text: string;
-        if (pane.main && this.scaleMode === 'percent')
-          text = formatPercent(toScaleSpace(v, 'percent', (pane.yScale as PriceScale).base));
-        else if (pane.main) text = formatValue(v, precision);
-        else {
-          const s = this.studies.find((q) => q.id === pane.id);
-          text = this.studyFormatter(s?.precision ?? 'price', precision)(v);
-        }
-        pane.crosshairTag = { y: p.y, text, bg: t.crosshairLabel, fg: t.onCrosshairLabel };
-      }
-    }
-
     // --- drawings (main pane)
     const ctx = {
       plot: mainPane.rect,
@@ -853,15 +1068,31 @@ export class Chart {
       precision,
       measureText,
       fontSize: t.fontSize,
+      candles: this.candles,
+      up: t.up,
+      down: t.down,
     };
     const drawings: DrawingGeom[] = [];
     if (!this.drawingsHidden) {
       for (const d of this.drawings) {
         if (d.hidden) continue;
-        drawings.push(resolveDrawing(d, ctx, d.id === this.selectedId, d.id === this.hoveredId));
+        const g = resolveDrawing(d, ctx, d.id === this.selectedId, d.id === this.hoveredId);
+        if (this.lastTouch) {
+          g.touch = true;
+          if (this.drag?.kind === 'handle' && this.drag.id === d.id)
+            g.activeHandle = this.drag.index;
+        }
+        drawings.push(g);
       }
     }
-    if (this.creating) drawings.push(resolveDrawing(this.creating, ctx, true, false));
+    if (this.creating) {
+      const g = resolveDrawing(this.creating, ctx, true, false);
+      if (this.lastTouch) {
+        g.touch = true;
+        g.activeHandle = this.creating.points.length - 1;
+      }
+      drawings.push(g);
+    }
     if (this.measureDrawing) drawings.push(resolveDrawing(this.measureDrawing, ctx, false, false));
 
     // --- markers
@@ -903,6 +1134,13 @@ export class Chart {
         lastPriceLine = { y, color: last.close >= last.open ? t.up : t.down };
     }
 
+    const overlayPx: { y: number; color: string }[] = [];
+    for (const o of this.overlayLines) {
+      const y = mainPane.yScale.toPx(o.price);
+      if (y >= mainPane.rect.y && y <= mainPane.rect.y + mainPane.rect.h)
+        overlayPx.push({ y, color: o.color });
+    }
+
     const xTarget = Math.max(2, Math.floor(plotW / 100));
     const scene: Scene = {
       width: this.width,
@@ -919,14 +1157,56 @@ export class Chart {
       volume,
       panes,
       lastPriceLine,
-      crosshair,
+      overlayLines: overlayPx,
+      crosshair: null,
       drawings,
       markers,
-      watermark: this.watermark,
       precision,
     };
+    this.applyCrosshair(scene);
     this.scene = scene;
     return scene;
+  }
+
+  /** (Re)compute the crosshair and its axis tags on `s` from the current pointer. */
+  private applyCrosshair(s: Scene): void {
+    const t = this.theme;
+    const { panes, xScale, timeAxis, candles, precision } = s;
+    const plotW = s.axisX;
+    for (const pane of panes) pane.crosshairTag = null;
+    s.crosshair = null;
+    const p = this.pointer;
+    // Touch editing shows the crosshair on the point being moved (the finger is offset from it).
+    const touchEdit =
+      !!p?.touch && (this.drag?.kind === 'handle' || this.drag?.kind === 'createMove');
+    const dragging =
+      this.drag && this.drag.kind !== 'pan' && this.drag.kind !== 'crosshair' && !touchEdit;
+    // On touch the crosshair only shows after a long press (or while drawing), never while panning.
+    const touchHidden = !!p?.touch && this.touchCrosshair === 'off' && !this.creating && !touchEdit;
+    if (!p || touchHidden || dragging || p.x < 0 || p.x >= plotW || p.y < 0 || p.y >= timeAxis.y)
+      return;
+    const pane = panes.find((q) => p.y >= q.rect.y && p.y < q.rect.y + q.rect.h);
+    const tm = xScale.fromPx(p.x);
+    const idx = nearestIndex(candles, tm - this.interval / 2);
+    const snapT = idx >= 0 ? (candles[idx] as Candle).time : tm;
+    const x = idx >= 0 ? xScale.toPx(snapT + this.interval / 2) : p.x;
+    s.crosshair = {
+      x,
+      y: pane ? p.y : null,
+      timeLabel: formatCrosshairTime(snapT, this.interval),
+      lines: !p.touch || this.drag !== null || this.touchCrosshair !== 'off' || !!this.creating,
+    };
+    if (!pane) return;
+    const v = pane.yScale.fromPx(p.y);
+    let text: string;
+    if (pane.main && this.scaleMode === 'percent')
+      text = formatPercent(toScaleSpace(v, 'percent', (pane.yScale as PriceScale).base));
+    else if (pane.main) text = formatValue(v, precision);
+    else {
+      const st = this.studies.find((q) => q.id === pane.id);
+      text = this.studyFormatter(st?.precision ?? 'price', precision)(v);
+    }
+    pane.crosshairTag = { y: p.y, text, bg: t.crosshairLabel, fg: t.onCrosshairLabel };
   }
 
   private studyFormatter(
@@ -963,10 +1243,28 @@ export class Chart {
   }
 
   /** Data-space anchor for a pointer position on the main pane (magnet snaps to OHLC). */
-  private anchorAt(x: number, y: number, snap = this.magnet): Anchor | null {
+  private anchorAt(
+    x: number,
+    y: number,
+    snapArg: MagnetMode | boolean = this.magnetMode,
+    constrainFrom?: Anchor,
+  ): Anchor | null {
     const s = this.scene;
     const pane = s?.panes[0];
     if (!s || !pane) return null;
+    const mode: MagnetMode = snapArg === true ? 'strong' : snapArg === false ? 'off' : snapArg;
+    let snap = mode !== 'off';
+    if (constrainFrom) {
+      // Shift: keep the length from the previous anchor but snap its angle to 15 degrees
+      const ox = s.xScale.toPx(constrainFrom.time);
+      const oy = pane.yScale.toPx(constrainFrom.price);
+      const len = Math.hypot(x - ox, y - oy);
+      const step = Math.PI / 12;
+      const ang = Math.round(Math.atan2(y - oy, x - ox) / step) * step;
+      x = ox + Math.cos(ang) * len;
+      y = oy + Math.sin(ang) * len;
+      snap = false;
+    }
     let time = s.xScale.fromPx(x);
     let price = pane.yScale.fromPx(y);
     if (snap && this.candles.length) {
@@ -984,12 +1282,26 @@ export class Chart {
           }
         }
         price = best;
+        if (
+          mode === 'weak' &&
+          Math.hypot(s.xScale.toPx(time) - x, pane.yScale.toPx(price) - y) > WEAK_MAGNET_PX
+        ) {
+          time = s.xScale.fromPx(x);
+          price = pane.yScale.fromPx(y);
+        }
       }
     }
     return { time, price };
   }
 
-  private hitDrawing(p: Pt): { geom: DrawingGeom; hit: DrawingHit } | null {
+  /** Previous anchor of the drawing being created when Shift is held (angle constraint), else undefined. */
+  private constrainBase(p: PointerInfo): Anchor | undefined {
+    const d = this.creating;
+    if (!p.shift || !d || toolDef(d.type).anchors === 'free') return undefined;
+    return d.points[d.points.length - 2];
+  }
+
+  private hitDrawing(p: Pt, touch = false): { geom: DrawingGeom; hit: DrawingHit } | null {
     const s = this.scene;
     if (!s || this.drawingsHidden) return null;
     // topmost first; the selected drawing's handles take priority
@@ -998,12 +1310,12 @@ export class Chart {
     );
     const sel = list.find((g) => g.drawing.id === this.selectedId);
     if (sel) {
-      const hit = hitTestDrawing(sel, p, true);
+      const hit = hitTestDrawing(sel, p, true, touch);
       if (hit) return { geom: sel, hit };
     }
     for (let i = list.length - 1; i >= 0; i--) {
       const g = list[i] as DrawingGeom;
-      const hit = hitTestDrawing(g, p, false);
+      const hit = hitTestDrawing(g, p, false, touch);
       if (hit) return { geom: g, hit };
     }
     return null;
@@ -1026,30 +1338,95 @@ export class Chart {
     this.invalidate();
   }
 
+  /** An anchor in CSS px on the main pane. */
+  private anchorPx(a: Anchor): Pt | null {
+    const s = this.scene;
+    const pane = s?.panes[0];
+    return s && pane ? { x: s.xScale.toPx(a.time), y: pane.yScale.toPx(a.price) } : null;
+  }
+
+  /** Touch editing: where the point being moved or placed is (the crosshair goes there, not under the finger). */
+  private touchEditPx(): Pt | null {
+    if (!this.lastTouch) return null;
+    const dr = this.drag;
+    if (dr?.kind === 'handle' && dr.rel) {
+      const a = this.drawings.find((q) => q.id === dr.id)?.points[dr.index];
+      return a ? this.anchorPx(a) : null;
+    }
+    const d = this.creating;
+    if (d && toolDef(d.type).anchors !== 'free') {
+      const a = d.points[d.points.length - 1];
+      return a ? this.anchorPx(a) : null;
+    }
+    return null;
+  }
+
   private startCreate(type: DrawingType, p: PointerInfo, a: Anchor): void {
+    this.createDragged = false;
+    const def = toolDef(type);
     const d: Drawing = {
       id: newDrawingId(),
       type,
-      points: ANCHOR_COUNT[type] === 1 ? [a] : [a, { ...a }],
+      points: [a],
       color: type === 'measure' ? this.theme.line : this.drawingColor,
+      ...(type === 'measure' ? {} : styleOf(this.toolDefaults[type] ?? {})),
     };
-    if (ANCHOR_COUNT[type] === 1) {
+    if (def.anchors === 1) {
       this.finishCreate(d);
       return;
     }
+    // the last point floats under the pointer until it is placed (freehand tools collect points instead)
+    if (def.anchors !== 'free') d.points.push({ ...a });
     this.creating = d;
     this.drag = { kind: 'create', x0: p.x, y0: p.y };
   }
 
+  /** Fix the floating point of the drawing being created and either finish it or start the next point. */
+  private placePoint(a: Anchor): void {
+    const d = this.creating;
+    if (!d) return;
+    const def = toolDef(d.type);
+    this.createDragged = false;
+    d.points[d.points.length - 1] = a;
+    if (def.anchors === 'free') {
+      this.finishCreate(d);
+      return;
+    }
+    const needed = def.anchors === 'poly' ? Infinity : (def.place ?? def.anchors);
+    if (d.points.length >= needed) this.finishCreate(d);
+    else d.points.push({ ...a });
+  }
+
+  /** Finish a polyline-style drawing (double-click / Enter): drop the floating point and duplicates. */
+  private finishPoly(): void {
+    const d = this.creating;
+    if (!d || toolDef(d.type).anchors !== 'poly') return;
+    const pts: Anchor[] = [];
+    for (const q of d.points.slice(0, -1)) {
+      const last = pts[pts.length - 1];
+      if (!last || last.time !== q.time || last.price !== q.price) pts.push(q);
+    }
+    if (pts.length < 2) {
+      this.creating = null;
+      this.drag = null;
+      this.invalidate();
+      return;
+    }
+    d.points = pts;
+    this.finishCreate(d);
+  }
+
   private finishCreate(d: Drawing): void {
     this.creating = null;
+    const def = toolDef(d.type);
+    if (def.complete) d.points = def.complete(d.points);
     if (d.type === 'measure') {
       this.measureDrawing = d;
     } else {
       this.drawings.push(d);
       this.select(d.id);
       this.commitDrawings();
-      if (d.type === 'text') this.emit('textRequest', { id: d.id, text: d.text ?? '' });
+      if (def.needsText) this.emit('textRequest', { id: d.id, text: d.text ?? '' });
     }
     if (isDrawingTool(this.tool) && (!this.stayInDrawing || d.type === 'measure')) {
       this.setToolInternal('crosshair');
@@ -1058,7 +1435,29 @@ export class Chart {
   }
 
   private onDown(p: PointerInfo): void {
+    this.stopFling();
+    if (p.touch) {
+      this.touchStart = { x: p.x, y: p.y, t: performance.now() };
+      this.panSamples = [{ x: p.x, t: performance.now() }];
+      // A crosshair is on screen: the finger moves it (a tap without moving hides it).
+      if (
+        this.touchCrosshair !== 'off' &&
+        !this.creating &&
+        !isDrawingTool(this.tool) &&
+        this.scene &&
+        p.x < this.scene.axisX &&
+        p.y < this.scene.timeAxis.y
+      ) {
+        this.touchCrosshair = 'tracking';
+        this.pointer = p;
+        this.drag = { kind: 'crosshair', moved: false };
+        this.emitCrosshair();
+        this.invalidate();
+        return;
+      }
+    }
     this.pointer = p;
+    this.lastTouch = p.touch;
     const s = this.scene;
     if (!s) return;
     this.measureDrawing = this.creating?.type === 'measure' ? this.measureDrawing : null;
@@ -1080,14 +1479,25 @@ export class Chart {
     const pane = this.paneAt(p.y);
     if (!pane) return;
 
-    // second click of a click-click drawing
-    if (this.creating) {
-      const a = this.anchorAt(p.x, p.y);
-      if (a) this.creating.points[1] = a;
-      this.finishCreate(this.creating);
+    // touch: the finger drags the floating point by its offset; placing happens on a tap (see onUp)
+    if (this.creating && p.touch && toolDef(this.creating.type).anchors !== 'free') {
+      const last = this.creating.points[this.creating.points.length - 1];
+      const o = (last && this.anchorPx(last)) ?? { x: p.x, y: p.y };
+      this.drag = { kind: 'createMove', x0: p.x, y0: p.y, ox: o.x, oy: o.y, moved: false };
+      this.invalidate();
       return;
     }
-    if (pane.main && (isDrawingTool(this.tool) || (p.shift && !p.touch))) {
+    // second click of a click-click drawing
+    if (this.creating) {
+      const a = this.anchorAt(p.x, p.y, this.magnetMode, this.constrainBase(p));
+      if (a) this.placePoint(a);
+      this.invalidate();
+      return;
+    }
+    // Touch with a drawing tool on: touching an existing drawing selects or edits it instead of starting a new one.
+    const onDrawing =
+      p.touch && pane.main && isDrawingTool(this.tool) && !!this.hitDrawing(p, true);
+    if (pane.main && !onDrawing && (isDrawingTool(this.tool) || (p.shift && !p.touch))) {
       const a = this.anchorAt(p.x, p.y);
       if (a) {
         const type: DrawingType = isDrawingTool(this.tool) ? this.tool : 'measure';
@@ -1097,15 +1507,27 @@ export class Chart {
         return;
       }
     }
+    // Touch: a drawing has to be selected (tap) before it can be edited; until then the finger scrolls the chart.
+    let tap: string | null = null;
     if (pane.main) {
-      const hit = this.hitDrawing(p);
-      if (hit) {
+      const hit = this.hitDrawing(p, p.touch);
+      if (hit && p.touch && hit.geom.drawing.id !== this.selectedId) {
+        tap = hit.geom.drawing.id;
+      } else if (hit) {
         const d = hit.geom.drawing;
         this.select(d.id);
-        if (!this.locked) {
-          if (hit.hit.kind === 'handle')
-            this.drag = { kind: 'handle', id: d.id, index: hit.hit.index, before: d };
-          else
+        if (!this.locked && !d.locked) {
+          if (hit.hit.kind === 'handle') {
+            const o = p.touch ? this.anchorPx(d.points[hit.hit.index] as Anchor) : null;
+            this.drag = {
+              kind: 'handle',
+              id: d.id,
+              index: hit.hit.index,
+              before: d,
+              ...(o ? { rel: { x0: p.x, y0: p.y, ox: o.x, oy: o.y } } : {}),
+            };
+            if (o) this.pointer = { ...p, ...o };
+          } else
             this.drag = {
               kind: 'move',
               id: d.id,
@@ -1122,22 +1544,102 @@ export class Chart {
         return;
       }
     }
-    this.select(null);
-    this.drag = { kind: 'pan', lastX: p.x, lastY: p.y, paneId: pane.id };
+    if (!p.touch) this.select(null);
+    this.drag = {
+      kind: 'pan',
+      lastX: p.x,
+      lastY: p.y,
+      paneId: pane.id,
+      ...(p.touch ? { tap } : {}),
+    };
     this.updateCursor('grabbing');
+    if (p.touch) {
+      // Hold still to turn the finger into a crosshair (like the native trading apps).
+      this.clearLongPress();
+      this.longPress = setTimeout(() => {
+        this.longPress = null;
+        if (this.drag?.kind !== 'pan') return;
+        this.drag = { kind: 'crosshair', moved: true };
+        this.touchCrosshair = 'tracking';
+        (navigator as Navigator & { vibrate?: (ms: number) => boolean }).vibrate?.(8);
+        this.emitCrosshair();
+        this.invalidate();
+      }, LONG_PRESS_MS);
+    }
+  }
+
+  private clearLongPress(): void {
+    if (this.longPress) clearTimeout(this.longPress);
+    this.longPress = null;
+  }
+
+  private stopFling(): void {
+    if (this.flingRaf) cancelAnimationFrame(this.flingRaf);
+    this.flingRaf = 0;
+  }
+
+  /** Keeps scrolling after a flick and slows down. */
+  private startFling(v: number): void {
+    this.stopFling();
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(48, now - last);
+      last = now;
+      v *= Math.pow(FLING_FRICTION, dt / 16);
+      if (Math.abs(v) < 0.02 || this.destroyed) {
+        this.flingRaf = 0;
+        return;
+      }
+      this.panBy(v * dt);
+      this.flingRaf = requestAnimationFrame(step);
+    };
+    this.flingRaf = requestAnimationFrame(step);
   }
 
   private onMove(p: PointerInfo, pressed: boolean): void {
+    if (
+      p.touch &&
+      this.touchStart &&
+      Math.hypot(p.x - this.touchStart.x, p.y - this.touchStart.y) > TAP_SLOP_PX
+    ) {
+      this.clearLongPress();
+      if (this.drag?.kind === 'crosshair') this.drag.moved = true;
+    }
     this.pointer = p;
     const s = this.scene;
-    if (this.creating) {
-      const a = this.anchorAt(p.x, p.y);
-      if (a) this.creating.points[1] = a;
+    if (this.creating && this.drag?.kind !== 'createMove') {
+      const a = this.anchorAt(p.x, p.y, this.magnetMode, this.constrainBase(p));
+      const d = this.creating;
+      if (a && toolDef(d.type).anchors === 'free') {
+        if (pressed) {
+          const last = d.points[d.points.length - 1];
+          const s2 = this.scene;
+          const lp =
+            last && s2
+              ? { x: s2.xScale.toPx(last.time), y: s2.panes[0]!.yScale.toPx(last.price) }
+              : null;
+          if (!lp || Math.hypot(lp.x - p.x, lp.y - p.y) >= 3) d.points.push(a);
+        }
+      } else if (a) {
+        d.points[d.points.length - 1] = a;
+      }
     }
     const drag = this.drag;
     if (drag && pressed && s) {
       switch (drag.kind) {
+        case 'crosshair':
+          this.emitCrosshair();
+          break;
         case 'pan': {
+          if (p.touch) {
+            const now = performance.now();
+            this.panSamples.push({ x: p.x, t: now });
+            while (
+              this.panSamples.length > 2 &&
+              now - (this.panSamples[0] as { t: number }).t > 100
+            )
+              this.panSamples.shift();
+          }
           this.panBy(p.x - drag.lastX);
           const st = this.paneState(drag.paneId);
           const pane = s.panes.find((q) => q.id === drag.paneId);
@@ -1189,11 +1691,33 @@ export class Chart {
         }
         case 'handle': {
           const d = this.drawings.find((q) => q.id === drag.id);
-          const a = this.anchorAt(p.x, p.y);
+          const base = p.shift
+            ? (d?.points[drag.index - 1] ?? d?.points[drag.index + 1])
+            : undefined;
+          const r = drag.rel;
+          const a = r
+            ? this.anchorAt(r.ox + p.x - r.x0, r.oy + p.y - r.y0, this.magnetMode, base)
+            : this.anchorAt(p.x, p.y, this.magnetMode, base);
           if (d && a) {
             const pts = d.points.slice();
             pts[drag.index] = a;
             this.replaceDrawing({ ...d, points: pts });
+          }
+          break;
+        }
+        case 'createMove': {
+          const d = this.creating;
+          if (!d) break;
+          if (Math.hypot(p.x - drag.x0, p.y - drag.y0) > TAP_SLOP_PX) drag.moved = true;
+          if (!drag.moved) break;
+          const a = this.anchorAt(
+            drag.ox + p.x - drag.x0,
+            drag.oy + p.y - drag.y0,
+            this.magnetMode,
+          );
+          if (a) {
+            d.points[d.points.length - 1] = a;
+            this.createDragged = true;
           }
           break;
         }
@@ -1212,11 +1736,16 @@ export class Chart {
         case 'create':
           break;
       }
+      const edit = this.touchEditPx();
+      if (edit) this.pointer = { ...p, ...edit };
     } else {
       this.updateHover(p);
     }
     this.emitCrosshair();
-    this.invalidate();
+    // Plain hovering only moves the crosshair; every other gesture changes the base layer.
+    if (this.drag && pressed) this.invalidate();
+    else if (this.creating) this.invalidate();
+    else this.invalidateOverlay();
   }
 
   private replaceDrawing(d: Drawing): void {
@@ -1227,11 +1756,78 @@ export class Chart {
   private onUp(p: PointerInfo): void {
     const drag = this.drag;
     this.drag = null;
+    this.clearLongPress();
+    let isTap = false;
+    if (p.touch) {
+      const start = this.touchStart;
+      this.touchStart = null;
+      isTap =
+        !!start &&
+        Math.hypot(p.x - start.x, p.y - start.y) <= TAP_SLOP_PX &&
+        performance.now() - start.t < 300;
+      if (drag?.kind === 'crosshair') {
+        if (!drag.moved && isTap) {
+          // a tap hides the crosshair
+          this.touchCrosshair = 'off';
+          this.pointer = null;
+          this.emitCrosshair();
+        } else {
+          this.touchCrosshair = 'sticky';
+          this.pointer = p;
+        }
+        this.invalidate();
+        return;
+      }
+      // no double tap while drawing: two quick taps there place two points
+      if (isTap && !this.creating && !isDrawingTool(this.tool)) {
+        const now = performance.now();
+        const prev = this.lastTap;
+        if (
+          prev &&
+          now - prev.t < DOUBLE_TAP_MS &&
+          Math.hypot(p.x - prev.x, p.y - prev.y) < DOUBLE_TAP_PX
+        ) {
+          this.lastTap = null;
+          this.onDoubleTap(p);
+          return;
+        }
+        this.lastTap = { x: p.x, y: p.y, t: now };
+      }
+      if (drag?.kind === 'pan' && !isTap) {
+        const a = this.panSamples[0];
+        const b = this.panSamples[this.panSamples.length - 1];
+        if (a && b && b.t - a.t > 0 && performance.now() - b.t < 60) {
+          const v = (b.x - a.x) / (b.t - a.t);
+          if (Math.abs(v) > FLING_MIN_V) this.startFling(v);
+        }
+      }
+    }
     if (!drag) return;
     switch (drag.kind) {
-      case 'create':
-        if (this.creating && Math.hypot(p.x - drag.x0, p.y - drag.y0) >= 4)
-          this.finishCreate(this.creating);
+      case 'create': {
+        const d = this.creating;
+        if (!d) break;
+        if (toolDef(d.type).anchors === 'free') {
+          if (d.points.length >= 2) this.finishCreate(d);
+          else this.creating = null;
+        } else if (Math.hypot(p.x - drag.x0, p.y - drag.y0) >= 4) {
+          const a = this.anchorAt(p.x, p.y, this.magnetMode, this.constrainBase(p));
+          if (a) this.placePoint(a);
+        }
+        break;
+      }
+      case 'createMove': {
+        const d = this.creating;
+        if (!d || drag.moved) break;
+        // A tap places the point: where the finger dragged it to, or (no drag since the last point) at the tap.
+        const last = d.points[d.points.length - 1];
+        const a =
+          this.createDragged && last ? { ...last } : this.anchorAt(p.x, p.y, this.magnetMode);
+        if (a) this.placePoint(a);
+        break;
+      }
+      case 'pan':
+        if (isTap && drag.tap !== undefined) this.select(drag.tap);
         break;
       case 'handle':
       case 'move': {
@@ -1247,13 +1843,32 @@ export class Chart {
         break;
     }
     this.updateHover(p);
+    const edit = this.touchEditPx();
+    if (edit) this.pointer = { ...p, ...edit };
     this.invalidate();
   }
 
   private cancelGesture(): void {
+    this.clearLongPress();
+    if (this.drag?.kind === 'crosshair') this.touchCrosshair = 'off';
     if (this.drag?.kind === 'create') this.creating = null;
     this.drag = null;
     this.invalidate();
+  }
+
+  /** Double tap: on the axes like a double click; on the chart back to the latest bars with auto scale. */
+  private onDoubleTap(p: PointerInfo): void {
+    const s = this.scene;
+    if (!s) return;
+    if (p.y >= s.timeAxis.y || p.x >= s.axisX || this.creating || this.hitDrawing(p)) {
+      this.onDblClick(p);
+      return;
+    }
+    this.touchCrosshair = 'off';
+    this.pointer = null;
+    this.fitContent();
+    this.setAutoScale(true);
+    this.emitCrosshair();
   }
 
   private onDblClick(p: PointerInfo): void {
@@ -1268,8 +1883,12 @@ export class Chart {
       if (pane) this.setAutoScale(true, pane.id);
       return;
     }
+    if (this.creating) {
+      this.finishPoly();
+      return;
+    }
     const hit = this.hitDrawing(p);
-    if (hit?.geom.drawing.type === 'text' && !this.locked) {
+    if (hit && toolDef(hit.geom.drawing.type).needsText && !this.locked) {
       this.emit('textRequest', { id: hit.geom.drawing.id, text: hit.geom.drawing.text ?? '' });
     }
   }

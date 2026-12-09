@@ -107,6 +107,16 @@ export class ScriptStore {
     return rec;
   }
 
+  /** Keep an offline copy of a marketplace listing (same record as an installed library script). */
+  installRemote(rec: Omit<InstalledScript, 'installedAt'>): InstalledScript {
+    const full: InstalledScript = {
+      ...rec,
+      installedAt: this.state.installed[rec.id]?.installedAt ?? Date.now(),
+    };
+    this.set({ ...this.state, installed: { ...this.state.installed, [rec.id]: full } });
+    return full;
+  }
+
   uninstall(id: string) {
     if (!this.state.installed[id]) return;
     const installed = { ...this.state.installed };

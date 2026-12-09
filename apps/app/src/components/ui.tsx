@@ -1,5 +1,7 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Icon, type IconName } from './icons';
+import { useBackClose } from './phone/Sheet';
+import { isAndroidApp } from '../lib/androidBack';
 
 /** Call `onClose` on a pointerdown outside `ref` or on Escape while `active`. */
 export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => void, active = true) {
@@ -25,6 +27,8 @@ export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => vo
 export function IconButton({
   icon,
   label,
+  desc,
+  shortcut,
   onClick,
   active,
   disabled,
@@ -32,9 +36,15 @@ export function IconButton({
   size,
   children,
   tipSide = 'bottom',
+  testId,
 }: {
+  testId?: string;
   icon: IconName;
   label: string;
+  /** One-line explanation shown under the title in the tooltip. */
+  desc?: string;
+  /** Keyboard shortcut shown as key caps, e.g. `Alt+T`. */
+  shortcut?: string;
   onClick?: () => void;
   active?: boolean;
   disabled?: boolean;
@@ -50,9 +60,12 @@ export function IconButton({
       aria-label={label}
       aria-pressed={active}
       data-tip={label}
+      data-tip-desc={desc}
+      data-tip-key={shortcut}
       data-tip-side={tipSide}
       disabled={disabled}
       onClick={onClick}
+      data-testid={testId}
     >
       <Icon name={icon} size={size} />
       {children}
@@ -66,22 +79,40 @@ export function Modal({
   children,
   width = 440,
   footer,
+  testId,
+  backClose = true,
 }: {
   title: ReactNode;
   onClose: () => void;
   children: ReactNode;
   width?: number;
   footer?: ReactNode;
+  testId?: string;
+  /** On a phone and in the Android app the back button closes the dialog, like a sheet. */
+  backClose?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, onClose);
+  const [onPhone] = useState(
+    () =>
+      isAndroidApp() ||
+      (typeof document !== 'undefined' && document.documentElement.dataset.form === 'phone'),
+  );
+  useBackClose(backClose && onPhone, onClose);
   useEffect(() => {
     const el = ref.current?.querySelector<HTMLElement>('input, select, button:not(.modal-close)');
     el?.focus();
   }, []);
   return (
     <div className="modal-backdrop">
-      <div ref={ref} className="modal" role="dialog" aria-modal="true" style={{ width }}>
+      <div
+        ref={ref}
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        data-testid={testId}
+        style={{ width }}
+      >
         <div className="modal-head">
           <h2>{title}</h2>
           <button

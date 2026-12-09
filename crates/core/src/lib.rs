@@ -9,6 +9,7 @@
 //! The crate has no Tauri dependency, so it can be used from the desktop shell today and compiled
 //! to WASM (reqwest falls back to `fetch` there) or exposed through other bindings later.
 
+pub mod auth;
 pub mod binance;
 mod error;
 mod model;
