@@ -1,7 +1,19 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default permissions for the main window. App-defined commands (fetch_klines) need no extra permission.",
+  "description": "Default permissions for the main window. Every app command needs an explicit allow-* permission (see build.rs).",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-fetch-klines",
+    "allow-run-script",
+    "allow-auth-loopback-start",
+    "allow-auth-loopback-wait",
+    "allow-keychain-get",
+    "allow-keychain-set",
+    "allow-keychain-delete",
+    "allow-open-external",
+    "deep-link:default",
+    "core:app:allow-exit"
+  ]
 }

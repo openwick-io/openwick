@@ -53,18 +53,28 @@ export function EditorPanel(p: {
   };
 
   const status = (() => {
-    if (!p.onChart) return <span className="ed-status muted">Not on the chart yet.</span>;
-    if (!run || run.status === 'running') return <span className="ed-status muted">Running…</span>;
+    if (!p.onChart)
+      return (
+        <span className="ed-status muted" data-testid="editor-status">
+          Not on the chart yet.
+        </span>
+      );
+    if (!run || run.status === 'running')
+      return (
+        <span className="ed-status muted" data-testid="editor-status">
+          Running…
+        </span>
+      );
     if (run.status === 'error')
       return (
-        <span className="ed-status err" role="alert">
+        <span className="ed-status err" role="alert" data-testid="editor-status">
           {run.error?.line ? `Line ${run.error.line}: ` : ''}
           {run.error?.message}
         </span>
       );
     const r = run.result;
     return (
-      <span className="ed-status ok">
+      <span className="ed-status ok" data-testid="editor-status">
         Ran on {r?.bars ?? 0} bars in {r?.duration_ms ?? 0} ms · {r?.plots.length ?? 0} plots
         {r?.signals.length ? ` · ${r.signals.length} signals` : ''}
         {r?.logs.length ? ` · print: ${r.logs.slice(-2).join(' | ')}` : ''}
@@ -114,14 +124,17 @@ export function EditorPanel(p: {
             ))}
           </select>
         )}
-        <button type="button" className="btn small" onClick={p.onNew}>
+        <button type="button" className="btn small" data-testid="editor-new" onClick={p.onNew}>
           New
         </button>
         <button
           type="button"
           className="btn small"
+          data-testid="editor-save"
           onClick={p.onSave}
-          data-tip="Ctrl/Cmd+S"
+          data-tip="Save"
+          data-tip-desc="Keep this script in My scripts."
+          data-tip-key="Ctrl+S"
           data-tip-side="top"
         >
           {draft.saved ? 'Saved ✓' : 'Save'}
@@ -129,8 +142,11 @@ export function EditorPanel(p: {
         <button
           type="button"
           className="btn small primary"
+          data-testid="editor-run"
           onClick={p.onRun}
-          data-tip="Ctrl/Cmd+Enter"
+          data-tip={p.onChart ? 'Update chart' : 'Add to chart'}
+          data-tip-desc="Run the script on this chart."
+          data-tip-key="Ctrl+Enter"
           data-tip-side="top"
         >
           {p.onChart ? 'Update chart' : 'Add to chart'}
@@ -157,6 +173,7 @@ export function EditorPanel(p: {
           autoCorrect="off"
           wrap="off"
           aria-label="Script source"
+          data-testid="editor-source"
           onChange={(e) => p.onChange({ source: e.target.value, saved: false })}
           onKeyDown={onTab}
           onScroll={(e) => {

@@ -22,7 +22,6 @@ export interface Theme {
   onCrosshairLabel: string;
   /** Selected drawing handles. */
   selection: string;
-  watermark: string;
   buy: string;
   sell: string;
   close: string;
@@ -58,7 +57,6 @@ export const darkTheme: Theme = {
   crosshairLabel: '#2a2d35',
   onCrosshairLabel: '#f1efea',
   selection: '#ffb547',
-  watermark: 'rgba(241,239,234,0.05)',
   buy: '#3ddc97',
   sell: '#ff5d6c',
   close: '#c9a7ff',
@@ -88,7 +86,6 @@ export const lightTheme: Theme = {
   crosshairLabel: '#1a1b1f',
   onCrosshairLabel: '#f1efea',
   selection: '#ec7c0e',
-  watermark: 'rgba(11,12,14,0.05)',
   buy: '#0d8a57',
   sell: '#d02c41',
   close: '#7c4dff',

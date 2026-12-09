@@ -1,0 +1,772 @@
+/* Phone shell (PhoneShell.tsx). Everything here is scoped to [data-form='phone'] or .ph-* classes, so the
+   desktop layout is untouched. Touch targets are at least 40px, safe areas (notch, gesture bar) are respected. */
+
+.app.app-phone {
+  gap: 0;
+  padding-top: env(safe-area-inset-top);
+  background: var(--bg);
+}
+.phone {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------------------------------------------------------------- header */
+.ph-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 52px;
+  padding: 0 6px 0 4px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.ph-head .spacer {
+  flex: 1;
+}
+.ph-head .icon-btn {
+  width: 40px;
+  height: 40px;
+}
+.ph-head .symbol-btn {
+  height: 40px;
+  max-width: 38vw;
+  padding: 0 8px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.ph-head .symbol-btn .symbol-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ph-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ph-chip.active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.ph-chip.big {
+  height: 38px;
+  min-width: 56px;
+  font-size: 14px;
+}
+.ph-live {
+  width: 8px;
+  height: 8px;
+  margin: 0 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.ph-live.live {
+  background: var(--up);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 22%, transparent);
+}
+.ph-live.connecting,
+.ph-live.reconnecting {
+  background: var(--warn);
+}
+
+/* ---------------------------------------------------------------- chart */
+.ph-main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.ph-chart {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ph-chart .layout-grid {
+  gap: 1px;
+}
+.ph-chart .layout-cell {
+  border-radius: 0;
+}
+.ph-fab {
+  position: absolute;
+  z-index: 15;
+  right: 72px; /* clear of the price scale */
+  bottom: 40px; /* clear of the time scale */
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+}
+.ph-fab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.ph-tool-pill {
+  position: absolute;
+  z-index: 21;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ph-tool-pill span {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.ph-tool-pill small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+/* the selected drawing's editor sits at the bottom, above the time scale, and scrolls sideways */
+[data-form='phone'] .drawset {
+  top: auto;
+  bottom: 96px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: calc(100% - 16px);
+  scrollbar-width: none;
+}
+[data-form='phone'] .drawset > * {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* there is no hover on touch: study actions in the legend are always visible */
+[data-form='phone'] .legend-row.study .legend-actions {
+  display: flex;
+}
+[data-form='phone'] .legend {
+  font-size: 12px;
+}
+/* OHLC on its own line, wrapping inside the plot instead of running under the price axis */
+[data-form='phone'] .legend-row.head {
+  flex-wrap: wrap;
+  white-space: normal;
+  row-gap: 0;
+}
+[data-form='phone'] .legend-ohlc {
+  flex-basis: 100%;
+  margin-left: 0;
+  font-size: 11px;
+}
+[data-form='phone'] .legend-ohlc i:first-child {
+  margin-left: 0;
+}
+
+/* ---------------------------------------------------------------- pages */
+.ph-page {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  animation: ph-fade 0.14s var(--ease, ease-out);
+}
+.ph-page-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 52px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.ph-page-head h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.ph-back {
+  transform: rotate(180deg);
+}
+.ph-page-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.ph-page-body > .panel {
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+.ph-page-body .panel-head {
+  display: none; /* the page header names the panel */
+}
+.ph-page-body .wl td {
+  padding-block: 12px;
+  font-size: 14px;
+}
+.ph-page-body .alert-panel {
+  padding: 16px;
+}
+.ph-page-body .bp-empty {
+  padding: 32px 20px;
+}
+
+/* ---------------------------------------------------------------- tab bar */
+.ph-tabs {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  height: calc(58px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.ph-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 550;
+  -webkit-tap-highlight-color: transparent;
+}
+.ph-tab.active {
+  color: var(--accent-text);
+}
+.ph-tab-icon {
+  position: relative;
+  display: grid;
+}
+.ph-badge {
+  position: absolute;
+  top: -4px;
+  right: -9px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------- sheets */
+.ph-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: var(--overlay);
+  animation: ph-fade 0.16s ease-out;
+}
+.ph-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-radius: 16px 16px 0 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  animation: ph-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform 0.18s ease-out;
+}
+.ph-sheet.tall {
+  height: 88vh;
+}
+.ph-sheet-grip {
+  flex: none;
+  padding-top: 8px;
+  touch-action: none;
+}
+.ph-grip-bar {
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 0 auto;
+  border-radius: 2px;
+  background: var(--line-3);
+}
+.ph-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 16px;
+}
+.ph-sheet-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+.ph-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 12px;
+}
+@keyframes ph-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes ph-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------------------------------------------------------------- rows, sections, controls */
+.ph-section {
+  margin: 0;
+  padding: 16px 16px 6px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.ph-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 50px;
+  padding: 0 16px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.ph-row:active {
+  background: var(--surface-2);
+}
+.ph-row.active {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.ph-row.danger {
+  color: var(--down);
+}
+.ph-row-icon {
+  display: grid;
+  color: var(--muted);
+}
+.ph-row-label {
+  flex: 1;
+  min-width: 0;
+}
+.ph-row-detail {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ph-row-chevron {
+  color: var(--faint);
+}
+.ph-row-check {
+  color: var(--accent-text);
+}
+.ph-tf-favs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 16px 8px;
+}
+.ph-tf-row {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+.ph-star {
+  color: var(--faint);
+}
+.ph-star.on {
+  color: var(--warn);
+}
+.ph-star.on svg {
+  fill: currentColor;
+}
+.ph-seg {
+  display: flex;
+  gap: 4px;
+  margin: 4px 16px 8px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.ph-seg-btn {
+  flex: 1;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+}
+.ph-seg-btn.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
+}
+.ph-inline-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px 8px;
+}
+.ph-inline-tools .text-btn span {
+  display: inline;
+}
+.ph-account {
+  display: flex;
+  justify-content: flex-start;
+  padding: 16px 16px 4px;
+}
+.ph-account .account-name {
+  display: inline;
+}
+
+/* drawing tools sheet */
+.ph-toggles {
+  display: flex;
+  gap: 8px;
+  padding: 4px 16px 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ph-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ph-toggle.active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.ph-tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  gap: 6px;
+  padding: 0 12px;
+}
+.ph-tool {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 76px;
+  padding: 8px 4px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+.ph-tool.active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.ph-tool.fav::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+/* ---------------------------------------------------------------- shared dialogs on phones */
+/* Dialogs become bottom sheets. */
+[data-form='phone'] .modal-backdrop {
+  align-items: flex-end;
+  padding: 0;
+}
+[data-form='phone'] .modal {
+  width: 100% !important;
+  max-width: 100%;
+  max-height: 92vh;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-radius: 16px 16px 0 0;
+  border-width: 1px 0 0;
+  animation: ph-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+[data-form='phone'] .modal-head .icon-btn {
+  width: 40px;
+  height: 40px;
+}
+/* The Marketplace uses the whole screen: sections as a strip, then the list, then the details. */
+[data-form='phone'] .modal-backdrop:has(.lib-layout) {
+  padding: 0;
+}
+[data-form='phone'] .modal:has(.lib-layout) {
+  height: 100%;
+  max-height: 100%;
+  padding-top: env(safe-area-inset-top);
+  border-radius: 0;
+  border: 0;
+}
+[data-form='phone'] .modal:has(.lib-layout) .modal-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+[data-form='phone'] .lib-filters {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+[data-form='phone'] .lib-layout {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+[data-form='phone'] .lib-nav {
+  flex: none;
+  flex-direction: row;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+[data-form='phone'] .lib-nav-head,
+[data-form='phone'] .lib-nav-link {
+  display: none;
+}
+[data-form='phone'] .lib-nav button {
+  flex: none;
+  height: 36px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+[data-form='phone'] .lib-list {
+  flex: 1;
+  min-height: 0;
+}
+[data-form='phone'] .lib-list li > button {
+  padding-block: 12px;
+}
+[data-form='phone'] .lib-layout .lib-detail-wrap {
+  display: none;
+}
+[data-form='phone'] .lib-layout.detail-open .lib-nav,
+[data-form='phone'] .lib-layout.detail-open .lib-list {
+  display: none;
+}
+[data-form='phone'] .lib-layout.detail-open .lib-detail-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+[data-form='phone'] .lib-detail-wrap .lib-detail {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+[data-form='phone'] .lib-back {
+  display: inline-flex;
+  align-self: flex-start;
+}
+[data-form='phone'] .lib-foot {
+  display: none;
+}
+
+/* Symbol search takes the whole screen. */
+[data-form='phone'] .symbol-pop {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  width: auto;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  padding: calc(10px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));
+  border: 0;
+  border-radius: 0;
+}
+[data-form='phone'] .symbol-pop .symbol-list {
+  flex: 1;
+  max-height: none;
+}
+[data-form='phone'] .symbol-pop .symbol-row {
+  min-height: 52px;
+}
+[data-form='phone'] .symbol-pop-close {
+  display: grid;
+}
+[data-form='phone'] .symbol-pop .search-field input {
+  font-size: 16px; /* no zoom-on-focus on iOS */
+}
+
+/* Desktop popovers that still open from the menu page stay on screen. */
+[data-form='phone'] .ph-menu .popover {
+  position: fixed;
+  left: 12px !important;
+  right: 12px;
+  top: auto !important;
+  bottom: calc(70px + env(safe-area-inset-bottom));
+  width: auto;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+/* Marketplace rows: text first, the tags on their own line below */
+[data-form='phone'] .lib-list li > button {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+[data-form='phone'] .lib-row-tags {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+[data-form='phone'] .lib-row-main small {
+  white-space: normal;
+}
+/* the selected drawing's compact toolbar (TradingView-style): icon buttons, the rest in a sheet */
+.ph-drawbar {
+  position: absolute;
+  z-index: 20;
+  left: 50%;
+  bottom: 96px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.ph-drawbar-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text);
+  cursor: pointer;
+}
+.ph-drawbar-btn:active,
+.ph-drawbar-btn.active {
+  background: var(--surface-2);
+}
+.ph-drawbar-btn.active {
+  color: var(--accent-text);
+}
+.ph-drawbar-btn.danger {
+  color: var(--down, #f6465d);
+}
+.ph-drawbar-btn input[type='color'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.ph-drawbar-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--line-2);
+}
+/* the full settings, inside the sheet: wrap instead of floating over the chart */
+[data-form='phone'] .ph-drawsheet .drawset {
+  position: static;
+  transform: none;
+  max-width: none;
+  flex-wrap: wrap;
+  overflow: visible;
+  box-shadow: none;
+  border: 0;
+  background: none;
+  padding: 0 0 8px;
+  gap: 8px;
+}
+[data-form='phone'] .ph-drawsheet .drawset-name {
+  display: none;
+}
+[data-form='phone'] .ph-drawsheet .drawset select,
+[data-form='phone'] .ph-drawsheet .drawset-btn {
+  height: 36px;
+  font-size: 14px;
+}

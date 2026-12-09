@@ -13,6 +13,8 @@ packages/chart        TypeScript chart engine (no React, no app code)
 apps/app              React 19 + Vite UI; thin wrapper around the chart
 apps/app/src-tauri    Tauri 2 shell crate (commands, config, capabilities)
 crates/core           Rust: Candle/Interval types, Binance klines client, CoreError
+openwick-engine/       Script engine (git submodule): Starlark language, sandbox, backtester, wasm bindings (own Cargo workspace)
+e2e/                  Playwright tests and helpers for the agent loop (docs/agents)
 ```
 
 Two workspaces sit side by side: **pnpm** (`apps/*`, `packages/*`) and **Cargo** (`crates/core`,
@@ -43,6 +45,19 @@ passed via `ChartOptions.renderer`, with no change to input, scales or ticks.
 - The package is consumed as TypeScript source by the app (workspace link), so there is no separate
   library build yet.
 
+### Drawing tools
+
+`packages/chart/src/drawings/` is a registry. A `ToolDef` declares its anchor count (fixed, `'free'` for
+brushes, `'poly'` for click-per-point polylines), optional `complete()` to derive extra anchors (long/short stop,
+curve control point), and `resolve(env)`, which turns the data-space anchors into **shapes** in CSS px: `line`,
+`poly` (open/closed, optional fill) and `label`. The renderer paints shapes and hit-testing reads them, so a
+new tool needs no renderer or input code. Anchors are always `(time, price)`; drawings survive pan, zoom and
+timeframe changes. Tools needing candle data (regression, anchored VWAP, volume profile, bars pattern, ghost feed)
+read `ctx.candles`. Per-drawing overrides (`fillAlpha`, `fontSize`, `showLabels`, `levelColors`) are applied after a
+tool resolves, in `resolveDrawing`, so tools stay unaware of them. Templates, per-tool defaults, favourites and the
+magnet mode are app state (`apps/app/src/state/drawingPrefs.ts`, localStorage `openwick.drawprefs`); the chart only
+receives `setToolDefaults` / `setMagnetMode`.
+
 ## apps/app
 
 React is only the shell (toolbar, states). `ChartView` creates/destroys a `Chart` and pushes data
@@ -53,10 +68,39 @@ in. Data access goes through the `DataProvider` interface (`getKlines`):
 | `BinanceRestProvider` | web build            | public REST from the browser            |
 | `TauriProvider`       | inside Tauri         | `invoke('fetch_klines')` into Rust core |
 | `DemoProvider`        | fallback / `?demo=1` | deterministic synthetic data            |
+| `BybitProvider`       | `bybit:` symbols     | public REST, 1000 bars/request, paged   |
+| `CoinbaseProvider`    | `coinbase:` symbols  | public REST, 300 bars/request, paged    |
+| `KrakenProvider`      | `kraken:` symbols    | public REST, newest 720 bars only       |
+| `CsvProvider`         | `csv:` symbols       | imported datasets (IndexedDB, local)    |
+
+Every symbol is an id `source:SYMBOL` (`data/sources.ts`; a bare `BTCUSDT` is a legacy Binance symbol and is
+migrated when a workspace loads). `createPrimaryProvider()` / `createStreamingProvider()` (`data/registry.ts`)
+are routers: they read the prefix and hand the raw symbol to that source's provider and WebSocket stream, so
+the chart code never branches on the source. Each source declares the timeframes it can serve (`SOURCES` in
+`sources.ts`); the picker greys out the rest. HTTP goes through `data/http.ts` (per-host spacing, retry on
+429/5xx with `Retry-After`), sockets through `data/socket.ts` (backoff, stale watchdog, keep-alive pings).
+Coinbase's public feed has no candle channel, so its live bar is built from the ticker (`CandleBuilder`).
 
 New sources (other exchanges, user API keys, custom endpoints) are new `DataProvider`
-implementations; the UI does not change. The demo fallback is explicit (user clicks "Use demo
+implementations plus an entry in `SOURCES` and the routers; the UI does not change. The demo fallback is explicit (user clicks "Use demo
 data") and always labelled synthetic, so it is never mistaken for market data.
+
+### Desktop and phone layout
+
+One app, one state, two shells. `useFormFactor()` (`lib/formFactor.ts`) picks `desktop` or `phone` from a media
+query (narrow screens, or a short touch screen in landscape) and follows rotation; `?ui=phone|desktop|auto` forces a
+layout for the session. `App.tsx` builds the chart grid, panels and dialogs once and hands them either to the desktop
+toolbar/sidebar layout or to `components/phone/PhoneShell.tsx`:
+
+- bottom tabs: Watchlist, Chart, Marketplace, Alerts, Menu; every sidebar and bottom panel is a full-screen page;
+- interval, chart type and drawing tools are bottom sheets (`phone/Sheet.tsx`); dialogs become sheets through
+  `[data-form='phone']` CSS (`phone/phone.css`), the Marketplace is full screen with a list/detail flow;
+- the Android back button and the browser back gesture close the innermost sheet or page (`useBackClose`, one guard
+  history entry while anything is open);
+- the chart engine handles touch itself: pinch zoom, pan with momentum, long press for a crosshair that stays until
+  the next tap, double tap to fit, tap-to-place drawing points.
+
+The Studio is desktop only. Nothing else is left out on a phone.
 
 ## Scripts (Indicators & Strategies library)
 
@@ -69,7 +113,7 @@ data") and always labelled synthetic, so it is never mistaken for market data.
 - `store.ts`: Installed scripts and My scripts (localStorage, synchronous, observable).
 - `runtime.ts`: the `ScriptRuntime` interface (`run(source, input, signal?)`) with a `WorkerRuntime`
   (module Web Worker around `@openwick/engine` wasm, created on the first run), a `NativeRuntime` (Tauri
-  command `run_script`, `openwick-script` crate from the engine submodule, on a blocking thread) and a
+  command `run_script`, `openwick-script` crate from `openwick-engine/`, on a blocking thread) and a
   `MockRuntime` for tests. Nothing engine-related loads until a script is added to a chart.
 - `state/useScripts.ts` runs the scripts on the chart: debounced re-runs on symbol/interval/params change and on
   new bars (never per tick), at most the newest 5000 bars. Added scripts are stored in the workspace with their
@@ -77,6 +121,49 @@ data") and always labelled synthetic, so it is never mistaken for market data.
 
 The Tauri CSP stays strict (no `wasm-unsafe-eval`): desktop uses the native engine; only `connect-src` allows
 `https://cdn.jsdelivr.net` for the live catalogue.
+
+## Studio (local strategy lab)
+
+The Studio is the shared workspace of `packages/studio` (`@openwick/studio`, source only, also used by openwick.io
+through its `app` submodule): editor, file tree, tabs, quick open, panels (Problems, Console, Preview, Strategy
+test, Params), run bar, CSV test data, run analysis (trades, equity, params). The app only supplies what is local:
+`apps/app/src/components/StudioView.tsx` (one lazy chunk, a full-height view over the workspace; the chart stays
+mounted underneath so markers survive closing it). No network, no account.
+
+- Project storage: `studio/store.ts` (localStorage key `openwick.studio.v1`, sanitised on load; older states with
+  backtest settings are read and the settings dropped) and `studio/useLocalStudio.ts` (projects, templates,
+  autosave 300 ms after the last edit and on page hide). `studio/templates.ts` bundles `openwick-engine/examples`.
+- Running: `studio/engine.ts` + `studio.worker.ts` implement the workspace's `RunHost` (`compile`, `run`) over a
+  module worker around `@openwick/engine` (`compileProject` / `runProject`). The engine's own `stats` (long/flat,
+  no fees) feed the Strategy test panel, as on openwick.io. On the desktop app single-file runs go through the
+  existing `NativeRuntime`.
+- Test data: the candles on the main chart are passed as `extraData` (listed first); CSV uploads come from the
+  package's IndexedDB store. `onRun` hands the last result back so "Show on chart" can draw its signals.
+- Styles: `@openwick/studio/studio.css` (workspace) and `base.css` (generic buttons, fields, tables, modal, all
+  scoped to `.sx-ide`), plus the app's `studio/studio.css` (placement, project menu). The app already uses the
+  same colour variables as openwick.io.
+- Marker flow: `StudioView.onMarkers` -> `App` state -> the focused cell's `extras.markers` (the existing Marker
+  API).
+
+### Marketplace in the app
+
+- The Library dialog (`components/Library.tsx`) is the Marketplace window: its first section and default tab is
+  Marketplace (origin `market`, "Marketplace" tag), the local sections come under "On this device". Browsing
+  needs no account: whenever the Marketplace section is open, `useMarketBrowse`
+  (`components/MarketListing.tsx`) asks `GET {site}/api/v1/listings` (public, no token) per search / kind / sort,
+  24 at a time with the server's `next_cursor`; `market/listings.ts` is the fetch client. When not
+  connected the tagline offers "Connect to Openwick" (for later purchases); subscribed feeds (`props.feed`, signed
+  in only) are shown first. `ListingView` is the detail (file tabs, read-only, highlighted by the shared
+  package). Paid or closed listings (`from_price_cents > 0` or `source_mode: 'closed'`) get no code view, only a
+  link to openwick.io. Install keeps an offline copy as an `InstalledScript` with id `market:<slug>` (`ScriptStore.installRemote`);
+  the Update badge compares its version with the listing's.
+- Open in Studio: `addProjectToStore(name, files)` (`studio/store.ts`) writes a sanitised local copy and makes it
+  active; `App` remounts the Studio (`studioKey`). `useLocalStudio` only saves state it changed itself, so the
+  unmount of the old Studio cannot overwrite the imported project. Add to chart (single-file listings only) goes
+  through the normal `addScript` with id `market:<slug>`.
+- No publishing in the app, on purpose: listings are created and updated on openwick.io only (creator hub, with
+  two-step verification). The app has no write calls to the marketplace; the Studio and My scripts only show a
+  "Publish on openwick.io" link (`/creator/listings/new`). The app never asks for the `publish` scope.
 
 ## crates/core
 

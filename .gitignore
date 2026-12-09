@@ -31,7 +31,7 @@ dist/
 coverage/
 
 # Tauri generated
-apps/app/src-tauri/gen/
+apps/app/src-tauri/gen/schemas/
 apps/app/src-tauri/target/
 
 # Env / local
@@ -42,3 +42,6 @@ apps/app/src-tauri/target/
 
 # Local screenshots
 .screenshots/
+test-results/
+playwright-report/
+e2e/trader-scratch/

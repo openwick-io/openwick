@@ -75,14 +75,115 @@ export interface StudySpec {
   precision?: Precision;
 }
 
-export type DrawingType = 'trend' | 'ray' | 'hline' | 'vline' | 'rect' | 'fib' | 'text' | 'measure';
+/** Every drawing tool. The behaviour of each lives in `drawings/` (one registry entry per type). */
+export const DRAWING_TYPES = [
+  // lines
+  'trend',
+  'ray',
+  'info-line',
+  'extended',
+  'trend-angle',
+  'hline',
+  'hray',
+  'vline',
+  'cross',
+  // channels & regression
+  'parallel-channel',
+  'regression',
+  'flat-channel',
+  'disjoint-channel',
+  // pitchforks
+  'pitchfork',
+  'schiff',
+  'mod-schiff',
+  'inside-pitchfork',
+  // fibonacci
+  'fib',
+  'fib-extension',
+  'fib-channel',
+  'fib-time-zones',
+  'fib-time-ext',
+  'fib-fan',
+  'fib-circles',
+  'fib-spiral',
+  'fib-arcs',
+  'fib-wedge',
+  // gann
+  'gann-box',
+  'gann-square',
+  'gann-square-fixed',
+  'gann-fan',
+  // patterns
+  'xabcd',
+  'cypher',
+  'abcd',
+  'triangle-pattern',
+  'head-shoulders',
+  'three-drives',
+  // elliott
+  'elliott-impulse',
+  'elliott-correction',
+  'elliott-triangle',
+  'elliott-double',
+  'elliott-triple',
+  // cycles
+  'cyclic-lines',
+  'time-cycles',
+  'sine-line',
+  // projection & measure
+  'long',
+  'short',
+  'forecast',
+  'anchored-vwap',
+  'volume-profile',
+  'date-range',
+  'price-range',
+  'date-price-range',
+  'measure',
+  'bars-pattern',
+  'ghost-feed',
+  // brushes & curves
+  'brush',
+  'highlighter',
+  'polyline',
+  'path',
+  'curve',
+  // arrows
+  'arrow',
+  'arrow-marker',
+  'arrow-up',
+  'arrow-down',
+  // shapes
+  'rect',
+  'rotated-rect',
+  'circle',
+  'ellipse',
+  'triangle',
+  'arc',
+  // annotations
+  'text',
+  'note',
+  'callout',
+  'comment',
+  'price-label',
+  'flag',
+  'signpost',
+  'sticker',
+] as const;
+export type DrawingType = (typeof DRAWING_TYPES)[number];
 export type DrawingTool = 'cursor' | 'crosshair' | DrawingType;
+
+export function isDrawingType(v: unknown): v is DrawingType {
+  return typeof v === 'string' && (DRAWING_TYPES as readonly string[]).includes(v);
+}
 
 /** A point in data space. Drawings are anchored here so they survive pan/zoom/resizes. */
 export interface Anchor {
   time: number;
   price: number;
 }
+
+export type DashStyle = 'solid' | 'dashed' | 'dotted';
 
 export interface Drawing {
   id: string;
@@ -91,6 +192,54 @@ export interface Drawing {
   color: string;
   text?: string;
   hidden?: boolean;
+  /** Line width in px (default 1.5). */
+  width?: number;
+  dash?: DashStyle;
+  /** Line-like tools: keep drawing the line past the first / second anchor. */
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  /** Fibonacci-like tools: enabled level values (default: the tool's own default set). */
+  levels?: number[];
+  /** Fib-like tools: per-level colour overrides, keyed by the level value as a string. */
+  levelColors?: Record<string, string>;
+  /** Fill opacity 0..1 for filled tools (default: the tool's own). */
+  fillAlpha?: number;
+  /** Label / text font size in px (default: the chart font size). */
+  fontSize?: number;
+  /** false hides level / price labels and price-axis tags. */
+  showLabels?: boolean;
+  /** This drawing cannot be moved or edited by dragging (it can still be unlocked, copied, deleted). */
+  locked?: boolean;
+}
+
+/** Magnet strength when placing / moving anchors: off, weak (snap only when close) or strong (always snap). */
+export type MagnetMode = 'off' | 'weak' | 'strong';
+
+/** Style fields a template / per-tool default carries. */
+export const STYLE_KEYS = [
+  'color',
+  'width',
+  'dash',
+  'extendLeft',
+  'extendRight',
+  'levels',
+  'levelColors',
+  'fillAlpha',
+  'fontSize',
+  'showLabels',
+] as const;
+export type StyleKey = (typeof STYLE_KEYS)[number];
+export type DrawingStyle = Partial<Pick<Drawing, StyleKey>>;
+
+/** Extract the style fields of a drawing. */
+export function styleOf(d: Partial<Drawing>): DrawingStyle {
+  const out: Record<string, unknown> = {};
+  for (const k of STYLE_KEYS) {
+    const v = d[k];
+    if (v === undefined) continue;
+    out[k] = Array.isArray(v) ? [...v] : v && typeof v === 'object' ? { ...v } : v;
+  }
+  return out as DrawingStyle;
 }
 
 /** A trade signal marker (strategy output). */

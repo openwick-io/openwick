@@ -9,6 +9,8 @@ export interface ScriptRun {
   /** `symbol|interval` the result belongs to. */
   ctx: string;
   key: string;
+  /** Number of candles the run saw (replay: results for a longer or shorter history are stale). */
+  bars?: number;
   result?: RunResult;
   error?: { message: string; line: number | null };
 }
@@ -85,6 +87,7 @@ export function useScripts(opts: {
               status: result.error ? 'error' : 'ok',
               ctx,
               key,
+              bars: candles.length,
               result,
               error: result.error,
             },

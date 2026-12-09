@@ -19,11 +19,26 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 openwick-core = { path = "../../../crates/core" }
-# The script engine, vendored as a git submodule (its own Cargo workspace, see the root Cargo.toml `exclude`).
-openwick-script = { path = "../../../vendor/openwick-engine/crates/openwick-script" }
+# The script engine, a submodule in openwick-engine/ (its own Cargo workspace, see the root Cargo.toml `exclude`).
+openwick-script = { path = "../../../openwick-engine/crates/openwick-script" }
 
-[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tauri-plugin-deep-link = "2"
+
+# OS keychain. Linux: Secret Service over libdbus (pure-Rust crypto, no libsecret/openssl needed).
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+# Desktop opens the browser directly; Android and iOS go through the opener plugin.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+opener = "0.7"
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-opener = "2"
 
 [lints]
 workspace = true

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-fetch-klines"
+description = "Enables the fetch_klines command without any pre-configured scope."
+commands.allow = ["fetch_klines"]
+
+[[permission]]
+identifier = "deny-fetch-klines"
+description = "Denies the fetch_klines command without any pre-configured scope."
+commands.deny = ["fetch_klines"]

@@ -1,0 +1,110 @@
+# Changelog
+
+All notable changes to Openwick are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.3.3] - 2026-12-08
+
+### Fixed
+
+- Desktop and Android app: "Browse marketplace" and other links to openwick.io did nothing; they now open in the system
+  browser.
+
+## [0.3.2] - 2026-12-08
+
+### Added
+
+- Android: pressing back when there is nothing left to close asks "Do you really want to exit the app?" before the app
+  closes; pressing back again closes it (#1).
+- Settings → About shows the installed version.
+
+### Fixed
+
+- On a phone and in the Android app the back button now closes an open dialog (creating an alert, settings, sign-in
+  and others) instead of the page behind it.
+
+## [0.3.1] - 2026-12-08
+
+### Fixed
+
+- Signing in on an Android phone: the browser now returns to the app through the `openwick://auth/callback` link
+  instead of a local port that Android may close while the browser is in front. The sign-in also finishes when Android
+  restarted the app in the meantime.
+
+### Changed
+
+- Editing drawings by touch works like in the common trading apps: tap a drawing to select it, then drag one of its
+  points; the point moves with the finger's offset (so the finger never covers it) and a crosshair with price and time
+  sits on it. Touching an unselected drawing scrolls the chart instead of moving it, touch targets are larger, and a
+  touch on an existing drawing edits it even while a drawing tool is on.
+- Placing points by touch: a tap places the next point where you tap; drag first to move the point precisely, then
+  tap to place it.
+- On a phone, the selected drawing gets a compact toolbar (colour, width, line style, lock, delete) with all other
+  settings in a sheet.
+
+## [0.3.0] - 2026-12-08
+
+### Added
+
+- A phone layout built for touch: bottom tabs (Watchlist, Chart, Marketplace, Alerts, Menu), bottom sheets for the
+  interval, chart type and drawing tools, full-screen panels, and a list/detail Marketplace. It is the same app and
+  the same workspace as on the desktop; only the layout changes. `?ui=desktop` or `?ui=phone` forces a layout.
+- Touch gestures on the chart: long press shows a crosshair that stays until the next tap, flings keep scrolling, and
+  a double tap fits the chart.
+- The Android back button closes the open sheet or page instead of leaving the app.
+
+### Changed
+
+- The Studio stays a desktop feature; on a phone, Marketplace listings no longer offer "Open in Studio".
+
+## [0.2.0] - 2026-12-08
+
+Openwick on Android. This release adds an Android app next to the desktop installers: the same charts, drawing tools,
+scripts, backtests and Marketplace, with the native script engine running on your phone. Download the `.apk` below or
+from [openwick.io/download](https://openwick.io/download), which now picks the right file for your system on its own.
+
+### Added
+
+- Android app (`Openwick_<version>_android.apk`, one file for 64-bit phones and tablets, Android 7 or newer), built and signed by the
+  release workflow and attached to the GitHub Release.
+- On Android, sign-in tokens are kept in the app's private storage, and links open in the system browser.
+
+### Changed
+
+- Release notes include a download table for every platform and a link to the full changelog.
+- Leaner README badges and a tidier repository root (contributing and security files live in `.github/`).
+
+## [0.1.0] - 2026-12-08
+
+The first public release of Openwick: a free, open-source charting app for crypto markets that runs in the browser and
+as a desktop app for Linux, macOS and Windows. It draws its own chart, streams live Binance data, runs your indicators
+and strategies in a sandbox on your own device, and puts the openwick.io Marketplace next to your chart. No account and
+no API key are needed to chart, script and backtest.
+
+### Added
+
+- Chart engine written from scratch on Canvas2D: candlesticks and other chart types, panes, scale modes, crosshair,
+  light and dark themes.
+- Live Binance market data (REST history and WebSocket updates), every timeframe from 1s to 1M, watchlist and PNG
+  snapshots. A labelled demo dataset works offline.
+- About 85 drawing tools in 13 groups, with per-drawing styling, magnet snapping, lock, hide and undo/redo.
+- Built-in indicators: SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV and volume.
+- Scripts and backtests: indicators and strategies in Starlark, run on your device (wasm engine in the browser,
+  native engine in the desktop app) with backtest stats and signals.
+- Marketplace as the main section of the library window: listings from openwick.io are visible to everyone, free ones
+  can be added to the chart, installed for offline use or opened in the Studio, paid ones open the website.
+- Community library of free scripts, loaded from the public CDN with SHA-256 verification and an offline snapshot.
+- Studio workspace shared with openwick.io (`@openwick/studio`): file tree, editor, run bar and preview chart.
+- Sign in with an Openwick account (browser redirect, device code or API token) to use what you bought.
+- Desktop app (Tauri 2) for Linux, macOS and Windows, and `scripts/install-linux.sh`.
+- Release workflow: a `v*` tag builds the installers into a draft GitHub Release.
+
+[Unreleased]: https://github.com/openwick-io/openwick/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/openwick-io/openwick/compare/v0.3.2...v0.3.3
+[0.3.2]: https://github.com/openwick-io/openwick/compare/v0.3.1...v0.3.2
+[0.3.1]: https://github.com/openwick-io/openwick/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/openwick-io/openwick/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/openwick-io/openwick/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/openwick-io/openwick/releases/tag/v0.1.0

@@ -1,3 +1,4 @@
+mod auth;
 mod script;
 
 use openwick_core::{binance::BinanceClient, Candle, CoreError, Interval};
@@ -33,8 +34,23 @@ async fn run_script(source: String, input: RunInput) -> RunResult {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![fetch_klines, run_script])
+    // openwick://auth/callback brings the browser back into the app after signing in on a phone (Android may stop
+    // the app's loopback server while the browser is in front).
+    let builder = tauri::Builder::default().plugin(tauri_plugin_deep_link::init());
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_opener::init());
+    builder
+        .manage(auth::AuthState::default())
+        .invoke_handler(tauri::generate_handler![
+            fetch_klines,
+            run_script,
+            auth::auth_loopback_start,
+            auth::auth_loopback_wait,
+            auth::keychain_get,
+            auth::keychain_set,
+            auth::keychain_delete,
+            auth::open_external
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Openwick");
 }

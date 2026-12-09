@@ -13,6 +13,10 @@ export class Canvas2DRenderer implements Renderer {
   private dpr = 1;
   private font = '';
   private readonly textWidths = new Map<string, number>();
+  /** Copy of the last base layer (everything but the crosshair), blitted by `renderOverlay`. */
+  private readonly base: HTMLCanvasElement = document.createElement('canvas');
+  private baseCtx: CanvasRenderingContext2D;
+  private baseValid = false;
 
   constructor(canvas?: HTMLCanvasElement) {
     this.canvas = canvas ?? document.createElement('canvas');
@@ -20,6 +24,9 @@ export class Canvas2DRenderer implements Renderer {
     const ctx = this.canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Canvas 2D context unavailable');
     this.ctx = ctx;
+    const baseCtx = this.base.getContext('2d', { alpha: false });
+    if (!baseCtx) throw new Error('Canvas 2D context unavailable');
+    this.baseCtx = baseCtx;
   }
 
   resize(width: number, height: number, dpr: number): void {
@@ -28,10 +35,12 @@ export class Canvas2DRenderer implements Renderer {
     this.canvas.style.height = `${height}px`;
     this.canvas.width = Math.max(1, Math.round(width * dpr));
     this.canvas.height = Math.max(1, Math.round(height * dpr));
+    this.baseValid = false;
   }
 
   clearTextCache(): void {
     this.textWidths.clear();
+    this.baseValid = false;
   }
 
   measureText(text: string): number {
@@ -52,6 +61,16 @@ export class Canvas2DRenderer implements Renderer {
     return (Math.floor(v * this.dpr) + 0.5) / this.dpr;
   }
 
+  private prepare(s: Scene): void {
+    const { ctx, dpr } = this;
+    const t = s.theme;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = `${t.fontSize}px ${t.fontFamily}`;
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'butt';
+  }
+
   render(s: Scene): void {
     const { ctx, dpr } = this;
     const t = s.theme;
@@ -63,11 +82,7 @@ export class Canvas2DRenderer implements Renderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = t.background;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.font = font;
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'butt';
+    this.prepare(s);
 
     for (const pane of s.panes) this.drawPane(s, pane);
 
@@ -80,6 +95,70 @@ export class Canvas2DRenderer implements Renderer {
 
     this.drawPriceAxes(s);
     this.drawTimeAxis(s);
+
+    // Keep the crosshair-free frame so pointer moves can skip all of the above.
+    const { base } = this;
+    if (base.width !== this.canvas.width || base.height !== this.canvas.height) {
+      base.width = this.canvas.width;
+      base.height = this.canvas.height;
+    }
+    this.baseCtx.setTransform(1, 0, 0, 1, 0, 0);
+    this.baseCtx.drawImage(this.canvas, 0, 0);
+    this.baseValid = true;
+
+    this.prepare(s);
+    this.drawOverlay(s);
+  }
+
+  renderOverlay(s: Scene): void {
+    if (!this.baseValid) return this.render(s);
+    const { ctx } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.base, 0, 0);
+    this.prepare(s);
+    this.drawOverlay(s);
+  }
+
+  /** Everything that follows the pointer, drawn over the base layer. */
+  private drawOverlay(s: Scene): void {
+    const { ctx } = this;
+    const t = s.theme;
+    const c = s.crosshair;
+    if (c && c.lines) {
+      ctx.lineWidth = 1 / this.dpr;
+      ctx.strokeStyle = t.crosshair;
+      ctx.setLineDash([4, 4]);
+      for (const pane of s.panes) {
+        const r = pane.rect;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(r.x, r.y, r.w, r.h);
+        ctx.clip();
+        ctx.beginPath();
+        const x = this.snap(c.x);
+        ctx.moveTo(x, r.y);
+        ctx.lineTo(x, r.y + r.h);
+        if (c.y !== null && c.y >= r.y && c.y < r.y + r.h) {
+          const y = this.snap(c.y);
+          ctx.moveTo(r.x, y);
+          ctx.lineTo(r.x + r.w, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.setLineDash([]);
+    }
+    for (const pane of s.panes) {
+      if (!pane.crosshairTag) continue;
+      const r = pane.rect;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(s.axisX, r.y, s.width - s.axisX, r.h);
+      ctx.clip();
+      this.tag(s, pane, pane.crosshairTag);
+      ctx.restore();
+    }
+    if (c) this.drawTimeLabel(s, c);
     const hovered = s.markers.find((m) => m.hovered);
     if (hovered) this.drawMarkerTooltip(s, hovered);
   }
@@ -111,16 +190,6 @@ export class Canvas2DRenderer implements Renderer {
     }
     ctx.stroke();
 
-    if (pane.main && s.watermark) {
-      ctx.save();
-      ctx.fillStyle = t.watermark;
-      ctx.textAlign = 'center';
-      const size = Math.max(24, Math.min(72, r.w / 12));
-      ctx.font = `700 ${size}px ${t.fontFamily}`;
-      ctx.fillText(s.watermark, r.x + r.w / 2, r.y + r.h / 2);
-      ctx.restore();
-    }
-
     if (pane.main && s.volume) this.drawVolume(s, pane);
 
     for (const study of pane.studies) this.drawStudy(s, pane, study);
@@ -138,30 +207,25 @@ export class Canvas2DRenderer implements Renderer {
         ctx.stroke();
         ctx.setLineDash([]);
       }
+      if (s.overlayLines?.length) {
+        ctx.lineWidth = 1 / this.dpr;
+        ctx.setLineDash([6, 4]);
+        for (const o of s.overlayLines) {
+          ctx.strokeStyle = o.color;
+          ctx.beginPath();
+          const y = this.snap(o.y);
+          ctx.moveTo(r.x, y);
+          ctx.lineTo(r.x + r.w, y);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
       for (const g of s.drawings) this.drawDrawing(s, g);
       for (const m of s.markers) this.drawMarker(s, m);
     } else {
       // pane title watermark-ish is rendered by the host legend
     }
 
-    // crosshair
-    const c = s.crosshair;
-    if (c && c.lines) {
-      ctx.lineWidth = 1 / this.dpr;
-      ctx.strokeStyle = t.crosshair;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      const x = this.snap(c.x);
-      ctx.moveTo(x, r.y);
-      ctx.lineTo(x, r.y + r.h);
-      if (c.y !== null && c.y >= r.y && c.y < r.y + r.h) {
-        const y = this.snap(c.y);
-        ctx.moveTo(r.x, y);
-        ctx.lineTo(r.x + r.w, y);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
     ctx.restore();
   }
 
@@ -621,130 +685,81 @@ export class Canvas2DRenderer implements Renderer {
     const t = s.theme;
     const d = g.drawing;
     const active = g.selected || g.hovered;
-    ctx.strokeStyle = d.color;
-    ctx.fillStyle = d.color;
-    ctx.lineWidth = active ? 2 : 1.5;
-    const a = g.pts[0];
-    const b = g.pts[1] ?? a;
-    if (!a || !b) return;
-    switch (d.type) {
-      case 'trend':
-      case 'ray':
-      case 'hline':
-      case 'vline':
-        if (g.line) {
-          ctx.beginPath();
-          ctx.moveTo(g.line[0].x, g.line[0].y);
-          ctx.lineTo(g.line[1].x, g.line[1].y);
-          ctx.stroke();
-        }
-        break;
-      case 'rect': {
-        const x = Math.min(a.x, b.x);
-        const y = Math.min(a.y, b.y);
-        const w = Math.abs(a.x - b.x);
-        const h = Math.abs(a.y - b.y);
-        ctx.globalAlpha = 0.14;
-        ctx.fillRect(x, y, w, h);
-        ctx.globalAlpha = 1;
-        ctx.strokeRect(x, y, w, h);
-        break;
-      }
-      case 'fib': {
-        const levels = g.fib ?? [];
-        for (let i = 0; i < levels.length - 1; i++) {
-          const l0 = levels[i]!;
-          const l1 = levels[i + 1]!;
-          ctx.globalAlpha = 0.07;
-          ctx.fillStyle = l1.color;
-          ctx.fillRect(l0.x0, Math.min(l0.y, l1.y), l0.x1 - l0.x0, Math.abs(l1.y - l0.y));
-        }
-        ctx.globalAlpha = 1;
-        ctx.lineWidth = 1;
-        ctx.textAlign = 'right';
-        for (const l of levels) {
-          ctx.strokeStyle = l.color;
-          ctx.beginPath();
-          ctx.moveTo(l.x0, this.snap(l.y));
-          ctx.lineTo(l.x1, this.snap(l.y));
-          ctx.stroke();
-          ctx.fillStyle = l.color;
-          ctx.fillText(l.label, l.x0 - 6, l.y);
-        }
-        ctx.strokeStyle = d.color;
-        ctx.setLineDash([4, 4]);
+    const dash = d.dash === 'dashed' ? [6, 4] : d.dash === 'dotted' ? [1.5, 4] : [];
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.textBaseline = 'middle';
+    for (const sh of g.shapes) {
+      const color = sh.color ?? d.color;
+      const alpha = sh.alpha ?? 1;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = (sh.width ?? d.width ?? 1.5) + (active && sh.k !== 'label' ? 0.5 : 0);
+      ctx.setLineDash(sh.dash ?? dash);
+      if (sh.k === 'line') {
+        ctx.globalAlpha = alpha;
         ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
+        ctx.moveTo(sh.a.x, sh.a.y);
+        ctx.lineTo(sh.b.x, sh.b.y);
         ctx.stroke();
+      } else if (sh.k === 'poly') {
+        if (sh.pts.length === 0) continue;
+        ctx.beginPath();
+        sh.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        if (sh.closed) ctx.closePath();
+        if (sh.fill) {
+          ctx.globalAlpha = Math.min(1, sh.fill * alpha);
+          ctx.fill();
+        }
+        if (!sh.noStroke) {
+          ctx.globalAlpha = alpha;
+          ctx.stroke();
+        }
+      } else {
+        const box = sh.box;
+        if (!box) continue;
+        ctx.globalAlpha = 1;
         ctx.setLineDash([]);
-        break;
-      }
-      case 'text': {
-        const box = g.box;
-        if (!box) break;
-        ctx.font = `500 ${t.fontSize + 2}px ${t.fontFamily}`;
+        const size = sh.size ?? t.fontSize;
+        ctx.font = `500 ${size}px ${t.fontFamily}`;
         ctx.textAlign = 'left';
-        ctx.fillStyle = d.color;
-        ctx.fillText(d.text || 'Text', box.x + 4, box.y + box.h / 2);
-        ctx.font = `${t.fontSize}px ${t.fontFamily}`;
-        if (active) {
+        if (sh.bg) {
+          ctx.fillStyle = sh.bg;
+          this.roundRect(box.x, box.y, box.w, box.h, 4);
+          ctx.fill();
+        } else if (sh.halo) {
+          // subtle backing so level text stays legible over candles
+          ctx.globalAlpha = 0.7;
+          ctx.fillStyle = t.background;
+          this.roundRect(box.x, box.y, box.w, box.h, 3);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+        ctx.fillStyle = sh.fg ?? (sh.bg ? '#ffffff' : color);
+        ctx.fillText(sh.text, box.x + (sh.bg ? 6 : 2), box.y + box.h / 2 + 0.5);
+        if (active && !sh.bg) {
+          ctx.globalAlpha = 0.6;
+          ctx.strokeStyle = color;
           ctx.lineWidth = 1;
           ctx.setLineDash([3, 3]);
           ctx.strokeRect(box.x, box.y, box.w, box.h);
-          ctx.setLineDash([]);
         }
-        break;
-      }
-      case 'measure': {
-        const m = g.measure;
-        const x = Math.min(a.x, b.x);
-        const y = Math.min(a.y, b.y);
-        const w = Math.abs(a.x - b.x);
-        const h = Math.abs(a.y - b.y);
-        const col = m?.up === false ? t.down : t.line;
-        ctx.fillStyle = col;
-        ctx.globalAlpha = 0.16;
-        ctx.fillRect(x, y, w, h);
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 1;
-        const cx = (a.x + b.x) / 2;
-        const cy = (a.y + b.y) / 2;
-        ctx.beginPath();
-        ctx.moveTo(cx, a.y);
-        ctx.lineTo(cx, b.y);
-        ctx.moveTo(a.x, cy);
-        ctx.lineTo(b.x, cy);
-        ctx.stroke();
-        this.arrowHead(cx, b.y, b.y >= a.y ? Math.PI / 2 : -Math.PI / 2, col);
-        this.arrowHead(b.x, cy, b.x >= a.x ? 0 : Math.PI, col);
-        if (m) {
-          const lw = Math.max(...m.lines.map((l) => this.measureText(l))) + 16;
-          const lh = m.lines.length * 15 + 8;
-          const below = b.y >= a.y;
-          const bx = cx - lw / 2;
-          const by = below ? Math.max(a.y, b.y) + 6 : Math.min(a.y, b.y) - 6 - lh;
-          ctx.fillStyle = col;
-          this.roundRect(bx, by, lw, lh, 4);
-          ctx.fill();
-          ctx.fillStyle = '#ffffff';
-          ctx.textAlign = 'center';
-          m.lines.forEach((l, i) => ctx.fillText(l, cx, by + 11 + i * 15));
-        }
-        break;
       }
     }
+    ctx.restore();
+    ctx.font = `${t.fontSize}px ${t.fontFamily}`;
     if (active && d.type !== 'measure') {
-      for (const p of g.pts) {
+      g.pts.forEach((p, i) => {
+        const on = g.activeHandle === i;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = t.background;
+        ctx.arc(p.x, p.y, g.touch ? (on ? 7 : 6) : 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = on ? (g.selected ? t.selection : d.color) : t.background;
         ctx.fill();
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = g.selected ? t.selection : d.color;
         ctx.stroke();
-      }
+      });
     }
   }
 
@@ -880,19 +895,18 @@ export class Canvas2DRenderer implements Renderer {
         if (y < r.y + 6 || y > r.y + r.h - 6) continue;
         ctx.fillText(tick.label, x0 + 8, Math.round(y * dpr) / dpr);
       }
-      for (const tag of pane.tags) this.tag(s, pane, tag);
+      for (const tag of pane.tags) {
+        if (tag.hideOffscreen && (tag.y < r.y || tag.y > r.y + r.h)) continue;
+        this.tag(s, pane, tag);
+      }
       if (pane.main) {
         for (const g of s.drawings) {
-          if (g.axisLabel && g.pts[0])
-            this.tag(s, pane, {
-              y: g.pts[0].y,
-              text: g.axisLabel,
-              bg: g.drawing.color,
-              fg: '#fff',
-            });
+          for (const a of g.axis) {
+            if (a.y < r.y || a.y > r.y + r.h) continue;
+            this.tag(s, pane, { y: a.y, text: a.text, bg: g.drawing.color, fg: '#fff' });
+          }
         }
       }
-      if (pane.crosshairTag) this.tag(s, pane, pane.crosshairTag);
       ctx.restore();
     }
   }
@@ -910,7 +924,24 @@ export class Canvas2DRenderer implements Renderer {
     ctx.fill();
     ctx.fillStyle = tag.fg;
     ctx.textAlign = 'left';
-    ctx.fillText(tag.text, x + 7, yy + (fs + 8) / 2);
+    let tx = x + 7;
+    if (tag.icon === 'bell') {
+      // tiny bell glyph, 9px wide
+      const cy = yy + (fs + 8) / 2;
+      ctx.beginPath();
+      ctx.moveTo(tx, cy + 3);
+      ctx.lineTo(tx + 1.2, cy + 3);
+      ctx.quadraticCurveTo(tx + 1.5, cy - 4, tx + 4.5, cy - 4);
+      ctx.quadraticCurveTo(tx + 7.5, cy - 4, tx + 7.8, cy + 3);
+      ctx.lineTo(tx + 9, cy + 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(tx + 4.5, cy + 4.6, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+      tx += 14;
+    }
+    ctx.fillText(tag.text, tx, yy + (fs + 8) / 2);
     if (tag.sub) {
       ctx.globalAlpha = 0.85;
       ctx.fillText(tag.sub, x + 7, yy + (fs + 8) / 2 + fs + 2);
@@ -940,19 +971,28 @@ export class Canvas2DRenderer implements Renderer {
         : `${t.fontSize}px ${t.fontFamily}`;
       ctx.fillText(tick.label, Math.round(x * dpr) / dpr, mid);
     }
-    ctx.font = `${t.fontSize}px ${t.fontFamily}`;
-    const c = s.crosshair;
-    if (c) {
-      const w = this.measureText(c.timeLabel) + 16;
-      const h = ax.h - 6;
-      let x = c.x - w / 2;
-      x = Math.max(0, Math.min(x, s.axisX - w));
-      ctx.fillStyle = t.crosshairLabel;
-      this.roundRect(x, ax.y + 3, w, h, 2);
-      ctx.fill();
-      ctx.fillStyle = t.onCrosshairLabel;
-      ctx.fillText(c.timeLabel, x + w / 2, mid);
-    }
+    ctx.restore();
+  }
+
+  private drawTimeLabel(s: Scene, c: NonNullable<Scene['crosshair']>): void {
+    const { ctx } = this;
+    const t = s.theme;
+    const ax = s.timeAxis;
+    const mid = ax.y + ax.h / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, ax.y, s.axisX, ax.h);
+    ctx.clip();
+    ctx.textAlign = 'center';
+    const w = this.measureText(c.timeLabel) + 16;
+    const h = ax.h - 6;
+    let x = c.x - w / 2;
+    x = Math.max(0, Math.min(x, s.axisX - w));
+    ctx.fillStyle = t.crosshairLabel;
+    this.roundRect(x, ax.y + 3, w, h, 2);
+    ctx.fill();
+    ctx.fillStyle = t.onCrosshairLabel;
+    ctx.fillText(c.timeLabel, x + w / 2, mid);
     ctx.restore();
   }
 
