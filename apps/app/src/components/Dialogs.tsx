@@ -7,11 +7,11 @@ import {
   type Params,
 } from '@openwick/indicators';
 import type { ScriptStudyConfig, StudyConfig, ThemeName } from '../state/workspace';
+import { ThemePicker } from './ThemePicker';
 import { DEFAULT_LIBRARY_URL } from '../scripts/library-url';
 import { coerceParams, paramFields } from '../scripts/params';
 import type { ParamValue } from '../scripts/types';
 import { DEFAULT_SITE_URL } from '../market';
-import { Icon } from './icons';
 import { Modal, Switch } from './ui';
 import { version as APP_VERSION } from '../../package.json';
 
@@ -276,25 +276,7 @@ export function SettingsDialog(p: {
       <div className="settings">
         <section>
           <h4>Appearance</h4>
-          <div className="field">
-            <span>Theme</span>
-            <div className="seg">
-              <button
-                type="button"
-                className={p.theme === 'dark' ? 'active' : ''}
-                onClick={() => p.onTheme('dark')}
-              >
-                <Icon name="moon" size={15} /> Dark
-              </button>
-              <button
-                type="button"
-                className={p.theme === 'light' ? 'active' : ''}
-                onClick={() => p.onTheme('light')}
-              >
-                <Icon name="sun" size={15} /> Light
-              </button>
-            </div>
-          </div>
+          <ThemePicker theme={p.theme} onTheme={p.onTheme} />
           <label className="field">
             <span>Volume histogram</span>
             <Switch checked={p.showVolume} onChange={p.onVolume} label="Show volume" />
