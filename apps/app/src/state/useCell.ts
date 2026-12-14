@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import {
-  darkTheme,
   isDrawingType,
-  lightTheme,
   pricePrecision,
   type Candle,
   type Chart,
@@ -17,6 +15,7 @@ import { TIMEFRAME_MS } from '../data';
 import { readJson, writeJson } from '../lib/storage';
 import { ReplayEngine, indexAtTime, type ReplayView } from '../replay/engine';
 import { buildIndicatorStudy, type ComputedStudy, type IndicatorCache } from '../studies/build';
+import { getTheme, useThemeRevision } from '../theme';
 import { setCrosshair } from './crosshair';
 import { useMarketData } from './useMarketData';
 import { useScripts, type ScriptRun } from './useScripts';
@@ -198,9 +197,10 @@ export function useCell(o: UseCellOpts) {
   }, [chart]);
 
   // ---------------------------------------------------------------- chart settings
+  const themeRevision = useThemeRevision();
   useEffect(
-    () => chart?.setTheme(globals.theme === 'light' ? lightTheme : darkTheme),
-    [chart, globals.theme],
+    () => chart?.setTheme(getTheme(globals.theme).chart),
+    [chart, globals.theme, themeRevision],
   );
   useEffect(() => {
     if (!chart || !document.fonts) return;

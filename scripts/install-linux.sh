@@ -117,8 +117,9 @@ if ! have cargo; then
 fi
 
 # The frontend bundles the engine's wasm build (used by the browser worker), so wasm tooling is needed too.
-if ! rustup target list --installed 2>/dev/null | grep -q '^wasm32-unknown-unknown$'; then
-  have rustup && rustup target add wasm32-unknown-unknown || die "add the wasm32-unknown-unknown Rust target (rustup target add wasm32-unknown-unknown)."
+# The target may come from rustup or from a distribution package (e.g. Arch's rust-wasm), so look in the sysroot.
+if [ ! -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" ]; then
+  have rustup && rustup target add wasm32-unknown-unknown || die "add the wasm32-unknown-unknown Rust target (rustup target add wasm32-unknown-unknown, or your distribution's package for it)."
 fi
 if ! have wasm-pack; then
   step "Installing wasm-pack (one-off, via cargo)"

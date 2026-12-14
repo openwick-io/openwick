@@ -65,7 +65,10 @@ export function CandleChart({
     const ro = new ResizeObserver(([e]) => e && setWidth(Math.floor(e.contentRect.width)));
     ro.observe(el);
     const mo = new MutationObserver(() => setThemeTick((t) => t + 1));
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-theme-id'],
+    });
     return () => {
       ro.disconnect();
       mo.disconnect();

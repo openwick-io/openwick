@@ -6,7 +6,7 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
 ## In scope
 
 - **Charting:** own Canvas2D engine; candles, hollow, bars, line, area, Heikin-Ashi; log/percent scales;
-  panes for indicators; light and dark themes; PNG snapshots.
+  panes for indicators; light and dark themes and installable [custom themes](THEMES.md); PNG snapshots.
 - **Markets:** Binance public data (REST + WebSocket), synthetic demo data offline. More exchanges later via `DataProvider`.
 - **Timeframes:** everything Binance offers: 1s 1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d 3d 1w 1M, with
   user-pinned favourites.

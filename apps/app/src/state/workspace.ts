@@ -3,6 +3,7 @@ import { CHART_TYPES } from '@openwick/chart';
 import { getIndicator, sanitizeParams, type IndicatorId, type Params } from '@openwick/indicators';
 import { coerceParams } from '../scripts/params';
 import type { ParamDef, ParamValue, ScriptKind } from '../scripts/types';
+import { THEME_ID } from '../theme/format';
 import {
   DEFAULT_FAVOURITE_TIMEFRAMES,
   DEFAULT_WATCHLIST,
@@ -21,7 +22,8 @@ const narrowScreen = () =>
 
 export type SidebarTab = 'watchlist' | 'signals' | 'objects' | 'data' | 'alerts';
 export type BottomTab = 'signals' | 'strategy' | 'editor';
-export type ThemeName = 'dark' | 'light';
+/** A theme id: a built-in theme (`dark`, `light`) or an installed one (see ../theme). */
+export type ThemeName = string;
 
 export interface StudyConfig {
   /** Stable id, also the pane id for separate-pane studies. */
@@ -388,7 +390,7 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
     splits: sanitizeSplits(raw.splits),
     presets: sanitizePresets(raw.presets),
     favouriteTimeframes: sanitizeFavourites(raw.favouriteTimeframes),
-    theme: raw.theme === 'light' ? 'light' : 'dark',
+    theme: typeof raw.theme === 'string' && THEME_ID.test(raw.theme) ? raw.theme : 'dark',
     showVolume: bool('showVolume'),
     watchlist,
     sidebarTab:

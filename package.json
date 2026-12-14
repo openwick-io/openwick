@@ -24,6 +24,7 @@
     "rust:lint": "cargo clippy -p openwick-core --all-targets -- -D warnings",
     "rust:test": "cargo test -p openwick-core",
     "sync-library": "node scripts/sync-library.mjs",
+    "sync-themes": "node scripts/sync-themes.mjs",
     "dev:platform": "node e2e/mock-platform/server.mjs",
     "e2e": "playwright test -c e2e"
   },
