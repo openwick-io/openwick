@@ -15,7 +15,7 @@ import { TIMEFRAME_MS } from '../data';
 import { readJson, writeJson } from '../lib/storage';
 import { ReplayEngine, indexAtTime, type ReplayView } from '../replay/engine';
 import { buildIndicatorStudy, type ComputedStudy, type IndicatorCache } from '../studies/build';
-import { getTheme } from '../theme';
+import { getTheme, useThemeRevision } from '../theme';
 import { setCrosshair } from './crosshair';
 import { useMarketData } from './useMarketData';
 import { useScripts, type ScriptRun } from './useScripts';
@@ -197,7 +197,11 @@ export function useCell(o: UseCellOpts) {
   }, [chart]);
 
   // ---------------------------------------------------------------- chart settings
-  useEffect(() => chart?.setTheme(getTheme(globals.theme).chart), [chart, globals.theme]);
+  const themeRevision = useThemeRevision();
+  useEffect(
+    () => chart?.setTheme(getTheme(globals.theme).chart),
+    [chart, globals.theme, themeRevision],
+  );
   useEffect(() => {
     if (!chart || !document.fonts) return;
     let live = true;

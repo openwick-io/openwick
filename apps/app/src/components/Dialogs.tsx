@@ -7,12 +7,11 @@ import {
   type Params,
 } from '@openwick/indicators';
 import type { ScriptStudyConfig, StudyConfig, ThemeName } from '../state/workspace';
-import { getTheme, listThemes } from '../theme';
+import { ThemePicker } from './ThemePicker';
 import { DEFAULT_LIBRARY_URL } from '../scripts/library-url';
 import { coerceParams, paramFields } from '../scripts/params';
 import type { ParamValue } from '../scripts/types';
 import { DEFAULT_SITE_URL } from '../market';
-import { Icon } from './icons';
 import { Modal, Switch } from './ui';
 import { version as APP_VERSION } from '../../package.json';
 
@@ -272,28 +271,12 @@ export function SettingsDialog(p: {
   const [platform, setPlatform] = useState(p.platformUrl);
   const [platformError, setPlatformError] = useState(false);
   const [libUrl, setLibUrl] = useState(p.libraryUrl);
-  // an unavailable theme id falls back to the default theme
-  const active = getTheme(p.theme).meta.id;
   return (
     <Modal title="Settings" onClose={p.onClose} width={480}>
       <div className="settings">
         <section>
           <h4>Appearance</h4>
-          <div className="field">
-            <span>Theme</span>
-            <div className="seg">
-              {listThemes().map(({ meta }) => (
-                <button
-                  key={meta.id}
-                  type="button"
-                  className={active === meta.id ? 'active' : ''}
-                  onClick={() => p.onTheme(meta.id)}
-                >
-                  <Icon name={meta.base === 'light' ? 'sun' : 'moon'} size={15} /> {meta.name}
-                </button>
-              ))}
-            </div>
-          </div>
+          <ThemePicker theme={p.theme} onTheme={p.onTheme} />
           <label className="field">
             <span>Volume histogram</span>
             <Switch checked={p.showVolume} onChange={p.onVolume} label="Show volume" />

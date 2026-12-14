@@ -117,12 +117,29 @@ A file is rejected when it is not valid TOML, is larger than 32 KiB, misses a re
 a value that is not a colour. Unknown keys and a `text` on `bg` contrast below 4.5:1 only produce
 warnings, so a theme written for a newer version of the app still loads.
 
+## Installing themes
+
+**Settings**, **Appearance** lists the built-in themes, the installed ones and, under **More themes**, the
+catalogue of [openwick-themes](https://github.com/openwick-io/openwick-themes). Choosing a catalogue theme downloads
+it, checks it against the SHA-256 in the catalogue's index and keeps a copy on the device. **Import theme** installs
+a `.toml` file. An installed theme can be removed again; the built-in ones cannot.
+
+The app carries a snapshot of the catalogue (`apps/app/src/generated/themes-snapshot.json`), which it uses when the
+CDN cannot be reached. Refresh it from a checkout of the themes repository:
+
+```sh
+OPENWICK_THEMES_DIR=../openwick-themes pnpm sync-themes
+```
+
 ## In the code
 
 - `apps/app/src/theme/format.ts`: the keys and `parseTheme` (validation).
 - `apps/app/src/theme/resolve.ts`: `resolveTheme`, the derived defaults.
-- `apps/app/src/theme/index.ts`: the built-in themes, `getTheme` and `applyTheme`.
+- `apps/app/src/theme/index.ts`: the built-in and installed themes, `getTheme`, `installTheme` and `applyTheme`.
+- `apps/app/src/theme/catalogue.ts`: the catalogue, its bundled fallback and download verification.
+- `apps/app/src/components/ThemePicker.tsx`: the picker in the settings dialog.
 
-`applyTheme` sets `data-theme` to the theme's base and `data-theme-id` to its id on `<html>`, and
-writes the colours as inline custom properties. `styles.css` keeps the built-in values for the first
-paint; `theme.test.ts` fails when the stylesheet and the built-in theme files disagree.
+`applyTheme` sets `data-theme` to the theme's base and `data-theme-id` to its id on `<html>`, and writes the colours
+as inline custom properties. `styles.css` keeps the built-in values for the first paint; `theme.test.ts` fails when
+the stylesheet and the built-in theme files disagree. Installed themes are stored in `localStorage` under
+`openwick.themes` as their original TOML and parsed again on every start.

@@ -13,7 +13,8 @@
     "test": "node ../../scripts/sync-library.mjs && vitest run",
     "typecheck": "node ../../scripts/sync-library.mjs && tsc --noEmit",
     "tauri": "tauri",
-    "sync-library": "node ../../scripts/sync-library.mjs"
+    "sync-library": "node ../../scripts/sync-library.mjs",
+    "sync-themes": "node ../../scripts/sync-themes.mjs"
   },
   "dependencies": {
     "@openwick/chart": "workspace:*",
