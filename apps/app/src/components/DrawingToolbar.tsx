@@ -82,7 +82,11 @@ export function DrawingToolbar(p: {
           key={t.tool}
           icon={t.icon}
           label={t.label}
-          desc={t.tool === 'cursor' ? 'Plain pointer. Select and move drawings, no crosshair.' : 'Follow the pointer with price and time readouts.'}
+          desc={
+            t.tool === 'cursor'
+              ? 'Plain pointer. Select and move drawings, no crosshair.'
+              : 'Follow the pointer with price and time readouts.'
+          }
           active={p.tool === t.tool}
           onClick={() => p.onTool(t.tool)}
           size={20}

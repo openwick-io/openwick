@@ -15,8 +15,11 @@ function UtcClock() {
   const d = new Date(now);
   const p = (n: number) => String(n).padStart(2, '0');
   return (
-    <span className="clock num" data-tip="All times are UTC"
-      data-tip-desc="Chart and clock use UTC, not your local time zone.">
+    <span
+      className="clock num"
+      data-tip="All times are UTC"
+      data-tip-desc="Chart and clock use UTC, not your local time zone."
+    >
       {p(d.getUTCHours())}:{p(d.getUTCMinutes())}:{p(d.getUTCSeconds())} UTC
     </span>
   );
