@@ -46,7 +46,9 @@ function StudyRow({
           type="button"
           aria-label={s.visible ? 'Hide' : 'Show'}
           data-tip={s.visible ? 'Hide' : 'Show'}
-          data-tip-desc={s.visible ? 'Hide from the chart, keep the settings.' : 'Show on the chart again.'}
+          data-tip-desc={
+            s.visible ? 'Hide from the chart, keep the settings.' : 'Show on the chart again.'
+          }
           onClick={() => onToggle(s.id)}
         >
           <Icon name={s.visible ? 'eye' : 'eyeOff'} size={15} />
