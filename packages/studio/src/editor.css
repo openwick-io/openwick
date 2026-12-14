@@ -86,39 +86,39 @@
   background: color-mix(in srgb, var(--accent) 30%, transparent);
   color: transparent;
 }
+/* Syntax colours. A theme sets the --syn-* properties on the root element. */
+:root {
+  --syn-keyword: #c792ea;
+  --syn-function: #7aa2ff;
+  --syn-string: #a5d6a7;
+  --syn-number: var(--flame-500);
+  --syn-builtin: #5fd7d7;
+}
+[data-theme='light'] {
+  --syn-keyword: #7b30b8;
+  --syn-function: #1f56c9;
+  --syn-string: #23803a;
+  --syn-number: var(--flame-700);
+  --syn-builtin: #08797a;
+}
 .tk-k {
-  color: #c792ea;
+  color: var(--syn-keyword);
 }
 .tk-f {
-  color: #7aa2ff;
+  color: var(--syn-function);
 }
 .tk-s {
-  color: #a5d6a7;
+  color: var(--syn-string);
 }
 .tk-n {
-  color: var(--flame-500);
+  color: var(--syn-number);
 }
 .tk-c {
   color: var(--faint);
   font-style: italic;
 }
 .tk-b {
-  color: #5fd7d7;
-}
-[data-theme='light'] .tk-k {
-  color: #7b30b8;
-}
-[data-theme='light'] .tk-f {
-  color: #1f56c9;
-}
-[data-theme='light'] .tk-s {
-  color: #23803a;
-}
-[data-theme='light'] .tk-n {
-  color: var(--flame-700);
-}
-[data-theme='light'] .tk-b {
-  color: #08797a;
+  color: var(--syn-builtin);
 }
 .code-status {
   display: flex;

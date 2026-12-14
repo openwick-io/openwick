@@ -61,6 +61,7 @@ import {
 import { AuthDialog } from './components/AuthDialog';
 import { useAuth } from './state/useAuth';
 import { readJson, writeJson } from './lib/storage';
+import { applyTheme, getTheme } from './theme';
 import { resolveKind, type EditorDraft } from './scripts/draft';
 import { parseHeader, extractParams } from './scripts/header';
 import { LIBRARY_URL_KEY, resolveLibraryUrl } from './scripts/library-url';
@@ -272,7 +273,7 @@ export function App() {
   tickRef.current = alerts.chartTick;
 
   useEffect(() => {
-    document.documentElement.dataset.theme = ws.theme;
+    applyTheme(getTheme(ws.theme));
   }, [ws.theme]);
   const dp = useDrawingPrefs(chart, ws.magnet, (on) => update({ magnet: on }));
   // Undo history belongs to the focused cell.
