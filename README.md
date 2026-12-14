@@ -25,7 +25,7 @@ machine unless you choose to sign in.
 ## Features
 
 - **Own chart engine.** No chart library: smooth pan and zoom, crosshair, panes, several chart types, crisp on HiDPI,
-  light and dark themes.
+  light and dark themes, plus installable [custom themes](docs/THEMES.md).
 - **Live market data.** Binance REST history and WebSocket updates, every timeframe from 1s to 1M, a watchlist with
   live prices and PNG snapshots. A labelled demo dataset works offline.
 - **About 85 drawing tools** in 13 groups: lines, channels, pitchforks, the full Fibonacci family, Gann, harmonic and

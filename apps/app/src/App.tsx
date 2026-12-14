@@ -61,7 +61,7 @@ import {
 import { AuthDialog } from './components/AuthDialog';
 import { useAuth } from './state/useAuth';
 import { readJson, writeJson } from './lib/storage';
-import { applyTheme, getTheme } from './theme';
+import { applyTheme, getTheme, useThemeRevision } from './theme';
 import { resolveKind, type EditorDraft } from './scripts/draft';
 import { parseHeader, extractParams } from './scripts/header';
 import { LIBRARY_URL_KEY, resolveLibraryUrl } from './scripts/library-url';
@@ -272,9 +272,11 @@ export function App() {
   });
   tickRef.current = alerts.chartTick;
 
+  // re-applied when the active theme is updated or removed, not only when another is chosen
+  const themeRevision = useThemeRevision();
   useEffect(() => {
     applyTheme(getTheme(ws.theme));
-  }, [ws.theme]);
+  }, [ws.theme, themeRevision]);
   const dp = useDrawingPrefs(chart, ws.magnet, (on) => update({ magnet: on }));
   // Undo history belongs to the focused cell.
   useEffect(() => {

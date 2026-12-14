@@ -45,3 +45,75 @@ test.describe('themes', () => {
     expect(await look(page)).toEqual(expected);
   });
 });
+
+test.describe('theme catalogue', () => {
+  // the CDN is blocked, so the tests use the themes bundled into the app
+  test.beforeEach(async ({ page }) => {
+    await page.route(/cdn\.jsdelivr\.net\/gh\/openwick-io\/openwick-themes/, (r) => r.abort());
+    await openApp(page);
+    await page.getByRole('button', { name: 'Settings' }).click();
+  });
+
+  test('a theme from the catalogue installs, applies, persists and can be removed', async ({
+    page,
+  }) => {
+    await expect(page.getByTestId('theme-dark')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('theme-get-nord').click();
+    await expect(page.getByTestId('theme-nord')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('theme-get-nord')).toHaveCount(0);
+    expect(await look(page)).toMatchObject({ base: 'dark', id: 'nord', bg: '#2e3440' });
+
+    await page.waitForTimeout(600);
+    await page.reload();
+    await expect(page.getByTestId('drawbar')).toBeVisible();
+    expect(await look(page)).toMatchObject({ id: 'nord', bg: '#2e3440', keyword: '#81a1c1' });
+
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByTestId('theme-nord').hover();
+    await page.getByRole('button', { name: 'Remove Nord' }).click();
+    await expect(page.getByTestId('theme-nord')).toHaveCount(0);
+    await expect(page.getByTestId('theme-get-nord')).toBeVisible();
+    expect(await look(page)).toMatchObject({ id: 'dark', bg: '#0b0c0e' });
+  });
+
+  test('a light theme switches the base', async ({ page }) => {
+    await page.getByTestId('theme-get-catppuccin-latte').click();
+    expect(await look(page)).toMatchObject({
+      base: 'light',
+      id: 'catppuccin-latte',
+      scheme: 'light',
+    });
+  });
+
+  test('a theme file can be imported; a broken one is refused with a reason', async ({ page }) => {
+    const theme = `[meta]
+id = "mine"
+name = "Mine"
+base = "dark"
+[ui]
+bg = "#101820"
+surface = "#182430"
+text = "#e8f0f8"
+accent = "#ffcc00"
+up = "#33dd88"
+down = "#ff5566"
+`;
+    const pick = (name: string, body: string) =>
+      page
+        .getByTestId('theme-file')
+        .setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(body) });
+
+    await pick('mine.toml', theme);
+    await expect(page.getByTestId('theme-mine')).toHaveAttribute('aria-pressed', 'true');
+    expect(await look(page)).toMatchObject({ id: 'mine', bg: '#101820' });
+
+    await pick(
+      'broken.toml',
+      theme.replace('"#ffcc00"', '"url(https://example.com)"').replace('"mine"', '"other"'),
+    );
+    await expect(page.getByRole('alert')).toContainText('broken.toml is not a usable theme');
+    await expect(page.getByRole('alert')).toContainText('ui.accent is not a colour');
+    await expect(page.getByTestId('theme-other')).toHaveCount(0);
+    expect(await look(page)).toMatchObject({ id: 'mine' });
+  });
+});
