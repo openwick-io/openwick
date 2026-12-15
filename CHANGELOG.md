@@ -5,6 +5,21 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+### Added
+
+- Themes: Settings → Appearance lists 14 more themes next to dark and light, among them Catppuccin, Dracula, Gruvbox,
+  Nord, Solarized and Tokyo Night. One click installs and applies a theme, and it colours the whole app, the chart and
+  the Studio editor.
+- Your own themes: a theme is one TOML file with six required colours, and "Import theme…" installs it. The format is
+  described in `docs/THEMES.md`.
+
+### Fixed
+
+- Installing from source on Linux (`scripts/install-linux.sh`) accepts a wasm32 target installed by a distribution
+  package instead of asking only `rustup`.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
