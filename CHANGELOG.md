@@ -5,6 +5,12 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Settings has sections (Appearance, Chart, Account, Advanced, About) instead of one long page.
+- Themes are listed in one fixed order, dark and light apart, with search and a filter. Choosing a theme no longer moves
+  it to another place, and the variants of one theme share a card.
+
 ## [0.5.0] - 2026-12-16
 
 ### Added

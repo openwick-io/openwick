@@ -249,6 +249,9 @@ export function TextDialog({
   );
 }
 
+const SETTINGS_SECTIONS = ['Appearance', 'Chart', 'Account', 'Advanced', 'About'] as const;
+type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
 export function SettingsDialog(p: {
   theme: ThemeName;
   showVolume: boolean;
@@ -268,100 +271,121 @@ export function SettingsDialog(p: {
   onDisconnect(): void;
   onClose(): void;
 }) {
+  const [section, setSection] = useState<SettingsSection>(p.focusMarket ? 'Account' : 'Appearance');
   const [platform, setPlatform] = useState(p.platformUrl);
   const [platformError, setPlatformError] = useState(false);
   const [libUrl, setLibUrl] = useState(p.libraryUrl);
   return (
-    <Modal title="Settings" onClose={p.onClose} width={480}>
-      <div className="settings">
-        <section>
-          <h4>Appearance</h4>
-          <ThemePicker theme={p.theme} onTheme={p.onTheme} />
-          <label className="field">
-            <span>Volume histogram</span>
-            <Switch checked={p.showVolume} onChange={p.onVolume} label="Show volume" />
-          </label>
-        </section>
-        <section className={p.focusMarket ? 'highlight' : ''}>
-          <h4>Connect marketplace</h4>
-          {p.mock ? (
-            <p className="muted">
-              Using the built-in mock marketplace (?mockmarket=1). Nothing leaves your machine.
-            </p>
-          ) : p.embedded ? (
-            <p className="muted">
-              Running inside openwick.io: your website session is used automatically. Sign in on the
-              website to see your subscriptions.
-            </p>
-          ) : p.signedIn ? (
-            <>
-              <p className="muted">
-                Connected to <b>{p.platformUrl}</b>.
-              </p>
-              <button type="button" className="btn danger" onClick={p.onDisconnect}>
-                Sign out
-              </button>
-            </>
-          ) : (
-            <>
-              <p className="muted">
-                Optional. Sign in with Google or GitHub to use the marketplace.
-              </p>
-              <button type="button" className="btn primary" onClick={p.onOpenAuth}>
-                Connect…
-              </button>
-            </>
+    <Modal title="Settings" onClose={p.onClose} width={780}>
+      <div className="settings settings-layout">
+        <nav className="settings-nav" aria-label="Settings sections">
+          {SETTINGS_SECTIONS.map((name) => (
+            <button
+              key={name}
+              type="button"
+              className={section === name ? 'active' : ''}
+              aria-current={section === name ? 'page' : undefined}
+              onClick={() => setSection(name)}
+            >
+              {name}
+            </button>
+          ))}
+        </nav>
+        <div className="settings-page" key={section}>
+          {section === 'Appearance' && <ThemePicker theme={p.theme} onTheme={p.onTheme} />}
+          {section === 'Chart' && (
+            <section>
+              <label className="field">
+                <span>Volume histogram</span>
+                <Switch checked={p.showVolume} onChange={p.onVolume} label="Show volume" />
+              </label>
+            </section>
           )}
-        </section>
-        <section>
-          <h4>Advanced</h4>
-          <label className="field col">
-            <span>Platform URL</span>
-            <input
-              value={platform}
-              onChange={(e) => {
-                setPlatform(e.target.value);
-                setPlatformError(false);
-              }}
-              onBlur={() => setPlatformError(!p.onPlatformUrl(platform))}
-              placeholder={DEFAULT_SITE_URL}
-              disabled={p.embedded || p.mock}
-              spellCheck={false}
-              data-testid="settings-platform-url"
-            />
-          </label>
-          {platformError && <p className="error-text">Enter a valid http(s) URL.</p>}
-          <p className="fine">
-            The Openwick platform used for sign-in and the marketplace. Change it only for a
-            self-hosted or local development platform. Leave empty for {DEFAULT_SITE_URL}.
-          </p>
-          <label className="field col">
-            <span>Library URL</span>
-            <input
-              value={libUrl}
-              onChange={(e) => setLibUrl(e.target.value)}
-              onBlur={() => p.onLibraryUrl(libUrl.trim())}
-              placeholder={DEFAULT_LIBRARY_URL}
-              disabled={p.libraryUrlLocked}
-              spellCheck={false}
-            />
-          </label>
-          <p className="fine">
-            {p.libraryUrlLocked
-              ? 'Set by ?library= in the address bar for this session.'
-              : 'Where free indicators and strategies are downloaded from. Leave empty for the default. Scripts are verified against the catalogue checksums before they run.'}
-          </p>
-        </section>
-        <section>
-          <h4>About</h4>
-          <p className="muted">
-            Openwick is free and open source (Apache-2.0). Market data: Binance public API. Times in
-            UTC.
-          </p>
-          <p className="muted" data-testid="app-version">
-            Version {APP_VERSION}
-          </p>
-        </section>
+          {section === 'Account' && (
+            <section className={p.focusMarket ? 'highlight' : ''}>
+              <h4>Connect marketplace</h4>
+              {p.mock ? (
+                <p className="muted">
+                  Using the built-in mock marketplace (?mockmarket=1). Nothing leaves your machine.
+                </p>
+              ) : p.embedded ? (
+                <p className="muted">
+                  Running inside openwick.io: your website session is used automatically. Sign in on
+                  the website to see your subscriptions.
+                </p>
+              ) : p.signedIn ? (
+                <>
+                  <p className="muted">
+                    Connected to <b>{p.platformUrl}</b>.
+                  </p>
+                  <button type="button" className="btn danger" onClick={p.onDisconnect}>
+                    Sign out
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="muted">
+                    Optional. Sign in with Google or GitHub to use the marketplace.
+                  </p>
+                  <button type="button" className="btn primary" onClick={p.onOpenAuth}>
+                    Connect…
+                  </button>
+                </>
+              )}
+            </section>
+          )}
+          {section === 'Advanced' && (
+            <section>
+              <label className="field col">
+                <span>Platform URL</span>
+                <input
+                  value={platform}
+                  onChange={(e) => {
+                    setPlatform(e.target.value);
+                    setPlatformError(false);
+                  }}
+                  onBlur={() => setPlatformError(!p.onPlatformUrl(platform))}
+                  placeholder={DEFAULT_SITE_URL}
+                  disabled={p.embedded || p.mock}
+                  spellCheck={false}
+                  data-testid="settings-platform-url"
+                />
+              </label>
+              {platformError && <p className="error-text">Enter a valid http(s) URL.</p>}
+              <p className="fine">
+                The Openwick platform used for sign-in and the marketplace. Change it only for a
+                self-hosted or local development platform. Leave empty for {DEFAULT_SITE_URL}.
+              </p>
+              <label className="field col">
+                <span>Library URL</span>
+                <input
+                  value={libUrl}
+                  onChange={(e) => setLibUrl(e.target.value)}
+                  onBlur={() => p.onLibraryUrl(libUrl.trim())}
+                  placeholder={DEFAULT_LIBRARY_URL}
+                  disabled={p.libraryUrlLocked}
+                  spellCheck={false}
+                />
+              </label>
+              <p className="fine">
+                {p.libraryUrlLocked
+                  ? 'Set by ?library= in the address bar for this session.'
+                  : 'Where free indicators and strategies are downloaded from. Leave empty for the default. Scripts are verified against the catalogue checksums before they run.'}
+              </p>
+            </section>
+          )}
+          {section === 'About' && (
+            <section>
+              <p className="muted">
+                Openwick is free and open source (Apache-2.0). Market data: Binance public API.
+                Times in UTC.
+              </p>
+              <p className="muted" data-testid="app-version">
+                Version {APP_VERSION}
+              </p>
+            </section>
+          )}
+        </div>
       </div>
     </Modal>
   );
