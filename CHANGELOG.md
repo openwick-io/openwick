@@ -5,6 +5,8 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-16
+
 ### Changed
 
 - Settings has sections (Appearance, Chart, Account, Advanced, About) instead of one long page.
