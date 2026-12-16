@@ -54,30 +54,42 @@ test.describe('theme catalogue', () => {
     await page.getByRole('button', { name: 'Settings' }).click();
   });
 
-  test('a theme from the catalogue installs, applies, persists and can be removed', async ({
+  test('a theme from the catalogue downloads, applies, stays in place and persists', async ({
     page,
   }) => {
     await expect(page.getByTestId('theme-dark')).toHaveAttribute('aria-pressed', 'true');
-    await page.getByTestId('theme-get-nord').click();
+    const order = () =>
+      page
+        .locator('[data-testid^="theme-"][aria-pressed]')
+        .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+    const before = await order();
+    await page.getByTestId('theme-nord').click();
     await expect(page.getByTestId('theme-nord')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('theme-get-nord')).toHaveCount(0);
+    expect(await order()).toEqual(before); // choosing a theme does not move its card
     expect(await look(page)).toMatchObject({ base: 'dark', id: 'nord', bg: '#2e3440' });
 
     await page.waitForTimeout(600);
     await page.reload();
     await expect(page.getByTestId('drawbar')).toBeVisible();
     expect(await look(page)).toMatchObject({ id: 'nord', bg: '#2e3440', keyword: '#81a1c1' });
+  });
 
-    await page.getByRole('button', { name: 'Settings' }).click();
-    await page.getByTestId('theme-nord').hover();
-    await page.getByRole('button', { name: 'Remove Nord' }).click();
+  test('themes can be searched and filtered by base; variants share a card', async ({ page }) => {
+    await page.getByRole('button', { name: 'Light themes' }).click();
     await expect(page.getByTestId('theme-nord')).toHaveCount(0);
-    await expect(page.getByTestId('theme-get-nord')).toBeVisible();
-    expect(await look(page)).toMatchObject({ id: 'dark', bg: '#0b0c0e' });
+    await expect(page.getByTestId('theme-gruvbox-light')).toBeVisible();
+    await page.getByRole('button', { name: 'All themes' }).click();
+    await page.getByRole('textbox', { name: 'Search themes' }).fill('mocha');
+    await expect(page.getByTestId('theme-nord')).toHaveCount(0);
+    await page
+      .getByRole('group', { name: 'Catppuccin' })
+      .getByRole('button', { name: 'Catppuccin Mocha' })
+      .click();
+    expect(await look(page)).toMatchObject({ id: 'catppuccin-mocha' });
   });
 
   test('a light theme switches the base', async ({ page }) => {
-    await page.getByTestId('theme-get-catppuccin-latte').click();
+    await page.getByTestId('theme-catppuccin-latte').click();
     expect(await look(page)).toMatchObject({
       base: 'light',
       id: 'catppuccin-latte',
@@ -115,5 +127,9 @@ down = "#ff5566"
     await expect(page.getByRole('alert')).toContainText('ui.accent is not a colour');
     await expect(page.getByTestId('theme-other')).toHaveCount(0);
     expect(await look(page)).toMatchObject({ id: 'mine' });
+
+    await page.getByRole('button', { name: 'Remove Mine' }).click();
+    await expect(page.getByTestId('theme-mine')).toHaveCount(0);
+    expect(await look(page)).toMatchObject({ id: 'dark', bg: '#0b0c0e' });
   });
 });
