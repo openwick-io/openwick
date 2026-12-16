@@ -119,10 +119,12 @@ warnings, so a theme written for a newer version of the app still loads.
 
 ## Installing themes
 
-**Settings**, **Appearance** lists the built-in themes, the installed ones and, under **More themes**, the
-catalogue of [openwick-themes](https://github.com/openwick-io/openwick-themes). Choosing a catalogue theme downloads
-it, checks it against the SHA-256 in the catalogue's index and keeps a copy on the device. **Import theme** installs
-a `.toml` file. An installed theme can be removed again; the built-in ones cannot.
+**Settings**, **Appearance** lists the built-in themes and the catalogue of
+[openwick-themes](https://github.com/openwick-io/openwick-themes) in one order, dark and light apart. Choosing a
+catalogue theme for the first time downloads it, checks it against the SHA-256 in the catalogue's index and keeps a
+copy on the device. Catalogue themes that share their first word and their base (Catppuccin Frappé, Macchiato, Mocha)
+are shown as one card with a button per variant. **Import theme** installs a `.toml` file under **Your themes**, where
+it can be removed again.
 
 The app carries a snapshot of the catalogue (`apps/app/src/generated/themes-snapshot.json`), which it uses when the
 CDN cannot be reached. Refresh it from a checkout of the themes repository:
