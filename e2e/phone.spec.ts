@@ -192,6 +192,7 @@ test.describe('phone layout', () => {
     await expect(page.getByTestId('exit-confirm')).toHaveCount(0);
     await page.getByTestId('ph-menu-settings').tap();
     await expect(page.getByRole('dialog')).toBeVisible();
+    await page.getByRole('button', { name: 'About', exact: true }).tap();
     // Settings shows the installed version, so people can tell which build they run.
     const { version } = JSON.parse(readFileSync('apps/app/package.json', 'utf8')) as {
       version: string;
