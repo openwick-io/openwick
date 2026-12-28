@@ -108,7 +108,7 @@ export class BackgroundStore {
     this.save();
     this.notify(
       'Openwick is still running',
-      'Your alerts keep working in the background. Quit from the tray icon, or switch this off in the Alerts tab.',
+      'Your alerts keep working in the background. To quit, use the tray icon, or start Openwick again and switch this off in the Alerts tab.',
     );
   }
 
