@@ -1,4 +1,5 @@
 mod auth;
+mod background;
 mod script;
 
 use openwick_core::{binance::BinanceClient, Candle, CoreError, Interval};
@@ -36,7 +37,10 @@ async fn run_script(source: String, input: RunInput) -> RunResult {
 pub fn run() {
     // openwick://auth/callback brings the browser back into the app after signing in on a phone (Android may stop
     // the app's loopback server while the browser is in front).
-    let builder = tauri::Builder::default().plugin(tauri_plugin_deep_link::init());
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = background::install(builder);
+    let builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_opener::init());
     builder
@@ -49,8 +53,17 @@ pub fn run() {
             auth::keychain_get,
             auth::keychain_set,
             auth::keychain_delete,
-            auth::open_external
+            auth::open_external,
+            background::background_set,
+            background::notify
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Openwick");
+        .build(tauri::generate_context!())
+        .expect("error while running Openwick")
+        .run(|_app, _event| {
+            // Clicking the dock icon brings a window back that was closed to the menu bar.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                background::show(_app);
+            }
+        });
 }

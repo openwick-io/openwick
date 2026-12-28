@@ -3,6 +3,8 @@ import { describeCondition } from '../alerts/evaluate';
 import { notifyPermission, requestNotifyPermission } from '../alerts/notify';
 import type { AlertsState } from '../alerts/store';
 import type { Alert } from '../alerts/types';
+import { backgroundStore } from '../alerts/background';
+import { AlertsCloudCard, BackgroundAlerts } from './BackgroundAlerts';
 import { Icon } from './icons';
 import { Panel } from './Sidebar';
 import { IconButton } from './ui';
@@ -49,10 +51,12 @@ export function AlertsPanel(p: {
       }
     >
       <div className="alert-panel" data-testid="alerts-panel">
+        <BackgroundAlerts />
+
         {alerts.length === 0 ? (
           <div className="empty alert-empty">
             <Icon name="bell" size={22} />
-            <p>No alerts yet. Alerts run on this device while Openwick is open.</p>
+            <p>No alerts yet.</p>
             <button type="button" className="btn primary small" onClick={p.onNew}>
               Create alert
             </button>
@@ -116,7 +120,7 @@ export function AlertsPanel(p: {
           </ul>
         )}
 
-        {perm === 'default' && (
+        {!backgroundStore.supported && perm === 'default' && (
           <button
             type="button"
             className="btn small block"
@@ -126,11 +130,13 @@ export function AlertsPanel(p: {
             Enable desktop notifications
           </button>
         )}
-        {perm === 'denied' && (
+        {!backgroundStore.supported && perm === 'denied' && (
           <p className="muted alert-note">
             Notifications are blocked in the browser settings. Toasts and sound still work.
           </p>
         )}
+
+        <AlertsCloudCard />
 
         <div className="alert-log-head">
           <h4>History</h4>

@@ -1,4 +1,5 @@
-/** Delivery helpers: a synthesized beep (no asset files) and the web Notification API. */
+/** Delivery helpers: a synthesized beep (no asset files) and system notifications. */
+import { backgroundStore } from './background';
 
 let ctx: AudioContext | null = null;
 
@@ -46,8 +47,12 @@ export async function requestNotifyPermission(): Promise<NotifyPermission> {
   }
 }
 
-/** OS notification via the webview / browser (also what the desktop app uses). */
+/** OS notification: the desktop shell sends its own, everywhere else the browser does. */
 export function systemNotify(title: string, body: string): void {
+  if (backgroundStore.supported) {
+    backgroundStore.notify(title, body);
+    return;
+  }
   if (notifyPermission() !== 'granted') return;
   try {
     new Notification(title, { body, tag: `openwick-${title}`, silent: true });

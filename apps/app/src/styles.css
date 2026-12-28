@@ -3306,6 +3306,27 @@ kbd {
   margin: 0;
   font-size: 11px;
 }
+.alert-background,
+.alert-cloud {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.alert-cloud {
+  align-items: flex-start;
+  font-size: 12px;
+}
+.settings .alert-cloud {
+  margin-top: 12px;
+}
+.alert-soon {
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 500;
+}
 .alert-form {
   display: flex;
   flex-direction: column;

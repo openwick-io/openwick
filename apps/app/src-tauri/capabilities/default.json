@@ -13,6 +13,8 @@
     "allow-keychain-set",
     "allow-keychain-delete",
     "allow-open-external",
+    "allow-background-set",
+    "allow-notify",
     "deep-link:default",
     "core:app:allow-exit"
   ]

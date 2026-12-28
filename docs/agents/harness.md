@@ -42,7 +42,7 @@ tooltip (`data-tip` on pinned buttons, `title` in the menu). Tests must fake exc
 
 Drawing prefs (magnet mode, favourites, templates, per-tool defaults) live in localStorage `openwick.drawprefs`. Keys: Ctrl+D duplicate, Ctrl+C / Ctrl+V copy / paste, arrows nudge the selected drawing (Shift = 10x), Shift while drawing constrains to 15 degrees.
 
-| Alerts | `alert-bell` (top bar), `alerts-tab` (right tab), `alerts-badge` (unseen fires), `alerts-panel`, `alert-new`, `alert-row-<id>`, `alert-toggle-<id>`, `alert-edit-<id>`, `alert-delete-<id>`, `alert-history`, `alert-history-<id>`, `alert-clear-history`, `alert-toast`, `alert-axis-add` (price-axis right-click menu), `drawing-alert` (selected drawing bar) |
+| Alerts | `alert-bell` (top bar), `alerts-tab` (right tab), `alerts-badge` (unseen fires), `alerts-panel`, `alert-new`, `alert-row-<id>`, `alert-toggle-<id>`, `alert-edit-<id>`, `alert-delete-<id>`, `alert-history`, `alert-history-<id>`, `alert-clear-history`, `alert-toast`, `alert-background` (desktop app: the background switch), `alert-background-unsupported` (web, phone), `alert-cloud`, `alert-cloud-waitlist`, `alert-axis-add` (price-axis right-click menu), `drawing-alert` (selected drawing bar) |
 | Alert dialog | `alert-dialog`, `alert-symbol`, `alert-type`, `alert-price`, `alert-low`, `alert-high`, `alert-mode`, `alert-pct`, `alert-minutes`, `alert-drawing`, `alert-fib-level`, `alert-rsi-length`, `alert-rsi-op`, `alert-rsi-level`, `alert-ma`, `alert-fast`, `alert-slow`, `alert-dir`, `alert-tf`, `alert-frequency`, `alert-expiry`, `alert-message`, `alert-submit`, `alert-error` |
 
 Alerts are local (localStorage `openwick.alerts.v1`). In `?demo=1` the synthetic stream moves the price every ~350 ms, so an alert

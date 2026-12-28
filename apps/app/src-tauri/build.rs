@@ -11,6 +11,8 @@ fn main() {
             "keychain_set",
             "keychain_delete",
             "open_external",
+            "background_set",
+            "notify",
         ]),
     ))
     .expect("failed to run tauri-build");
