@@ -4,6 +4,7 @@ import { notifyPermission, requestNotifyPermission } from '../alerts/notify';
 import type { AlertsState } from '../alerts/store';
 import type { Alert } from '../alerts/types';
 import { backgroundStore } from '../alerts/background';
+import { displaySymbol } from '../data';
 import { AlertsCloudCard, BackgroundAlerts } from './BackgroundAlerts';
 import { Icon } from './icons';
 import { Panel } from './Sidebar';
@@ -71,7 +72,7 @@ export function AlertsPanel(p: {
                     className="link alert-sym"
                     onClick={() => p.onSymbol(a.symbol)}
                   >
-                    {a.symbol}
+                    {displaySymbol(a.symbol)}
                   </button>
                   <span className="alert-cond">{describeCondition(a)}</span>
                   <small className="alert-meta">
@@ -157,7 +158,7 @@ export function AlertsPanel(p: {
           <ul className="alert-log" data-testid="alert-history">
             {history.map((f) => (
               <li key={f.id} data-testid={`alert-history-${f.id}`}>
-                <b>{f.symbol}</b> <span>{f.text}</span>
+                <b>{displaySymbol(f.symbol)}</b> <span>{f.text}</span>
                 {f.message && <small> · {f.message}</small>}
                 <small className="alert-time">{ago(f.time)}</small>
               </li>

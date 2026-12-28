@@ -5,6 +5,7 @@ import {
   createFallbackProvider,
   createPrimaryProvider,
   createStreamingProvider,
+  displaySymbol,
   type Timeframe,
 } from '../data';
 import type { Toast } from '../components/Toasts';
@@ -54,13 +55,18 @@ export function useAlerts(opts: {
       status: a.frequency === 'once' ? 'fired' : a.status,
     });
     alertStore.pushFire(f);
-    const title = `${a.symbol} alert`;
+    const title = `${displaySymbol(a.symbol)} alert`;
     const body = `${f.text} @ ${formatValue(f.price, prec)}${f.message ? ` · ${f.message}` : ''}`;
     o.toast({ title, body, tone: 'neutral', testId: 'alert-toast', onClick: o.onOpenPanel });
     if (a.sound) beep();
     systemNotify(title, body);
     if (!o.panelOpen || backgroundStore.get().hidden) setUnseen((n) => n + 1);
   }, []);
+
+  // Back from the tray with the panel open: the new fires are on screen.
+  useEffect(() => {
+    if (!hidden && opts.panelOpen) setUnseen(0);
+  }, [hidden, opts.panelOpen]);
 
   // One engine per data mode (demo vs live).
   useEffect(() => {
