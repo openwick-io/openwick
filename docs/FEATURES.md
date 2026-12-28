@@ -45,14 +45,16 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   a newer version) and **Open in Studio** (a local copy, any number of files). Paid and closed-source listings
   only open openwick.io in the browser. Below, **On this device**: Everything, Built-in, Community, Installed and
   My scripts. Today the site only serves free open-source listings.
-- **Local alerts** (device only, no server, run while the app is open): price crossing a level (up/down/either),
+- **Local alerts** (device only, no server, run while the app is open or, on desktop, in the system tray): price crossing a level (up/down/either),
   entering/exiting a range, % move over N minutes, crossing a trend line / ray / horizontal line / fib level of a
   drawing (sloped lines projected to the current time), RSI above/below, EMA/SMA cross. Once / every time /
   once per bar close, expiry, message, sound. Delivery: toast, alert log tab with unseen badge, WebAudio beep,
   browser Notification (when permitted; the desktop webview uses the same API). Alert levels show as dashed
   lines with a bell tag on the price axis. Create from the top-bar bell, price-axis right-click / long-press, or
-  a selected drawing. Not done: strategy-signal alerts, a native Tauri notification plugin, alerts while the app
-  is closed, drawing alerts do not auto-pause when the drawing is deleted (they keep the last anchors).
+  a selected drawing. Desktop: "Run in the background" (Alerts tab and Settings → Alerts, off by default) keeps
+  Openwick in the system tray when the window is closed, and notifications come from the operating system. Not done:
+  strategy-signal alerts, background alerts on Android, alerts while the device is off (planned as a hosted
+  service; the Alerts tab links to its waitlist), drawing alerts do not auto-pause when the drawing is deleted (they keep the last anchors).
 - **Data sources:** every symbol is `source:SYMBOL`. Binance spot (curated list, any pair can be typed), Bybit
   spot, Coinbase Exchange and Kraken spot (symbol lists fetched on demand, cached 12 h), each with REST history
   and WebSocket live updates (reconnect with backoff; Bybit/Kraken stream klines, Coinbase builds the live bar

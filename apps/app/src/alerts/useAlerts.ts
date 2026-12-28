@@ -8,11 +8,19 @@ import {
   type Timeframe,
 } from '../data';
 import type { Toast } from '../components/Toasts';
+import { backgroundStore, useBackground } from './background';
 import { AlertEngine } from './engine';
 import { overlayLevels } from './evaluate';
 import { beep, systemNotify } from './notify';
 import { alertStore, useAlertStore } from './store';
 import type { Alert, AlertFire } from './types';
+
+/**
+ * The chart feeds its own symbol to the engine. With the window closed to the tray the engine opens its own streams
+ * for every symbol instead: the chart may be in replay or may have failed to load, which would silence its alerts.
+ */
+const chartFeed = (symbol: string, tf: Timeframe) =>
+  backgroundStore.get().hidden ? null : { symbol, tf };
 
 /**
  * Wires the alert store, the evaluation engine and the delivery channels to the app.
@@ -31,6 +39,7 @@ export function useAlerts(opts: {
 }) {
   const { symbol, timeframe, demo, chart, drawings } = opts;
   const state = useAlertStore();
+  const { hidden } = useBackground();
   const [unseen, setUnseen] = useState(0);
   const optsRef = useRef(opts);
   optsRef.current = opts;
@@ -50,7 +59,7 @@ export function useAlerts(opts: {
     o.toast({ title, body, tone: 'neutral', testId: 'alert-toast', onClick: o.onOpenPanel });
     if (a.sound) beep();
     systemNotify(title, body);
-    if (!o.panelOpen) setUnseen((n) => n + 1);
+    if (!o.panelOpen || backgroundStore.get().hidden) setUnseen((n) => n + 1);
   }, []);
 
   // One engine per data mode (demo vs live).
@@ -63,7 +72,7 @@ export function useAlerts(opts: {
       onExpire: (id) => alertStore.update(id, { status: 'expired' }),
     });
     engineRef.current = engine;
-    engine.sync({ symbol: optsRef.current.symbol, tf: optsRef.current.timeframe });
+    engine.sync(chartFeed(optsRef.current.symbol, optsRef.current.timeframe));
     return () => {
       engine.destroy();
       engineRef.current = null;
@@ -71,8 +80,8 @@ export function useAlerts(opts: {
   }, [demo, deliver]);
 
   useEffect(() => {
-    engineRef.current?.sync({ symbol, tf: timeframe });
-  }, [state.alerts, symbol, timeframe, demo]);
+    engineRef.current?.sync(chartFeed(symbol, timeframe));
+  }, [state.alerts, symbol, timeframe, demo, hidden]);
 
   // Expiry also needs a clock when no data is flowing.
   useEffect(() => {
@@ -119,8 +128,9 @@ export function useAlerts(opts: {
   }, [chart, lines]);
 
   const chartTick = useCallback(
-    (sym: string, tf: Timeframe, c: Candle, closed: boolean, candles: readonly Candle[]) =>
-      engineRef.current?.chartTick(sym, tf, c, closed, candles),
+    (sym: string, tf: Timeframe, c: Candle, closed: boolean, candles: readonly Candle[]) => {
+      if (!backgroundStore.get().hidden) engineRef.current?.chartTick(sym, tf, c, closed, candles);
+    },
     [],
   );
 

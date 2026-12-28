@@ -112,3 +112,17 @@ test('selected trend line offers "Alert on this line"', async ({ page }) => {
   await page.getByTestId('alert-submit').click();
   await expect(page.locator('[data-testid^="alert-row-"]')).toContainText('trend');
 });
+
+test('the Alerts tab points to background and hosted alerts', async ({ page }) => {
+  await openApp(page, { tf: '1m' });
+  await page.getByTestId('alerts-tab').click();
+  const panel = page.getByTestId('alerts-panel');
+  // the switch itself exists in the desktop app only
+  await expect(panel.getByTestId('alert-background-unsupported')).toContainText('desktop app');
+  await expect(panel.getByRole('switch')).toHaveCount(0);
+  await expect(panel.getByTestId('alert-cloud')).toContainText('Coming soon');
+  await expect(panel.getByTestId('alert-cloud-waitlist')).toHaveAttribute(
+    'href',
+    'https://openwick.io/alerts',
+  );
+});

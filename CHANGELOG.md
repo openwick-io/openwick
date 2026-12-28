@@ -5,6 +5,17 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Background alerts in the desktop app: with "Run in the background" on (Alerts tab or Settings → Alerts, off by
+  default), closing the window keeps Openwick in the system tray and your alerts running while the computer is on.
+- The Alerts tab links to the waitlist for hosted alerts, which will work when your device is off.
+
+### Changed
+
+- The desktop app uses the operating system's notifications for alerts, without asking for permission in the app first.
+- Starting the desktop app while it is already running shows the open window instead of a second one.
+
 ## [0.5.1] - 2026-12-16
 
 ### Changed

@@ -100,7 +100,7 @@ See [docs/development.md](docs/development.md) for the desktop app, tests and la
 
 ## Roadmap
 
-- Alerts
+- Hosted alerts for when your device is off (alerts on your own device are included today)
 - More exchanges and user-supplied data sources
 - Saved layouts with multiple charts
 - A WebGL rendering backend

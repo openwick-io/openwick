@@ -12,6 +12,7 @@ import { DEFAULT_LIBRARY_URL } from '../scripts/library-url';
 import { coerceParams, paramFields } from '../scripts/params';
 import type { ParamValue } from '../scripts/types';
 import { DEFAULT_SITE_URL } from '../market';
+import { AlertsCloudCard, BackgroundAlerts } from './BackgroundAlerts';
 import { Modal, Switch } from './ui';
 import { version as APP_VERSION } from '../../package.json';
 
@@ -249,7 +250,14 @@ export function TextDialog({
   );
 }
 
-const SETTINGS_SECTIONS = ['Appearance', 'Chart', 'Account', 'Advanced', 'About'] as const;
+const SETTINGS_SECTIONS = [
+  'Appearance',
+  'Chart',
+  'Alerts',
+  'Account',
+  'Advanced',
+  'About',
+] as const;
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function SettingsDialog(p: {
@@ -299,6 +307,12 @@ export function SettingsDialog(p: {
                 <span>Volume histogram</span>
                 <Switch checked={p.showVolume} onChange={p.onVolume} label="Show volume" />
               </label>
+            </section>
+          )}
+          {section === 'Alerts' && (
+            <section>
+              <BackgroundAlerts />
+              <AlertsCloudCard />
             </section>
           )}
           {section === 'Account' && (
