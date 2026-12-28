@@ -27,12 +27,15 @@ mod desktop {
     struct Background(AtomicBool);
 
     pub fn install(builder: Builder<Wry>) -> Builder<Wry> {
+        // Must be the first plugin. Starting Openwick again shows the hidden window: some Linux desktops have no
+        // tray, and a second copy would fire every alert twice. Not on macOS: the system already reopens the running
+        // app (`RunEvent::Reopen` in lib.rs), and the plugin's fixed socket in /tmp would let another user of the Mac
+        // keep Openwick from starting.
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show(app)
+        }));
         builder
-            // Must be the first plugin. Starting Openwick again shows the hidden window: some Linux desktops have no
-            // tray, and a second copy would fire every alert twice.
-            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-                show(app)
-            }))
             .plugin(tauri_plugin_notification::init())
             .manage(Background::default())
             .on_window_event(|window, event| {
@@ -89,6 +92,11 @@ mod desktop {
     /// Turns "keep running when the window is closed" on or off. Runs on the main thread (not `async`), as the tray needs.
     #[tauri::command]
     pub fn background_set(app: AppHandle, enabled: bool) -> Result<(), String> {
+        let background = app.state::<Background>();
+        if !enabled {
+            // First, so that closing the window quits even if the tray icon cannot be updated.
+            background.0.store(false, Ordering::Relaxed);
+        }
         if let Some(tray) = app.tray_by_id(TRAY) {
             // Hidden, not removed: on Linux a removed icon stays registered with the desktop.
             tray.set_visible(enabled)
@@ -99,9 +107,7 @@ mod desktop {
                 .map_err(|_| "the system tray library is not installed".to_string())?
                 .map_err(|e| format!("could not add the tray icon: {e}"))?;
         }
-        app.state::<Background>()
-            .0
-            .store(enabled, Ordering::Relaxed);
+        background.0.store(enabled, Ordering::Relaxed);
         Ok(())
     }
 
