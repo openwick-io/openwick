@@ -6,6 +6,7 @@ import {
   loadStudio,
   projectFromTemplate,
   saveStudio,
+  setLiveStudio,
   type StudioProject,
   type StudioState,
 } from './store';
@@ -13,6 +14,8 @@ import {
 export interface LocalStudio {
   state: StudioState;
   project: StudioProject;
+  /** Goes up when the open project was changed from outside: its editor has to start again. */
+  revision: number;
   select(id: string): void;
   create(templateId: string): void;
   rename(name: string): void;
@@ -26,6 +29,7 @@ export interface LocalStudio {
 /** The Studio's projects, kept in this browser's localStorage. */
 export function useLocalStudio(): LocalStudio {
   const [state, setState] = useState<StudioState>(loadStudio);
+  const [revision, setRevision] = useState(0);
   const ref = useRef(state);
   ref.current = state;
   // Only write what this hook changed, so a project imported from outside (Marketplace) is not overwritten on unmount.
@@ -48,6 +52,24 @@ export function useLocalStudio(): LocalStudio {
       save();
     };
   }, []);
+
+  useEffect(
+    () =>
+      setLiveStudio({
+        flush: () => persist.current(),
+        reload: () => {
+          const old = ref.current;
+          const next = loadStudio();
+          const files = (s: StudioState) =>
+            JSON.stringify(s.projects.find((p) => p.id === next.activeId)?.files);
+          saved.current = next;
+          ref.current = next;
+          setState(next);
+          if (files(old) !== files(next)) setRevision((r) => r + 1);
+        },
+      }),
+    [],
+  );
 
   const actions = useMemo(
     () => ({
@@ -86,5 +108,5 @@ export function useLocalStudio(): LocalStudio {
 
   const project =
     state.projects.find((p) => p.id === state.activeId) ?? (state.projects[0] as StudioProject);
-  return { state, project, ...actions };
+  return { state, project, revision, ...actions };
 }

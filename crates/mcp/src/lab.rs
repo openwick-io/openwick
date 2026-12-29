@@ -15,7 +15,8 @@ use openwick_backtest::robustness::{
 use openwick_backtest::sim::{self, Execution, Fees, Intrabar, Settings, Sizing, SizingMode};
 use openwick_script::simulate::{run_report, signals_from, sim_bars, ReportRequest};
 use openwick_script::{
-    compile, run_project, test_utils, Bar, Kind, Limits, Project, RunInput, RunResult, ScriptError,
+    compile_project, run_project, test_utils, Bar, Kind, Limits, Project, RunInput, RunResult,
+    ScriptError,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -164,7 +165,10 @@ impl Lab {
     pub fn run(&self, tool: &str, args: &Value, client: &str) -> Result<Value, String> {
         match tool {
             "script_reference" => reference(args.get("example").and_then(Value::as_str)),
-            "check_script" => check(args.get("source").and_then(Value::as_str).unwrap_or("")),
+            "check_script" => {
+                let a: Args = parse(args)?;
+                check(&self.script(&a, client)?.0)
+            }
             "backtest" => self.backtest(&parse(args)?, client),
             "optimize_strategy" => self.optimize(&parse(args)?, client),
             "luck_check" => self.luck(&parse(args)?, client),
@@ -222,19 +226,34 @@ impl Lab {
         Ok(h)
     }
 
-    fn setup(&self, a: &Args, client: &str) -> Result<Setup, String> {
-        let (source, name) = match (&a.source, &a.script_id) {
-            (Some(s), None) => (s.clone(), "script".to_string()),
-            (None, Some(id)) => {
-                let v = self.app("get_script", json!({ "id": id }), client)?;
-                let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-                (text("source"), text("name"))
+    /// The code to test and its name.
+    fn script(&self, a: &Args, client: &str) -> Result<(Project, String), String> {
+        let read = |tool: &str, id: &str| self.app(tool, json!({ "id": id }), client);
+        let name = |v: &Value| v["name"].as_str().unwrap_or_default().to_string();
+        match (&a.source, &a.script_id) {
+            (Some(s), None) => Ok((Project::single(s), "script".into())),
+            (None, Some(id)) if id.starts_with("studio:") => {
+                let v = read("studio_read", id)?;
+                let files = v["files"].as_object().ok_or("unexpected project data")?;
+                let files = files
+                    .iter()
+                    .map(|(path, body)| (path.as_str(), body.as_str().unwrap_or_default()));
+                Ok((Project::from_files(files), name(&v)))
             }
-            _ => return Err("Give either source or script_id.".into()),
-        };
+            (None, Some(id)) => {
+                let v = read("get_script", id)?;
+                let source = v["source"].as_str().unwrap_or_default();
+                Ok((Project::single(source), name(&v)))
+            }
+            _ => Err("Give either source or script_id.".into()),
+        }
+    }
+
+    fn setup(&self, a: &Args, client: &str) -> Result<Setup, String> {
+        let (project, name) = self.script(a, client)?;
         // Before the download: a typo should not cost the user a minute.
-        compile(&source).map_err(|e| script_error(&source, &e))?;
-        let declared = declared_params(&source);
+        compile_project(&project).map_err(|e| script_error(&project, &e))?;
+        let declared = declared_params(&project);
         for wanted in a.params.keys().chain(a.ranges.iter().map(|r| &r.name)) {
             if !declared.iter().any(|(n, _)| n == wanted) {
                 let names: Vec<_> = declared.iter().map(|(n, _)| n.as_str()).collect();
@@ -261,7 +280,7 @@ impl Lab {
             .unwrap_or_default()
             .to_string();
         Ok(Setup {
-            project: Project::single(&source),
+            project,
             name,
             input: RunInput {
                 bars: bars.into(),
@@ -609,7 +628,7 @@ impl Setup {
     }
 
     fn error(&self, e: &ScriptError) -> String {
-        script_error(self.project.files.values().next().map_or("", |s| s), e)
+        script_error(&self.project, e)
     }
 }
 
@@ -633,19 +652,21 @@ fn reference(example: Option<&str>) -> Result<Value, String> {
     }
 }
 
-fn check(source: &str) -> Result<Value, String> {
-    if source.trim().is_empty() {
+fn check(project: &Project) -> Result<Value, String> {
+    if project.files.values().all(|s| s.trim().is_empty()) {
         return Err("The script is empty.".into());
     }
     let failed = |e: &ScriptError| {
-        let text = e.line.and_then(|l| source.lines().nth(l.wrapping_sub(1)));
-        Ok(json!({ "ok": false, "error": e.message, "line": e.line, "line_text": text }))
+        let text = e.line.and_then(|l| line_of(project, e, l));
+        Ok(
+            json!({ "ok": false, "error": e.message, "file": e.file, "line": e.line, "line_text": text }),
+        )
     };
-    if let Err(e) = compile(source) {
+    if let Err(e) = compile_project(project) {
         return failed(&e);
     }
     let r = run_project(
-        &Project::single(source),
+        project,
         &RunInput {
             bars: test_utils::synthetic_bars(1000).into(),
             symbol: "TEST".into(),
@@ -657,7 +678,7 @@ fn check(source: &str) -> Result<Value, String> {
     if let Some(e) = &r.error {
         return failed(e);
     }
-    let params: Map<String, Value> = declared_params(source).into_iter().collect();
+    let params: Map<String, Value> = declared_params(project).into_iter().collect();
     Ok(json!({
         "ok": true,
         "params": params,
@@ -668,21 +689,37 @@ fn check(source: &str) -> Result<Value, String> {
     }))
 }
 
-fn script_error(source: &str, e: &ScriptError) -> String {
+/// Line `n` of the file an error is in.
+fn line_of<'a>(project: &'a Project, e: &ScriptError, n: usize) -> Option<&'a str> {
+    let file = e.file.as_deref().unwrap_or(ENTRY_FILE);
+    project.files.get(file)?.lines().nth(n.wrapping_sub(1))
+}
+
+fn script_error(project: &Project, e: &ScriptError) -> String {
     match e.line {
         None => format!("Script error: {}", e.message),
         Some(l) => format!(
-            "Script error in line {l}: {}\n{l} | {}",
+            "Script error in {}line {l}: {}\n{l} | {}",
+            e.file
+                .as_ref()
+                .map(|f| format!("{f}, "))
+                .unwrap_or_default(),
             e.message,
-            source.lines().nth(l.wrapping_sub(1)).unwrap_or_default()
+            line_of(project, e, l).unwrap_or_default()
         ),
     }
 }
 
+const ENTRY_FILE: &str = "main.star";
+
 /// `param("name", default)` calls with a literal default, in order. The language has no list of them.
-fn declared_params(source: &str) -> Vec<(String, Value)> {
+fn declared_params(project: &Project) -> Vec<(String, Value)> {
     let mut out: Vec<(String, Value)> = vec![];
-    for line in source.lines() {
+    // The entry file first: it has the settings that matter most.
+    let main = project.files.get(ENTRY_FILE);
+    let others = project.files.iter().filter(|(path, _)| *path != ENTRY_FILE);
+    let sources = main.into_iter().chain(others.map(|(_, source)| source));
+    for line in sources.flat_map(|s| s.lines()) {
         if line.trim_start().starts_with('#') {
             continue;
         }
@@ -949,6 +986,11 @@ plot("Fast", fast)
             Path::new(&dir),
             Arc::new(move |c: Call| match c.tool.as_str() {
                 HISTORY => Ok(json!({ "symbol": "binance:BTCUSDT", "timeframe": "1h", "source": "test", "synthetic": false, "rows": rows })),
+                "studio_read" => Ok(json!({ "name": "Studio project", "files": {
+                    "main.star": "load(\"lib/a.star\", \"cross\")\ncross(ema(close, param(\"fast\", 9)), ema(close, param(\"slow\", 21)))",
+                    "lib/a.star": if c.args["id"] == "studio:bad" { "x = 1\ny = nope" } else {
+                        "def cross(a, b):\n    for i in range(len(a)):\n        if crossover(a, b, i):\n            signal(i, \"buy\")\n        elif crossunder(a, b, i):\n            signal(i, \"close\")\n"
+                    } } })),
                 "get_script" => Ok(json!({ "name": "Mine", "source": CROSS })),
                 _ => Err("unexpected".into()),
             }),
@@ -963,11 +1005,11 @@ plot("Fast", fast)
 
     #[test]
     fn check_reports_line_and_settings() {
-        let ok = check(CROSS).unwrap();
+        let ok = check(&Project::single(CROSS)).unwrap();
         assert_eq!(ok["ok"], true, "{ok}");
         assert_eq!(ok["params"], json!({ "fast": 12, "slow": 26 }));
         assert_eq!(ok["plots"], json!(["Fast"]));
-        let bad = check("x = 1\ny = nope(x)\n").unwrap();
+        let bad = check(&Project::single("x = 1\ny = nope(x)\n")).unwrap();
         assert_eq!((&bad["ok"], &bad["line"]), (&json!(false), &json!(2)));
         assert_eq!(bad["line_text"], "y = nope(x)");
     }
@@ -975,7 +1017,11 @@ plot("Fast", fast)
     #[test]
     fn examples_all_run() {
         for (name, source) in EXAMPLES {
-            assert_eq!(check(source).unwrap()["ok"], true, "{name}");
+            assert_eq!(
+                check(&Project::single(*source)).unwrap()["ok"],
+                true,
+                "{name}"
+            );
         }
         assert!(reference(None)
             .unwrap()
@@ -1066,6 +1112,26 @@ plot("Fast", fast)
         let (b, _app) = lab("luck-noise", random(6000));
         let noise = b.run("luck_check", &args, "t").unwrap();
         assert_ne!(noise["verdict"], "unlikely_luck", "{noise}");
+    }
+
+    #[test]
+    fn studio_projects_with_several_files() {
+        let (lab, _app) = lab("studio", waves(600));
+        let args = json!({ "script_id": "studio:1", "params": { "fast": 5 }, "trades": 0 });
+        let r = lab.run("backtest", &args, "t").unwrap();
+        assert_eq!(r["script"], "Studio project");
+        assert!(r["metrics"]["trades"].as_u64().unwrap() > 0);
+        let ok = lab.run("check_script", &json!({ "script_id": "studio:1" }), "t");
+        assert_eq!(ok.unwrap()["params"], json!({ "fast": 9, "slow": 21 }));
+        // Errors name the file and show its line.
+        let bad = json!({ "script_id": "studio:bad" });
+        let r = lab.run("check_script", &bad, "t").unwrap();
+        assert_eq!(
+            (&r["file"], &r["line"], &r["line_text"]),
+            (&json!("lib/a.star"), &json!(2), &json!("y = nope"))
+        );
+        let e = lab.run("backtest", &bad, "t").unwrap_err();
+        assert!(e.contains("lib/a.star, line 2"), "{e}");
     }
 
     /// How often the check calls pure noise a pattern: about 5 % is right. Slow, so only on request:

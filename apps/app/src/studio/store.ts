@@ -20,6 +20,23 @@ export interface StudioState {
   activeId: string;
 }
 
+/** The open Studio, for changes that come from outside its own view (AI agents). */
+export interface LiveStudio {
+  /** Saves what the user has typed. */
+  flush(): void;
+  /** Shows what is stored now. */
+  reload(): void;
+}
+let live: LiveStudio | null = null;
+export const liveStudio = (): LiveStudio | null => live;
+/** Returns the function that takes it away again. */
+export function setLiveStudio(s: LiveStudio): () => void {
+  live = s;
+  return () => {
+    if (live === s) live = null;
+  };
+}
+
 let counter = 0;
 export function newProjectId(): string {
   counter = (counter + 1) % 1e6;

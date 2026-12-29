@@ -9,7 +9,7 @@ All notable changes to Openwick are documented here. The format follows
 
 - AI agents in the desktop app: Claude Code, Codex, Claude Desktop, Cursor and other MCP clients can read the market, use
   your chart, draw, write and test strategies, and set alerts. Off by default, in Settings → AI agents, with "Look only"
-  and "Look and change". Everything runs on your computer, and there is no tool that can trade. See `docs/MCP.md`.
+  and "Look and change". They can also write code in Studio projects with several files. Everything runs on your computer, and there is no tool that can trade. See `docs/MCP.md`.
 - Backtests for agents with fees, slippage, shorts, leverage, stops, an unseen part and Monte Carlo, a search over many
   settings, and a luck check that repeats the search on shuffled markets.
 - Background alerts in the desktop app: with "Run in the background" on (Alerts tab or Settings → Alerts, off by

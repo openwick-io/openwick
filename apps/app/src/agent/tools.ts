@@ -43,6 +43,7 @@ import { isLayoutId, makeStudy, type CellConfig, type Workspace } from '../state
 import definitions from '../../../../crates/mcp/tools.json';
 import { loadHistory } from './history';
 import { agentStore, type AgentRunner, type ToolInfo } from './store';
+import { listProjects, readProject, selectProject, writeProject } from './studio';
 
 /** What the tools need from the open workspace. Every getter returns the newest state. */
 export interface AgentHost {
@@ -59,6 +60,7 @@ export interface AgentHost {
   draft(): EditorDraft;
   patchDraft(patch: Partial<EditorDraft>): void;
   demo(): boolean;
+  openStudio(): void;
 }
 
 type Args = Record<string, unknown>;
@@ -913,6 +915,14 @@ export function createRunner(h: AgentHost): AgentRunner {
     get_script: getScript,
     save_script: (a) => saveScript(h, a),
     add_script: (a) => addScript(h, a),
+    studio_list: listProjects,
+    studio_read: readProject,
+    studio_write: writeProject,
+    studio_open: (a) => {
+      const project = selectProject(a);
+      h.openStudio();
+      return project;
+    },
     update_watchlist: (a) => updateWatchlist(h, a),
     replay: (a) => replay(h, a),
     _history: (a) => history(h, a),
