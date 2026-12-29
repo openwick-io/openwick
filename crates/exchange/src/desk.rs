@@ -18,7 +18,7 @@ pub trait Secrets: Send + Sync {
     fn delete(&self, id: &str) -> Result<(), String>;
 }
 
-/// When the user confirms in the trusted window.
+/// When the user confirms an order in the trusted window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WhenAsk {
@@ -53,6 +53,41 @@ impl Account {
             (Weight::Order, WhenAsk::Orders) => true,
             (_, WhenAsk::Never) => self.env == Env::Live,
         }
+    }
+}
+
+impl Account {
+    /// What the user has to confirm outside of the main window: a real account that `new` makes less careful.
+    pub fn loosened(&self, new: &Account) -> Option<Show> {
+        if self.env != Env::Live || !new.trading {
+            return None;
+        }
+        let limit = |a: &Account| {
+            a.max_value
+                .map_or("No limit".to_string(), |m| m.to_string())
+        };
+        let higher = match (self.max_value, new.max_value) {
+            (Some(old), Some(new)) => new > old,
+            (old, new) => old != new,
+        };
+        let asks_less = self.ask == WhenAsk::All && new.ask != WhenAsk::All;
+        if self.trading && !higher && !asks_less {
+            return None;
+        }
+        let title = if self.trading {
+            "Change the safety settings"
+        } else {
+            "Turn on trading"
+        };
+        let mut show = Show::question(title);
+        show.lines.push(("Largest order", limit(new)));
+        let ask = match new.ask {
+            WhenAsk::All => "Every order and change",
+            WhenAsk::Orders => "Orders, not when moving them",
+            WhenAsk::Never => "Never",
+        };
+        show.lines.push(("Ask before", ask.into()));
+        Some(show)
     }
 }
 
@@ -229,12 +264,9 @@ impl Desk {
         Ok(account)
     }
 
-    /// Name, limit, the switch for trading and when to ask. The exchange and the kind of account stay.
-    pub async fn save(&self, change: Account) -> Result<Account, String> {
-        let mut s = self.state.lock().await;
-        let mut all = s.accounts.clone();
-        let a = all.iter_mut().find(|a| a.id == change.id);
-        let a = a.ok_or("This account is gone.")?;
+    /// Whether an account may be changed like this. Returns it as it is now.
+    pub async fn check(&self, change: &Account) -> Result<Account, String> {
+        let a = self.account(&change.id).await?;
         if change.max_value.is_some_and(|m| m <= Decimal::ZERO) {
             return Err("Enter a limit per order.".into());
         }
@@ -249,6 +281,16 @@ impl Desk {
                 return Err("Orders with real money are always confirmed.".into());
             }
         }
+        Ok(a)
+    }
+
+    /// Name, limit, the switch for trading and when to ask. The exchange and the kind of account stay.
+    pub async fn save(&self, change: Account) -> Result<Account, String> {
+        self.check(&change).await?;
+        let mut s = self.state.lock().await;
+        let mut all = s.accounts.clone();
+        let a = all.iter_mut().find(|a| a.id == change.id);
+        let a = a.ok_or("This account is gone.")?;
         a.name = name(&change.name);
         a.trading = change.trading;
         a.max_value = change.max_value;

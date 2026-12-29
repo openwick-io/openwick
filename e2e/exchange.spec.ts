@@ -36,7 +36,10 @@ interface Setup {
   accounts?: object[];
   chosen?: string;
   questions?: object[];
+  /** The question in the other window. */
   page?: object;
+  /** Connecting works. */
+  accepts?: boolean;
   /** What the next command ends with. */
   result?: object | null;
   slow?: number;
@@ -121,6 +124,7 @@ async function fakeDesktop(page: Page, setup: Setup) {
       Object.assign(snapshot, setup.snapshot);
       let fails = setup.marketsFail ?? 0;
       let questions = setup.questions ?? [];
+      let accounts = (setup.accounts ?? []) as Record<string, unknown>[];
       const run = (c: Record<string, unknown>) => {
         if (setup.result !== undefined) return setup.result;
         if (c.do === 'cancel') snapshot.orders = snapshot.orders.filter((o) => o.venue_id !== c.id);
@@ -131,7 +135,7 @@ async function fakeDesktop(page: Page, setup: Setup) {
         return { result: 'accepted', note: null };
       };
       const answers: Record<string, (a: Record<string, unknown>) => unknown> = {
-        exchange_overview: () => ({ exchanges, accounts: setup.accounts ?? [], live_orders: false }),
+        exchange_overview: () => ({ exchanges, accounts: [...accounts], live_orders: false }),
         exchange_markets: () => {
           if (fails-- > 0) throw 'Bitget did not answer.';
           return [market];
@@ -153,22 +157,35 @@ async function fakeDesktop(page: Page, setup: Setup) {
           questions = [];
           return true;
         },
-        exchange_open: () => null,
         exchange_run: (a) => run(a.command as Record<string, unknown>),
-        trusted_state: () => ({
-          page: setup.page ?? null,
-          exchanges,
-          accounts: setup.accounts ?? [],
-          live_orders: false,
-        }),
-        trusted_connect: () => {
-          throw 'Bitget does not know this key.';
+        exchange_connect: (a) => {
+          if (!setup.accepts) throw 'Bitget does not know this key.';
+          const e = a.entered as Record<string, unknown>;
+          const made = {
+            id: 'new',
+            exchange: e.exchange,
+            name: e.name,
+            env: e.env,
+            trading: e.env === 'demo',
+            max_value: null,
+            ask: 'never',
+          };
+          accounts = [...accounts, made];
+          return made;
         },
-        trusted_rights: () => ({ trade: true, withdraw: null, ip_bound: null }),
+        exchange_save: (a) => {
+          const next = a.account as Record<string, unknown>;
+          accounts = accounts.map((x) => (x.id === next.id ? next : x));
+          return next;
+        },
+        exchange_remove: (a) => {
+          accounts = accounts.filter((x) => x.id !== a.account);
+          return null;
+        },
+        exchange_rights: () => ({ trade: true, withdraw: null, ip_bound: null }),
+        trusted_state: () => setup.page ?? null,
         trusted_answer: () => null,
-        trusted_save: (a) => a.account,
         trusted_close: () => null,
-        'plugin:event|listen': () => 1,
         keychain_get: () => null,
       };
       let n = 0;
@@ -251,15 +268,24 @@ const calls = (page: Page, cmd: string) =>
     (c) => (window as unknown as { calls: Call[] }).calls.filter((x) => x.cmd === c),
     cmd,
   );
-const commands = async (page: Page) => (await calls(page, 'exchange_run')).map((c) => c.args.command);
+const commands = async (page: Page) =>
+  (await calls(page, 'exchange_run')).map((c) => c.args.command);
 
 test.describe('exchange accounts', () => {
   test('choosing an account shows its position and orders, and says which money it is', async ({
     page,
   }) => {
     await open(page, { accounts: [DEMO, LIVE] });
+    // Offered next to the two ways to begin, and later in the menu.
+    await page.locator('.bp-empty').getByTestId('account-a2').click();
+    await expect(page.getByTestId('account-menu').first()).toContainText('Real money');
     await page.getByTestId('account-menu').first().click();
     await page.getByTestId('account-a1').click();
+    // The bar has room for everything.
+    const bar = (await page.locator('.tp-bar').boundingBox())!;
+    const pl = (await page.getByTestId('account-pl').boundingBox())!;
+    expect(pl.x + pl.width).toBeLessThanOrEqual(bar.x + bar.width);
+    expect(bar.height).toBeLessThan(45);
     const row = page.getByTestId(`position-${PERP}`);
     await expect(row).toContainText('0.2');
     await expect(row).toContainText('10x isolated');
@@ -454,48 +480,85 @@ test.describe('exchange accounts', () => {
     await expect(page.getByTestId('ticket-send')).toBeVisible();
   });
 
-  test('a new account is connected in the other window', async ({ page }) => {
+  test('two buttons to begin with, and connecting happens in the app', async ({ page }) => {
+    await open(page, { accepts: true });
+    const panel = page.locator('.bp-empty');
+    await expect(panel.getByRole('button')).toHaveText(['New paper account', 'Connect exchange']);
+    await panel.getByTestId('account-connect').click();
+    // The chart shows Bitget, so that is the one.
+    await expect(page.getByTestId('exchange-bitget')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('connect-key')).toBeFocused();
+    await page.keyboard.type('my-key 1 s');
+    await page.getByTestId('connect-secret').fill('my-secret');
+    await page.getByTestId('connect-passphrase').fill('my-pass');
+    // A click next to the dialog does not throw away what was typed.
+    await page.mouse.click(5, 400);
+    await expect(page.getByTestId('connect-key')).toHaveValue('my-key 1 s');
+    await page.getByTestId('connect-send').click();
+    await expect(page.getByTestId('exchange-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('account-menu').first()).toContainText('Exchange demo');
+    await expect(page.getByTestId(`position-${PERP}`)).toBeVisible();
+    expect((await calls(page, 'exchange_connect')).map((c) => c.args.entered)).toEqual([
+      {
+        exchange: 'bitget',
+        env: 'demo',
+        name: 'Bitget',
+        key: 'my-key 1 s',
+        secret: 'my-secret',
+        passphrase: 'my-pass',
+        account: null,
+      },
+    ]);
+    const kept = () => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
+    expect(await page.evaluate(kept)).not.toContain('my-');
+    expect(await page.content()).not.toContain('my-secret');
+  });
+
+  test('a refused key stays in the dialog, and is gone for another exchange', async ({ page }) => {
     await open(page, {});
-    await page.getByTestId('account-menu').first().click();
-    await page.getByTestId('account-connect').click();
-    await expect.poll(async () => (await calls(page, 'exchange_open')).length).toBe(1);
-  });
-});
-
-test.describe('the window for keys', () => {
-  test('connect: exchange, form, and the answer of the exchange', async ({ page }) => {
-    await fakeDesktop(page, { page: { page: 'connect', exchange: null, account: null } });
-    await page.goto('/trusted.html');
-    await page.getByTestId('exchange-bitget').click();
-    await expect(page.getByTestId('trusted-key')).toBeFocused();
-    await page.getByTestId('trusted-key').fill('k');
-    await page.getByTestId('trusted-secret').fill('s');
-    await page.getByTestId('trusted-passphrase').fill('p');
-    await page.getByTestId('trusted-connect').click();
-    await expect(page.getByTestId('trusted-error')).toHaveText('Bitget does not know this key.');
-    expect((await calls(page, 'trusted_connect'))[0]?.args.entered).toMatchObject({
-      exchange: 'bitget',
-      env: 'demo',
-      account: null,
-    });
-    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('"k"');
-  });
-
-  test('an exchange without a demo: real money only, no passphrase', async ({ page }) => {
-    await fakeDesktop(page, { page: { page: 'connect', exchange: 'kraken', account: null } });
-    await page.goto('/trusted.html');
-    await expect(page.getByTestId('trusted-demo')).toBeDisabled();
-    await expect(page.getByTestId('trusted-passphrase')).toHaveCount(0);
-    await expect(page.locator('#page')).toContainText('view only in this version');
+    await page.locator('.bp-empty').getByTestId('account-connect').click();
+    await page.getByTestId('connect-key').fill('k');
+    await page.getByTestId('connect-send').click();
+    await expect(page.getByTestId('connect-error')).toHaveText('Bitget does not know this key.');
+    await expect(page.getByTestId('connect-key')).toHaveValue('k');
+    await page.getByTestId('exchange-kraken').click();
+    await expect(page.getByTestId('connect-key')).toHaveValue('');
+    await expect(page.getByTestId('connect-demo')).toBeDisabled();
+    await expect(page.getByTestId('connect-passphrase')).toHaveCount(0);
+    await expect(page.getByTestId('exchange-dialog')).toContainText('view only in this version');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('exchange-dialog')).toHaveCount(0);
   });
 
   test('a real account cannot be switched to trading in this version', async ({ page }) => {
-    await fakeDesktop(page, { accounts: [LIVE], page: { page: 'account', account: 'a2' } });
-    await page.goto('/trusted.html');
+    await open(page, { accounts: [LIVE], chosen: 'a2' });
+    await page.getByTestId('account-settings').click();
     await expect(page.getByTestId('account-trading')).toBeDisabled();
-    await expect(page.locator('#page')).toContainText('does not tell Openwick');
+    await expect(page.getByTestId('account-rights')).toContainText('does not tell Openwick');
   });
 
+  test('settings: rename, then disconnect with a second click', async ({ page }) => {
+    await open(page, { accounts: [DEMO], chosen: 'a1' });
+    await page.getByTestId('account-settings').click();
+    await page.getByTestId('account-name').fill('Swing');
+    await page.getByTestId('account-save').click();
+    await expect(page.getByTestId('exchange-settings')).toHaveCount(0);
+    await expect(page.getByTestId('account-menu').first()).toContainText('Swing');
+    await page.getByTestId('account-settings').click();
+    await page.getByTestId('account-remove').click();
+    expect(await calls(page, 'exchange_remove')).toHaveLength(0);
+    await page.getByTestId('account-remove').click();
+    await expect(page.locator('.bp-empty').getByTestId('paper-start')).toBeVisible();
+  });
+
+  test('a demo account that is view only is switched on with one click', async ({ page }) => {
+    await open(page, { accounts: [{ ...DEMO, trading: false }], chosen: 'a1' });
+    await page.getByTestId('exchange-view-only').click();
+    await expect(page.getByTestId('exchange-view-only')).toHaveCount(0);
+  });
+});
+
+test.describe('the window for confirmations', () => {
   test('confirm: Cancel has the focus, and Confirm waits a moment', async ({ page }) => {
     const show = {
       title: 'Buy 0.1 BTC',
@@ -503,7 +566,7 @@ test.describe('the window for keys', () => {
       warnings: ['<b>Not HTML</b>'],
     };
     await fakeDesktop(page, {
-      page: { page: 'confirm', id: 'c1', account: LIVE, exchange: 'Bitget', show },
+      page: { id: 'c1', account: LIVE, exchange: 'Bitget', show },
     });
     await page.goto('/trusted.html');
     await expect(page.getByTestId('confirm-title')).toHaveText('Buy 0.1 BTC');

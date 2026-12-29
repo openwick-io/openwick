@@ -64,6 +64,10 @@ impl Show {
         ));
         s
     }
+    /// Something about the account itself, not an order.
+    pub fn question(title: &str) -> Self {
+        Self::new(title.into(), Weight::Order)
+    }
     fn line(&mut self, name: &'static str, value: impl Into<String>) {
         self.lines.push((name, value.into()));
     }

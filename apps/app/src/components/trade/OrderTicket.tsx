@@ -15,7 +15,7 @@ import { decimal, onTick } from '../../trade/instrument';
 import { amount, priceText } from '../../trade/lines';
 import type { Grid, Intent, Kind, Margin, Side, Tif } from '../../trade/types';
 import type { Trading } from '../../trade/useTrading';
-import { AccountMenu, ViewOnly } from './AccountMenu';
+import { AccountMenu, StartTrading, ViewOnly } from './AccountMenu';
 import { Choice, NumberField, Segments, valid } from './fields';
 import './trade.css';
 
@@ -54,16 +54,8 @@ export function OrderTicket(p: { t: Trading; symbol: string; onSymbol(id: string
   if (state.status === 'off')
     return (
       <div className="tk-empty">
-        <button
-          type="button"
-          className="btn primary"
-          data-testid="paper-start-ticket"
-          onClick={t.start}
-        >
-          Start paper trading
-        </button>
-        <p className="muted">Real prices, invented money.</p>
-        <AccountMenu t={t} />
+        <StartTrading t={t} id="paper-start-ticket" />
+        <p className="muted">Paper: real prices, invented money.</p>
       </div>
     );
   if (state.status !== 'ready' || !ins)

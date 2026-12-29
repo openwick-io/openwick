@@ -80,7 +80,13 @@ pub fn run() {
             #[cfg(desktop)]
             exchange::exchange_overview,
             #[cfg(desktop)]
-            exchange::exchange_open,
+            exchange::exchange_connect,
+            #[cfg(desktop)]
+            exchange::exchange_save,
+            #[cfg(desktop)]
+            exchange::exchange_remove,
+            #[cfg(desktop)]
+            exchange::exchange_rights,
             #[cfg(desktop)]
             exchange::exchange_snapshot,
             #[cfg(desktop)]
@@ -95,14 +101,6 @@ pub fn run() {
             exchange::exchange_dismiss,
             #[cfg(desktop)]
             exchange::trusted_state,
-            #[cfg(desktop)]
-            exchange::trusted_connect,
-            #[cfg(desktop)]
-            exchange::trusted_save,
-            #[cfg(desktop)]
-            exchange::trusted_remove,
-            #[cfg(desktop)]
-            exchange::trusted_rights,
             #[cfg(desktop)]
             exchange::trusted_answer,
             #[cfg(desktop)]
@@ -132,8 +130,8 @@ mod tests {
         Manager, WebviewWindowBuilder,
     };
 
-    /// The most important rule of the exchange windows: a page that got into the main window cannot read keys, switch
-    /// trading on or confirm an order.
+    /// The most important rule of the exchange windows: a page that got into the main window cannot confirm anything.
+    /// It can hand in a key, but there is no command that gives one back.
     #[test]
     fn each_window_only_has_its_own_commands() {
         // Every command answers, so what is left is only the permission.
@@ -167,21 +165,15 @@ mod tests {
             };
             get_ipc_response(&app.get_webview_window(window).unwrap(), request).is_ok()
         };
-        let trusted = [
-            "trusted_state",
-            "trusted_connect",
-            "trusted_save",
-            "trusted_remove",
-            "trusted_rights",
-            "trusted_answer",
-            "trusted_close",
-        ];
+        let trusted = ["trusted_state", "trusted_answer", "trusted_close"];
         for cmd in trusted {
             assert!(allowed("trusted", cmd), "{cmd}");
             assert!(!allowed("main", cmd) && !allowed("other", cmd), "{cmd}");
         }
         for cmd in [
             "exchange_run",
+            "exchange_connect",
+            "exchange_save",
             "exchange_snapshot",
             "keychain_get",
             "public_get",

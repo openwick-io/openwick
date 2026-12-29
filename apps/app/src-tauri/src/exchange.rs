@@ -1,8 +1,8 @@
 //! Exchange accounts. The rules are in `crates/exchange`; this is the glue to the keychain and the windows.
 //!
-//! Two windows, two sets of commands (`capabilities/`): `main` shows accounts and asks for orders, but never sees a
-//! key and cannot confirm. `trusted` is a small page of its own that takes keys, switches trading on and confirms.
-//! Neither can call the commands of the other.
+//! Two windows, two sets of commands (`capabilities/`). `main` shows accounts, hands in a new key and asks for orders.
+//! No command gives a key back, and `main` cannot confirm. `trusted` is a small page of its own that only confirms: orders
+//! with real money, and changes that make a real account less careful. Neither can call the commands of the other.
 
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -15,15 +15,13 @@ use openwick_exchange::{
     NewAccount, Rights, Secrets, Show, Snapshot, SystemClock,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::{oneshot, OnceCell};
 use zeroize::Zeroizing;
 
 /// Not the service of `auth.rs`: the main window can read that one.
 const SERVICE: &str = "io.openwick.exchange";
 const TRUSTED: &str = "trusted";
-/// Told to the main window when an account was added, changed or removed.
-const CHANGED: &str = "openwick://exchange";
 /// Orders with real money. Off in released versions until the security review is done.
 const LIVE_ORDERS: bool = cfg!(feature = "live-orders");
 
@@ -57,30 +55,19 @@ impl Secrets for Keychain {
     }
 }
 
-/// What the trusted window shows.
+/// The question in the trusted window.
 #[derive(Clone, Serialize)]
-#[serde(tag = "page", rename_all = "lowercase")]
-enum Page {
-    /// `account`: its key is replaced.
-    Connect {
-        exchange: Option<String>,
-        account: Option<String>,
-    },
-    Account {
-        account: String,
-    },
-    Confirm {
-        id: String,
-        account: Box<Account>,
-        exchange: &'static str,
-        show: Box<Show>,
-    },
+pub struct Confirm {
+    id: String,
+    account: Account,
+    exchange: &'static str,
+    show: Show,
 }
 
 #[derive(Default)]
 pub struct Exchange {
     desk: OnceCell<Desk>,
-    page: Mutex<Option<Page>>,
+    page: Mutex<Option<Confirm>>,
     answer: Mutex<Option<(String, oneshot::Sender<bool>)>>,
     /// Counts the windows, so that the end of an old one does not answer for a new one.
     window: AtomicU64,
@@ -101,10 +88,10 @@ impl Exchange {
             })
             .await
     }
-    fn page(&self) -> Option<Page> {
+    fn page(&self) -> Option<Confirm> {
         self.page.lock().ok().and_then(|p| p.clone())
     }
-    fn show(&self, p: Option<Page>) {
+    fn show(&self, p: Option<Confirm>) {
         if let Ok(mut now) = self.page.lock() {
             *now = p;
         }
@@ -124,29 +111,16 @@ impl Exchange {
     }
 }
 
-/// Opens the trusted window with a page. Never over an open question.
-fn open(app: &AppHandle, page: Page) -> Result<(), String> {
+/// Opens the trusted window with a question. Never over an open one.
+fn open(app: &AppHandle, page: Confirm) -> Result<(), String> {
     let b = app.state::<Exchange>();
-    if matches!(b.page(), Some(Page::Confirm { .. })) {
+    if b.page().is_some() || app.get_webview_window(TRUSTED).is_some() {
         return Err("Answer the open question first.".into());
-    }
-    let (title, height) = match &page {
-        Page::Connect { .. } => ("Connect exchange", 640.0),
-        Page::Account { .. } => ("Exchange account", 560.0),
-        Page::Confirm { .. } => ("Confirm order", 460.0),
-    };
-    if let Some(w) = app.get_webview_window(TRUSTED) {
-        // It asks for its page again when it loads.
-        b.show(Some(page));
-        let _ = w.set_title(title);
-        let _ = w.eval("location.reload()");
-        let _ = w.unminimize();
-        return w.set_focus().map_err(|e| e.to_string());
     }
     b.show(Some(page));
     let win = WebviewWindowBuilder::new(app, TRUSTED, WebviewUrl::App("trusted.html".into()))
-        .title(title)
-        .inner_size(440.0, height)
+        .title("Confirm")
+        .inner_size(440.0, 460.0)
         .min_inner_size(380.0, 380.0)
         .center()
         .on_navigation(|url| url.path() == "/trusted.html");
@@ -207,24 +181,85 @@ pub async fn exchange_overview(app: AppHandle, b: State<'_, Exchange>) -> Result
     overview(&app, &b).await
 }
 
-/// Opens the trusted window: a new account (`exchange`), or an account that is there (`account`).
+#[derive(Deserialize)]
+pub struct Entered {
+    exchange: String,
+    env: Env,
+    name: String,
+    key: Zeroizing<String>,
+    secret: Zeroizing<String>,
+    passphrase: Zeroizing<String>,
+    /// The account whose key is replaced.
+    account: Option<String>,
+}
+
+/// Takes a key, tries it and keeps it in the keychain. It is never given back.
 #[tauri::command]
-pub async fn exchange_open(
+pub async fn exchange_connect(
     app: AppHandle,
     b: State<'_, Exchange>,
-    exchange: Option<String>,
-    account: Option<String>,
+    entered: Entered,
+) -> Result<Option<Account>, String> {
+    let desk = b.desk(&app).await?;
+    if let Some(id) = &entered.account {
+        let a = desk.account(id).await?;
+        if a.env == Env::Live && a.trading {
+            let show = Show::question("Use another key for this account");
+            if !ask(&app, &b, &a, exchange_name(&a), &show).await? {
+                return Ok(None);
+            }
+        }
+    }
+    desk.connect(NewAccount {
+        exchange: entered.exchange,
+        env: entered.env,
+        name: entered.name,
+        keys: Keys::new(&entered.key, &entered.secret, &entered.passphrase),
+        replace: entered.account,
+    })
+    .await
+    .map(Some)
+}
+
+fn exchange_name(a: &Account) -> &'static str {
+    adapters::by_id(&a.exchange).map_or("", |x| x.info().name)
+}
+
+/// Name, limit, trading and when to ask. `None`: it would make a real account less careful, and the user said no.
+#[tauri::command]
+pub async fn exchange_save(
+    app: AppHandle,
+    b: State<'_, Exchange>,
+    account: Account,
+) -> Result<Option<Account>, String> {
+    let desk = b.desk(&app).await?;
+    let old = desk.check(&account).await?;
+    if let Some(show) = old.loosened(&account) {
+        if !ask(&app, &b, &old, exchange_name(&old), &show).await? {
+            return Ok(None);
+        }
+    }
+    desk.save(account).await.map(Some)
+}
+
+#[tauri::command]
+pub async fn exchange_remove(
+    app: AppHandle,
+    b: State<'_, Exchange>,
+    account: String,
 ) -> Result<(), String> {
-    let page = match account {
-        Some(id) => Page::Account {
-            account: b.desk(&app).await?.account(&id).await?.id,
-        },
-        None => Page::Connect {
-            exchange,
-            account: None,
-        },
-    };
-    open(&app, page)
+    b.desk(&app).await?.remove(&account).await
+}
+
+/// What the key may do, read again.
+#[tauri::command]
+pub async fn exchange_rights(
+    app: AppHandle,
+    b: State<'_, Exchange>,
+    account: String,
+) -> Result<Rights, String> {
+    let (_, c) = b.desk(&app).await?.get(&account).await?;
+    c.rights().await
 }
 
 #[derive(Serialize)]
@@ -325,11 +360,11 @@ async fn ask(
     let id = openwick_exchange::sign::random_id()?;
     open(
         app,
-        Page::Confirm {
+        Confirm {
             id: id.clone(),
-            account: Box::new(a.clone()),
+            account: a.clone(),
             exchange,
-            show: Box::new(show.clone()),
+            show: show.clone(),
         },
     )?;
     let (tx, rx) = oneshot::channel();
@@ -363,89 +398,9 @@ async fn close(app: &AppHandle, b: &Exchange) {
 
 // ------------------------------------------------------------------ trusted window
 
-#[derive(Serialize)]
-pub struct TrustedState {
-    page: Option<Page>,
-    #[serde(flatten)]
-    overview: Overview,
-}
-
 #[tauri::command]
-pub async fn trusted_state(app: AppHandle, b: State<'_, Exchange>) -> Result<TrustedState, String> {
-    Ok(TrustedState {
-        page: b.page(),
-        overview: overview(&app, &b).await?,
-    })
-}
-
-#[derive(Deserialize)]
-pub struct Entered {
-    exchange: String,
-    env: Env,
-    name: String,
-    key: Zeroizing<String>,
-    secret: Zeroizing<String>,
-    passphrase: Zeroizing<String>,
-    /// The account whose key is replaced.
-    account: Option<String>,
-}
-
-#[tauri::command]
-pub async fn trusted_connect(
-    app: AppHandle,
-    b: State<'_, Exchange>,
-    entered: Entered,
-) -> Result<Account, String> {
-    let a = b
-        .desk(&app)
-        .await?
-        .connect(NewAccount {
-            exchange: entered.exchange,
-            env: entered.env,
-            name: entered.name,
-            keys: Keys::new(&entered.key, &entered.secret, &entered.passphrase),
-            replace: entered.account,
-        })
-        .await?;
-    b.show(Some(Page::Account {
-        account: a.id.clone(),
-    }));
-    let _ = app.emit_to("main", CHANGED, &a.id);
-    Ok(a)
-}
-
-#[tauri::command]
-pub async fn trusted_save(
-    app: AppHandle,
-    b: State<'_, Exchange>,
-    account: Account,
-) -> Result<Account, String> {
-    let a = b.desk(&app).await?.save(account).await?;
-    let _ = app.emit_to("main", CHANGED, &a.id);
-    Ok(a)
-}
-
-#[tauri::command]
-pub async fn trusted_remove(
-    app: AppHandle,
-    b: State<'_, Exchange>,
-    account: String,
-) -> Result<(), String> {
-    b.desk(&app).await?.remove(&account).await?;
-    let _ = app.emit_to("main", CHANGED, "");
-    close(&app, &b).await;
-    Ok(())
-}
-
-/// What the key may do, read again.
-#[tauri::command]
-pub async fn trusted_rights(
-    app: AppHandle,
-    b: State<'_, Exchange>,
-    account: String,
-) -> Result<Rights, String> {
-    let (_, c) = b.desk(&app).await?.get(&account).await?;
-    c.rights().await
+pub fn trusted_state(b: State<'_, Exchange>) -> Option<Confirm> {
+    b.page()
 }
 
 #[tauri::command]

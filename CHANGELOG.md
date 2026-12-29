@@ -23,7 +23,7 @@ All notable changes to Openwick are documented here. The format follows
     the ×. Profit and loss are live. Escape stops a drag.
   - Close a part of a position, reverse it, or change the price and size of an order in the table.
 - Exchange accounts in the desktop app: Binance, Binance Futures, Bitget, Bitunix, Bybit, Kraken and Kraken Futures. The
-  same ticket, table and chart lines as paper trading, including grids. Keys are entered in a window of their own and
+  same ticket, table and chart lines as paper trading, including grids. Keys are entered in the app and
   stay in the keychain of your computer. Orders work with the demo accounts of Binance, Binance Futures, Bitget and
   Bybit; real accounts are view only for now. Built from the official documentation and not tried with accounts yet. See
   [docs/EXCHANGES.md](docs/EXCHANGES.md).

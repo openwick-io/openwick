@@ -102,6 +102,7 @@ import {
 } from './state/layouts';
 import { MAX_CELLS, sameTree } from './state/layoutTree';
 import { timeSync } from './state/timeSync';
+import { ExchangeDialog } from './components/trade/ExchangeDialog';
 import { OrderTicket } from './components/trade/OrderTicket';
 import { TradePanel } from './components/trade/TradePanel';
 import { useTrading } from './trade/useTrading';
@@ -1419,6 +1420,7 @@ export function App() {
           />
         </Suspense>
       )}
+      <ExchangeDialog x={trading.exchange} symbol={ws.symbol} />
       <Toasts toasts={toasts} onDismiss={dismiss} />
       <TooltipLayer />
     </div>
