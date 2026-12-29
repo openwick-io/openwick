@@ -155,6 +155,7 @@ test.describe('custom layouts', () => {
   test('with a synced time range charts follow the one that is moved, and a new one joins', async ({
     page,
   }) => {
+    test.slow(); // the longest test here: over a minute on a busy machine
     await openApp(page);
     await tool(page, 1, 'split-right');
     await page.getByTestId('layout-button').click();

@@ -126,8 +126,9 @@ The Studio is desktop only. Nothing else is left out on a phone.
   new bars (never per tick), at most the newest 5000 bars. Added scripts are stored in the workspace with their
   own source, so they run offline after a reload.
 
-The Tauri CSP stays strict (no `wasm-unsafe-eval`): desktop uses the native engine; only `connect-src` allows
-`https://cdn.jsdelivr.net` for the live catalogue.
+The Tauri CSP allows WebAssembly (`wasm-unsafe-eval`) for the order calculator in `crates/trade`, but no text as code.
+Scripts use the native engine on the desktop. `connect-src` lists the exchanges and `https://cdn.jsdelivr.net` for the
+live catalogue.
 
 ## Studio (local strategy lab)
 

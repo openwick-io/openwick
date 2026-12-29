@@ -17,7 +17,7 @@ Charts, scripts, backtests and a marketplace, in your browser, on your desktop a
 
 > **Status: early and moving fast.** Expect rough edges and breaking changes between versions.
 
-Openwick draws its own candlestick chart on Canvas2D, streams live Binance data, and lets you write indicators and
+Openwick draws its own candlestick chart on Canvas2D, streams live data of the big crypto exchanges, and lets you write indicators and
 strategies in a small Python-like language that runs in a sandbox on your own device. Free scripts from the community
 library and the [openwick.io](https://openwick.io) marketplace are one click away, and nothing you do leaves your
 machine unless you choose to sign in.
@@ -56,10 +56,13 @@ Everything else is in the [guide for AI agents](docs/MCP.md).
 
 - **Own chart engine.** No chart library: smooth pan and zoom, crosshair, panes, several chart types, crisp on HiDPI,
   light and dark themes, plus installable [custom themes](docs/THEMES.md).
-- **Live market data.** Binance REST history and WebSocket updates, every timeframe from 1s to 1M, a watchlist with
-  live prices and PNG snapshots. A labelled demo dataset works offline.
+- **Live market data.** Binance, Bitget, Bybit, Coinbase and Kraken, spot and perpetual futures, plus Bitunix in the
+  desktop app. One search over all of them, a watchlist with live prices and PNG snapshots. A labelled demo dataset works offline.
 - **About 85 drawing tools** in 13 groups: lines, channels, pitchforks, the full Fibonacci family, Gann, harmonic and
   chart patterns, Elliott waves, positions, anchored VWAP, volume profile and more. Magnet, lock, hide, undo and redo.
+- **Trading.** Paper trading with spot and futures, all common order types and grid orders, right on the chart. The
+  desktop app also connects to [exchange accounts](docs/EXCHANGES.md): demo accounts can trade, real ones are view only
+  for now.
 - **Your own layouts.** Up to 8 charts: split, resize, move and save them, with synced time, symbol and crosshair.
 - **Indicators.** SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV and volume, in the chart or
   in their own panes.
@@ -71,6 +74,8 @@ Everything else is in the [guide for AI agents](docs/MCP.md).
 - **Private by default.** Your workspace is stored locally. An account is only needed for what you buy.
 
 ## Screenshots
+
+![Paper trading: a position and a grid on the chart, the order panel on the right](docs/img/trading.png)
 
 | Marketplace                                                    | Studio                                     |
 | -------------------------------------------------------------- | ------------------------------------------ |
