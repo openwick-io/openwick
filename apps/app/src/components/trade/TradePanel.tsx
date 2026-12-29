@@ -128,7 +128,7 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
           : `${signed(pl)} ${ins.quote} (${signed((pl / (h.margin || h.cost)) * 100)}%)`}
       </td>
       <td className="num">
-        {t.can.guard ? (
+        {t.can.guard && !t.locked ? (
           <Editable
             text={
               tp || sl ? (
@@ -150,11 +150,11 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
             save={([a, b]) => t.protect(h.key, a || null, b || null)}
           />
         ) : (
-          '—'
+          [tp, sl].map((v) => (v ? priceText(v, h.instrument) : '—')).join(' / ')
         )}
       </td>
       <td className="tp-act">
-        <span className="tp-buttons">
+        <span className="tp-buttons" hidden={t.locked}>
           {more && (
             <>
               {[25, 50, 75].map((n) => (
@@ -226,7 +226,7 @@ function OrderRow({ o, t, onSymbol }: { o: Order; t: Trading; onSymbol(id: strin
         {marks.length > 0 && <span className="muted"> {marks.join(', ')}</span>}
       </td>
       <td className="num">
-        {o.role === 'entry' && !o.fixed ? (
+        {o.role === 'entry' && !o.fixed && !t.locked ? (
           <Editable
             text={
               Number(o.filled) > 0
@@ -243,7 +243,7 @@ function OrderRow({ o, t, onSymbol }: { o: Order; t: Trading; onSymbol(id: strin
         )}
       </td>
       <td className="num">
-        {o.fixed ? (
+        {o.fixed || t.locked ? (
           priceText(now || 0, ins)
         ) : (
           <Editable
@@ -267,6 +267,7 @@ function OrderRow({ o, t, onSymbol }: { o: Order; t: Trading; onSymbol(id: strin
         <button
           type="button"
           className="icon-btn"
+          hidden={t.locked}
           aria-label="Cancel order"
           data-testid={`cancel-${o.id}`}
           onClick={(e) => {
@@ -326,6 +327,7 @@ function GridRows(p: {
           <button
             type="button"
             className="btn small"
+            hidden={t.locked}
             data-testid={`grid-cancel-${id}`}
             onClick={(e) => {
               e.stopPropagation();
@@ -488,7 +490,7 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
           {margin > 0 && stat('Margin', amount(margin, 2), 'margin')}
           {stat('Open P/L', signed(open), 'pl', tone(open))}
         </dl>
-        {tab === 'orders' && account.open.length > 1 && (
+        {tab === 'orders' && account.open.length > 1 && !t.locked && (
           <button type="button" className="btn small" onClick={t.cancelAll}>
             Cancel all
           </button>

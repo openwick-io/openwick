@@ -22,6 +22,11 @@ All notable changes to Openwick are documented here. The format follows
   - On the chart: drag orders to another price, pull take profit and stop loss out of a position, close or cancel with
     the ×. Profit and loss are live. Escape stops a drag.
   - Close a part of a position, reverse it, or change the price and size of an order in the table.
+- Broker accounts in the desktop app: Binance, Binance Futures, Bitget, Bitunix, Bybit, Kraken and Kraken Futures. The
+  same ticket, table and chart lines as paper trading, including grids. Keys are entered in a window of their own and
+  stay in the keychain of your computer. Orders work with the demo accounts of Binance, Binance Futures, Bitget and
+  Bybit; real accounts are view only for now. Built from the official documentation and not tried with accounts yet. See
+  [docs/BROKERS.md](docs/BROKERS.md).
 - Build your own chart layout: split any chart to the right or below, drag the dividers to resize, drag a chart next to
   another one or onto it to swap, and close the ones you do not need. Up to 8 charts, saved with your layouts. Agents can
   add and close charts through `set_chart`.

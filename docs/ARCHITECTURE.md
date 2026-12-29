@@ -14,6 +14,7 @@ apps/app              React 19 + Vite UI; thin wrapper around the chart
 apps/app/src-tauri    Tauri 2 shell crate (commands, config, capabilities)
 crates/core           Rust: Candle/Interval types, Binance klines client, CoreError
 crates/trade          Rust: order rules, sizes and the paper account (no network, no files, exact decimals)
+crates/broker         Rust: broker accounts, one adapter per broker (docs/BROKERS.md)
 crates/trade-wasm     The same as WebAssembly for the app, built by scripts/ensure-trade-wasm.mjs
 crates/mcp            Rust: MCP server for AI agents (`openwick mcp`), its connection to the app, backtest tools
 openwick-engine/       Script engine (git submodule): Starlark language, sandbox, backtester, wasm bindings (own Cargo workspace)

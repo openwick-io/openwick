@@ -223,10 +223,10 @@
   color: var(--down);
 }
 .trade .log th {
-  padding-inline: 8px;
+  padding-inline: 6px;
 }
 .trade .log td {
-  padding: 4px 8px;
+  padding: 4px 6px;
 }
 .trade .log :is(th, td):first-child {
   padding-left: 12px;
@@ -356,6 +356,9 @@ body:has(.app-phone .ticket) .toasts {
 }
 
 /* ---------------------------------------------------------------- account */
+.trade [hidden] {
+  display: none;
+}
 .acc {
   position: relative;
   flex: none;

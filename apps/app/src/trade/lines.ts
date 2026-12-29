@@ -158,6 +158,19 @@ export function protectLine(
   };
 }
 
+/** For an account that may only be looked at: nothing to pull or press. */
+export const lookOnly = (all: Record<string, TradeLine[]>): Record<string, TradeLine[]> =>
+  Object.fromEntries(
+    Object.entries(all).map(([id, lines]) => [
+      id,
+      lines.map((l) => ({
+        ...l,
+        draggable: false,
+        chips: l.chips.filter((x) => !x.action && !x.drag),
+      })),
+    ]),
+  );
+
 /** Everything that is open, by market. */
 export function tradeLines(
   a: Account,
