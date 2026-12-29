@@ -1,3 +1,4 @@
+import { AgentSettings } from './AgentSettings';
 import { useState } from 'react';
 import {
   SOURCES,
@@ -254,6 +255,7 @@ const SETTINGS_SECTIONS = [
   'Appearance',
   'Chart',
   'Alerts',
+  'AI agents',
   'Account',
   'Advanced',
   'About',
@@ -271,6 +273,7 @@ export function SettingsDialog(p: {
   onPlatformUrl(url: string): boolean;
   onOpenAuth(): void;
   focusMarket: boolean;
+  focusAgents: boolean;
   libraryUrl: string;
   libraryUrlLocked: boolean;
   onLibraryUrl(url: string): void;
@@ -279,7 +282,9 @@ export function SettingsDialog(p: {
   onDisconnect(): void;
   onClose(): void;
 }) {
-  const [section, setSection] = useState<SettingsSection>(p.focusMarket ? 'Account' : 'Appearance');
+  const [section, setSection] = useState<SettingsSection>(
+    p.focusMarket ? 'Account' : p.focusAgents ? 'AI agents' : 'Appearance',
+  );
   const [platform, setPlatform] = useState(p.platformUrl);
   const [platformError, setPlatformError] = useState(false);
   const [libUrl, setLibUrl] = useState(p.libraryUrl);
@@ -313,6 +318,11 @@ export function SettingsDialog(p: {
             <section>
               <BackgroundAlerts />
               <AlertsCloudCard />
+            </section>
+          )}
+          {section === 'AI agents' && (
+            <section>
+              <AgentSettings />
             </section>
           )}
           {section === 'Account' && (

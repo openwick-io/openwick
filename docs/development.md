@@ -51,6 +51,7 @@ data and the live Marketplace).
 | `packages/studio`     | Studio workspace shared with openwick.io                       |
 | `apps/app`            | React + Vite UI, runs in the browser and inside Tauri          |
 | `apps/app/src-tauri`  | Tauri 2 shell crate                                            |
+| `crates/mcp`          | Rust: MCP server for AI agents, see [MCP.md](MCP.md)           |
 | `crates/core`         | Rust: candle types, Binance klines client                      |
 | `openwick-engine/`    | Script engine: Starlark, sandbox, backtester (Rust, wasm)      |
 | `vendor/`             | Submodule: openwick-library (community scripts)                |

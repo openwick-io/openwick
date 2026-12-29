@@ -37,6 +37,7 @@ export type {
 } from './types';
 export {
   anchorCount,
+  newDrawingId,
   toolDef,
   toolGroups,
   TOOLS,

@@ -13,14 +13,15 @@ packages/chart        TypeScript chart engine (no React, no app code)
 apps/app              React 19 + Vite UI; thin wrapper around the chart
 apps/app/src-tauri    Tauri 2 shell crate (commands, config, capabilities)
 crates/core           Rust: Candle/Interval types, Binance klines client, CoreError
+crates/mcp            Rust: MCP server for AI agents (`openwick mcp`), its connection to the app, backtest tools
 openwick-engine/       Script engine (git submodule): Starlark language, sandbox, backtester, wasm bindings (own Cargo workspace)
 e2e/                  Playwright tests and helpers for the agent loop (docs/agents)
 ```
 
-Two workspaces sit side by side: **pnpm** (`apps/*`, `packages/*`) and **Cargo** (`crates/core`,
+Two workspaces sit side by side: **pnpm** (`apps/*`, `packages/*`) and **Cargo** (`crates/core`, `crates/mcp`,
 `apps/app/src-tauri`). `src-tauri` lives under `apps/app` because that is where the Tauri CLI
 expects it relative to the frontend, so `pnpm tauri ...` works from the app directory. The Cargo
-workspace sets `default-members = ["crates/core"]`, so plain `cargo test` / `cargo clippy` do not
+workspace sets `default-members = ["crates/core", "crates/mcp"]`, so plain `cargo test` / `cargo clippy` do not
 need the Linux webkit2gtk libraries; the shell is checked explicitly with `-p openwick-app`.
 
 ## packages/chart

@@ -1,0 +1,1343 @@
+[
+  {
+    "name": "get_workspace",
+    "title": "Read the workspace",
+    "description": "What the user sees now: layout, focused chart (symbol, timeframe, last price, visible time range), indicators and scripts on it with their ids, settings and latest values, number of drawings and alerts, watchlist, replay state. Call this first.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "search_symbols",
+    "title": "Search markets",
+    "description": "Find markets by name or symbol. Binance is a short list here, but every Binance spot pair works by its symbol even if it is not listed.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Part of a symbol or name, for example eth",
+          "maxLength": 40
+        },
+        "source": {
+          "type": "string",
+          "description": "Only this source",
+          "enum": ["binance", "bybit", "coinbase", "kraken", "csv"]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["query"]
+    }
+  },
+  {
+    "name": "get_candles",
+    "title": "Read candles",
+    "description": "Price history as rows [time, open, high, low, close, volume], oldest first, time in Unix ms UTC. The last row can be a bar that is still open.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+        },
+        "timeframe": {
+          "type": "string",
+          "description": "Bar size. Default: the focused chart's.",
+          "enum": [
+            "1s",
+            "1m",
+            "3m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "2h",
+            "4h",
+            "6h",
+            "8h",
+            "12h",
+            "1d",
+            "3d",
+            "1w",
+            "1M"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Number of bars, default 100",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "before": {
+          "type": "integer",
+          "description": "Only bars that open before this time (Unix ms), for older history"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_indicators",
+    "title": "List built-in indicators",
+    "description": "The built-in indicators with their settings, ranges and outputs.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_indicator_values",
+    "title": "Calculate an indicator",
+    "description": "Values of a built-in indicator for any market without changing the chart. Rows are [time, one value per output].",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "indicator": {
+          "type": "string",
+          "description": "Indicator id from list_indicators, for example rsi"
+        },
+        "params": {
+          "type": "object",
+          "description": "Settings, for example {\"length\": 14}"
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+        },
+        "timeframe": {
+          "type": "string",
+          "description": "Bar size. Default: the focused chart's.",
+          "enum": [
+            "1s",
+            "1m",
+            "3m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "2h",
+            "4h",
+            "6h",
+            "8h",
+            "12h",
+            "1d",
+            "3d",
+            "1w",
+            "1M"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Number of rows, default 50",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "additionalProperties": false,
+      "required": ["indicator"]
+    }
+  },
+  {
+    "name": "screenshot",
+    "title": "Take a chart screenshot",
+    "description": "A picture of the focused chart exactly as the user sees it, with indicators and drawings. Use it to check your own drawings.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "set_chart",
+    "title": "Change the chart",
+    "description": "Change market, timeframe, chart type, price scale, visible time range or the layout. Everything applies to the focused chart; use focus to move to another one. Waits until the data is loaded.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+        },
+        "timeframe": {
+          "type": "string",
+          "description": "Bar size. Default: the focused chart's.",
+          "enum": [
+            "1s",
+            "1m",
+            "3m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "2h",
+            "4h",
+            "6h",
+            "8h",
+            "12h",
+            "1d",
+            "3d",
+            "1w",
+            "1M"
+          ]
+        },
+        "chart_type": {
+          "type": "string",
+          "description": "How prices are drawn",
+          "enum": ["candles", "hollow", "bars", "line", "area", "heikin-ashi"]
+        },
+        "scale": {
+          "type": "string",
+          "description": "Price scale",
+          "enum": ["linear", "log", "percent"]
+        },
+        "layout": {
+          "type": "string",
+          "description": "1 = one chart, 2v = two side by side, 2h = two stacked, 3 = three, 4 = two by two",
+          "enum": ["1", "2v", "2h", "3", "4"]
+        },
+        "focus": {
+          "type": "integer",
+          "description": "Chart to work on, counted from 1",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "from": {
+          "type": "integer",
+          "description": "Start of the visible range (Unix ms), needs to"
+        },
+        "to": {
+          "type": "integer",
+          "description": "End of the visible range (Unix ms), needs from"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "add_indicator",
+    "title": "Add an indicator",
+    "description": "Add a built-in indicator to the focused chart. Returns its id.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "indicator": {
+          "type": "string",
+          "description": "Indicator id from list_indicators"
+        },
+        "params": {
+          "type": "object",
+          "description": "Settings; missing ones use the default"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["indicator"]
+    }
+  },
+  {
+    "name": "update_study",
+    "title": "Change an indicator or script",
+    "description": "Change settings or visibility of an indicator or script that is on the chart.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id from get_workspace"
+        },
+        "params": {
+          "type": "object",
+          "description": "Settings to change"
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "Show or hide it"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["id"]
+    }
+  },
+  {
+    "name": "remove_study",
+    "title": "Remove an indicator or script",
+    "description": "Take an indicator or script off the focused chart. The script itself stays saved. The user can undo it.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id from get_workspace"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["id"]
+    }
+  },
+  {
+    "name": "list_drawing_tools",
+    "title": "List drawing tools",
+    "description": "All drawing tools with the number of points each one needs: trend lines, channels, Fibonacci, Gann, patterns, Elliott waves, shapes, positions and more.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "type": "string",
+          "description": "Only this group, for example lines, fib or patterns"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_drawings",
+    "title": "List drawings",
+    "description": "The drawings on the focused chart with ids, points and style.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "add_drawings",
+    "title": "Draw on the chart",
+    "description": "Add up to 50 drawings to the focused chart in one step. The user can undo them in one step too.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "drawings": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "description": "The drawings",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "points"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "description": "Tool type from list_drawing_tools, for example trend, hline, rect, fib or text"
+              },
+              "points": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 200,
+                "description": "Points in the order the tool expects",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["time", "price"],
+                  "properties": {
+                    "time": {
+                      "type": "number",
+                      "description": "Unix ms"
+                    },
+                    "price": {
+                      "type": "number",
+                      "description": "Price"
+                    }
+                  }
+                }
+              },
+              "text": {
+                "type": "string",
+                "description": "Text for text tools",
+                "maxLength": 200
+              },
+              "color": {
+                "type": "string",
+                "description": "Colour like #4f8cff",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              "width": {
+                "type": "number",
+                "description": "Line width in pixels",
+                "minimum": 0.5,
+                "maximum": 8
+              },
+              "dash": {
+                "type": "string",
+                "description": "Line style",
+                "enum": ["solid", "dashed", "dotted"]
+              },
+              "extend_left": {
+                "type": "boolean",
+                "description": "Continue the line to the left"
+              },
+              "extend_right": {
+                "type": "boolean",
+                "description": "Continue the line to the right"
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": ["drawings"]
+    }
+  },
+  {
+    "name": "update_drawing",
+    "title": "Change a drawing",
+    "description": "Move or restyle one drawing.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id from list_drawings"
+        },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "description": "New points, same number as before",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["time", "price"],
+            "properties": {
+              "time": {
+                "type": "number",
+                "description": "Unix ms"
+              },
+              "price": {
+                "type": "number",
+                "description": "Price"
+              }
+            }
+          }
+        },
+        "text": {
+          "type": "string",
+          "description": "New text",
+          "maxLength": 200
+        },
+        "color": {
+          "type": "string",
+          "description": "Colour like #4f8cff",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "width": {
+          "type": "number",
+          "description": "Line width in pixels",
+          "minimum": 0.5,
+          "maximum": 8
+        },
+        "dash": {
+          "type": "string",
+          "description": "Line style",
+          "enum": ["solid", "dashed", "dotted"]
+        },
+        "extend_left": {
+          "type": "boolean",
+          "description": "Continue the line to the left"
+        },
+        "extend_right": {
+          "type": "boolean",
+          "description": "Continue the line to the right"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["id"]
+    }
+  },
+  {
+    "name": "remove_drawings",
+    "title": "Remove drawings",
+    "description": "Remove drawings by id. The user can undo it.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "type": "string"
+          },
+          "description": "Ids from list_drawings"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["ids"]
+    }
+  },
+  {
+    "name": "list_alerts",
+    "title": "List alerts",
+    "description": "All alerts with status, and the last times they fired.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "create_alert",
+    "title": "Create an alert",
+    "description": "Create an alert. It is checked on the user's computer while Openwick runs, and shows a notification. It never places an order.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "condition": {
+          "type": "object",
+          "description": "What to watch, one of:\n{\"kind\":\"cross\",\"level\":70000,\"dir\":\"up\"} price crosses a level (dir: up, down, either)\n{\"kind\":\"range\",\"low\":60000,\"high\":65000,\"mode\":\"enter\"} price enters or exits a range\n{\"kind\":\"pctmove\",\"pct\":3,\"minutes\":60,\"dir\":\"either\"} price moves by percent within minutes\n{\"kind\":\"drawing\",\"drawing_id\":\"<id>\",\"dir\":\"either\"} price crosses a line you or the user drew on the focused chart\n{\"kind\":\"indicator\",\"indicator\":\"rsi\",\"params\":{\"length\":14},\"output\":\"rsi\",\"op\":\"below\",\"level\":30} an indicator value on a closed bar (output keys: list_indicators)\n{\"kind\":\"ma-cross\",\"ma\":\"ema\",\"fast\":9,\"slow\":21,\"dir\":\"up\"} two moving averages cross",
+          "required": ["kind"]
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+        },
+        "timeframe": {
+          "type": "string",
+          "description": "Bar size. Default: the focused chart's.",
+          "enum": [
+            "1s",
+            "1m",
+            "3m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "2h",
+            "4h",
+            "6h",
+            "8h",
+            "12h",
+            "1d",
+            "3d",
+            "1w",
+            "1M"
+          ]
+        },
+        "frequency": {
+          "type": "string",
+          "description": "once (default): off after it fires; every: each time; bar-close: only on closed bars",
+          "enum": ["once", "every", "bar-close"]
+        },
+        "message": {
+          "type": "string",
+          "description": "Text shown when it fires",
+          "maxLength": 200
+        },
+        "expires_at": {
+          "type": "integer",
+          "description": "Unix ms; default never"
+        },
+        "sound": {
+          "type": "boolean",
+          "description": "Play a sound, default true"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["condition"]
+    }
+  },
+  {
+    "name": "update_alert",
+    "title": "Change an alert",
+    "description": "Pause, resume or edit an alert.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id from list_alerts"
+        },
+        "status": {
+          "type": "string",
+          "description": "Pause or resume",
+          "enum": ["active", "paused"]
+        },
+        "message": {
+          "type": "string",
+          "description": "New text",
+          "maxLength": 200
+        },
+        "frequency": {
+          "type": "string",
+          "description": "How often it fires",
+          "enum": ["once", "every", "bar-close"]
+        },
+        "condition": {
+          "type": "object",
+          "description": "What to watch, one of:\n{\"kind\":\"cross\",\"level\":70000,\"dir\":\"up\"} price crosses a level (dir: up, down, either)\n{\"kind\":\"range\",\"low\":60000,\"high\":65000,\"mode\":\"enter\"} price enters or exits a range\n{\"kind\":\"pctmove\",\"pct\":3,\"minutes\":60,\"dir\":\"either\"} price moves by percent within minutes\n{\"kind\":\"drawing\",\"drawing_id\":\"<id>\",\"dir\":\"either\"} price crosses a line you or the user drew on the focused chart\n{\"kind\":\"indicator\",\"indicator\":\"rsi\",\"params\":{\"length\":14},\"output\":\"rsi\",\"op\":\"below\",\"level\":30} an indicator value on a closed bar (output keys: list_indicators)\n{\"kind\":\"ma-cross\",\"ma\":\"ema\",\"fast\":9,\"slow\":21,\"dir\":\"up\"} two moving averages cross",
+          "required": ["kind"]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["id"]
+    }
+  },
+  {
+    "name": "remove_alert",
+    "title": "Delete an alert",
+    "description": "Delete an alert for good. Ask the user first unless you created it.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id from list_alerts"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["id"]
+    }
+  },
+  {
+    "name": "list_scripts",
+    "title": "List scripts",
+    "description": "Scripts the user wrote (my:), and installed ones from the library or the marketplace (lib:), without their source.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_script",
+    "title": "Read a script",
+    "description": "Source code of one script.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id from list_scripts, for example my:abc"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["id"]
+    }
+  },
+  {
+    "name": "save_script",
+    "title": "Save a script",
+    "description": "Save a script in My scripts so the user can open it in the editor. Run check_script first. With id it updates a script an agent created earlier; scripts the user wrote are never overwritten, a copy is saved instead.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name",
+          "maxLength": 120
+        },
+        "source": {
+          "type": "string",
+          "description": "Openwick script source",
+          "maxLength": 65536
+        },
+        "id": {
+          "type": "string",
+          "description": "Id of a script to update"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["name", "source"]
+    }
+  },
+  {
+    "name": "add_script",
+    "title": "Put a script on the chart",
+    "description": "Show a saved script on the focused chart: indicator lines, or buy and sell signals for a strategy. If it is already there it is updated.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id from list_scripts or save_script"
+        },
+        "params": {
+          "type": "object",
+          "description": "Settings to change"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["id"]
+    }
+  },
+  {
+    "name": "update_watchlist",
+    "title": "Change the watchlist",
+    "description": "Add or remove markets in the watchlist.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "add": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string"
+          },
+          "description": "Markets to add"
+        },
+        "remove": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string"
+          },
+          "description": "Markets to remove"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "replay",
+    "title": "Replay the market",
+    "description": "Bar replay on the focused chart: start at a past time, step forward, or leave. While it runs, get_workspace and screenshot only show what was known at that time.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "What to do",
+          "enum": ["start", "step", "exit"]
+        },
+        "time": {
+          "type": "integer",
+          "description": "Start time (Unix ms), for start"
+        },
+        "bars": {
+          "type": "integer",
+          "description": "Bars to step, default 1",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "additionalProperties": false,
+      "required": ["action"]
+    }
+  },
+  {
+    "name": "script_reference",
+    "title": "Read the script language",
+    "description": "The Openwick script language: a safe Python-like language for indicators and strategies. Read this before you write a script. Without topic you get the full reference; with example you get a working script.",
+    "where": "server",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "example": {
+          "type": "string",
+          "description": "Name of an example, or list for all names"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "check_script",
+    "title": "Check a script",
+    "description": "Compile a script and run it once on test data. Returns errors with line numbers, its settings, and how many signals and plots it makes. Works without the app.",
+    "where": "server",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Openwick script source. Give either source or script_id.",
+          "maxLength": 65536
+        }
+      },
+      "additionalProperties": false,
+      "required": ["source"]
+    }
+  },
+  {
+    "name": "backtest",
+    "title": "Backtest a strategy",
+    "description": "Test a strategy on real price history with fees and slippage. Returns the metrics, buy and hold for comparison, the costs, and trades. Signals fill at the next bar's open. With out_of_sample_pct the newest part is reported separately; with monte_carlo you get the range of results when the trades come in another order. Past results do not predict future ones: tell the user about costs, warnings and the number of settings tried.",
+    "where": "server",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Openwick script source. Give either source or script_id.",
+          "maxLength": 65536
+        },
+        "script_id": {
+          "type": "string",
+          "description": "Id of a saved script from list_scripts"
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+        },
+        "timeframe": {
+          "type": "string",
+          "description": "Bar size. Default: the focused chart's.",
+          "enum": [
+            "1s",
+            "1m",
+            "3m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "2h",
+            "4h",
+            "6h",
+            "8h",
+            "12h",
+            "1d",
+            "3d",
+            "1w",
+            "1M"
+          ]
+        },
+        "bars": {
+          "type": "integer",
+          "description": "Number of closed bars to test on, counted back from the newest, default 3000",
+          "minimum": 100,
+          "maximum": 20000
+        },
+        "before": {
+          "type": "integer",
+          "description": "Test only on bars before this time (Unix ms)"
+        },
+        "params": {
+          "type": "object",
+          "description": "Values for the script's param() settings, for example {\"fast\": 9}"
+        },
+        "capital": {
+          "type": "number",
+          "description": "Starting capital, default 10000",
+          "exclusiveMinimum": 0
+        },
+        "fee_pct": {
+          "type": "number",
+          "description": "Fee per fill in percent, default 0.1",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "slippage_pct": {
+          "type": "number",
+          "description": "Slippage per fill in percent, default 0.05",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "funding_pct_per_8h": {
+          "type": "number",
+          "description": "Funding for perpetual futures, percent per 8 hours, default none",
+          "minimum": -2,
+          "maximum": 2
+        },
+        "allow_short": {
+          "type": "boolean",
+          "description": "A sell signal also opens a short position, default false"
+        },
+        "leverage": {
+          "type": "number",
+          "description": "Leverage, default 1",
+          "minimum": 1,
+          "maximum": 125
+        },
+        "sizing": {
+          "type": "object",
+          "description": "Position size, default {\"mode\":\"all_in\"}. Others: {\"mode\":\"percent_equity\",\"value\":20}, {\"mode\":\"fixed_notional\",\"value\":1000}, {\"mode\":\"fixed_risk\",\"value\":1} (needs stops)",
+          "required": ["mode"],
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "type": "string",
+              "description": "How the size is set",
+              "enum": ["all_in", "percent_equity", "fixed_notional", "fixed_risk"]
+            },
+            "value": {
+              "type": "number",
+              "description": "Amount for the mode",
+              "minimum": 0
+            }
+          }
+        },
+        "stop_loss_pct": {
+          "type": "number",
+          "description": "Stop loss in percent",
+          "exclusiveMinimum": 0
+        },
+        "take_profit_pct": {
+          "type": "number",
+          "description": "Take profit in percent",
+          "exclusiveMinimum": 0
+        },
+        "trailing_stop_pct": {
+          "type": "number",
+          "description": "Trailing stop in percent",
+          "exclusiveMinimum": 0
+        },
+        "time_stop_bars": {
+          "type": "integer",
+          "description": "Close after this many bars",
+          "minimum": 1
+        },
+        "out_of_sample_pct": {
+          "type": "number",
+          "description": "Newest part of the data to report separately, for example 30",
+          "minimum": 5,
+          "maximum": 80
+        },
+        "monte_carlo": {
+          "type": "boolean",
+          "description": "Add the Monte Carlo ranges"
+        },
+        "trades": {
+          "type": "integer",
+          "description": "Number of trades to return, newest first, default 10",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "trades_offset": {
+          "type": "integer",
+          "description": "Skip this many trades",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "optimize_strategy",
+    "title": "Try many settings",
+    "description": "Try every combination of settings on the older part of the data, then test the best one on the newer part it has not seen. The unseen result is the honest one. Also says how many settings were tried: the more, the likelier the best one is luck, so run luck_check on it.",
+    "where": "server",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Openwick script source. Give either source or script_id.",
+          "maxLength": 65536
+        },
+        "script_id": {
+          "type": "string",
+          "description": "Id of a saved script from list_scripts"
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+        },
+        "timeframe": {
+          "type": "string",
+          "description": "Bar size. Default: the focused chart's.",
+          "enum": [
+            "1s",
+            "1m",
+            "3m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "2h",
+            "4h",
+            "6h",
+            "8h",
+            "12h",
+            "1d",
+            "3d",
+            "1w",
+            "1M"
+          ]
+        },
+        "bars": {
+          "type": "integer",
+          "description": "Number of closed bars to test on, counted back from the newest, default 3000",
+          "minimum": 100,
+          "maximum": 20000
+        },
+        "before": {
+          "type": "integer",
+          "description": "Test only on bars before this time (Unix ms)"
+        },
+        "params": {
+          "type": "object",
+          "description": "Values for the script's param() settings, for example {\"fast\": 9}"
+        },
+        "capital": {
+          "type": "number",
+          "description": "Starting capital, default 10000",
+          "exclusiveMinimum": 0
+        },
+        "fee_pct": {
+          "type": "number",
+          "description": "Fee per fill in percent, default 0.1",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "slippage_pct": {
+          "type": "number",
+          "description": "Slippage per fill in percent, default 0.05",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "funding_pct_per_8h": {
+          "type": "number",
+          "description": "Funding for perpetual futures, percent per 8 hours, default none",
+          "minimum": -2,
+          "maximum": 2
+        },
+        "allow_short": {
+          "type": "boolean",
+          "description": "A sell signal also opens a short position, default false"
+        },
+        "leverage": {
+          "type": "number",
+          "description": "Leverage, default 1",
+          "minimum": 1,
+          "maximum": 125
+        },
+        "sizing": {
+          "type": "object",
+          "description": "Position size, default {\"mode\":\"all_in\"}. Others: {\"mode\":\"percent_equity\",\"value\":20}, {\"mode\":\"fixed_notional\",\"value\":1000}, {\"mode\":\"fixed_risk\",\"value\":1} (needs stops)",
+          "required": ["mode"],
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "type": "string",
+              "description": "How the size is set",
+              "enum": ["all_in", "percent_equity", "fixed_notional", "fixed_risk"]
+            },
+            "value": {
+              "type": "number",
+              "description": "Amount for the mode",
+              "minimum": 0
+            }
+          }
+        },
+        "stop_loss_pct": {
+          "type": "number",
+          "description": "Stop loss in percent",
+          "exclusiveMinimum": 0
+        },
+        "take_profit_pct": {
+          "type": "number",
+          "description": "Take profit in percent",
+          "exclusiveMinimum": 0
+        },
+        "trailing_stop_pct": {
+          "type": "number",
+          "description": "Trailing stop in percent",
+          "exclusiveMinimum": 0
+        },
+        "time_stop_bars": {
+          "type": "integer",
+          "description": "Close after this many bars",
+          "minimum": 1
+        },
+        "ranges": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "description": "Settings to try, for example [{\"name\":\"fast\",\"from\":5,\"to\":20,\"step\":5}]",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "from", "to", "step"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Name of a param() in the script"
+              },
+              "from": {
+                "type": "number",
+                "description": "First value"
+              },
+              "to": {
+                "type": "number",
+                "description": "Last value"
+              },
+              "step": {
+                "type": "number",
+                "description": "Step",
+                "exclusiveMinimum": 0
+              }
+            }
+          }
+        },
+        "objective": {
+          "type": "string",
+          "description": "What counts as better, default net_return",
+          "enum": ["net_return", "sharpe", "calmar", "profit_factor"]
+        },
+        "unseen_pct": {
+          "type": "number",
+          "description": "Newest part kept unseen, default 30",
+          "minimum": 10,
+          "maximum": 60
+        }
+      },
+      "additionalProperties": false,
+      "required": ["ranges"]
+    }
+  },
+  {
+    "name": "luck_check",
+    "title": "Check if a result is luck",
+    "description": "Runs the same strategy on many shuffled versions of the market: the same price moves in random order, so there is no pattern left to find. If it does as well there, the result is probably luck. Give the same ranges you used for optimize_strategy, so that the search for the best setting is tested too. Takes up to about 40 seconds.",
+    "where": "server",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Openwick script source. Give either source or script_id.",
+          "maxLength": 65536
+        },
+        "script_id": {
+          "type": "string",
+          "description": "Id of a saved script from list_scripts"
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+        },
+        "timeframe": {
+          "type": "string",
+          "description": "Bar size. Default: the focused chart's.",
+          "enum": [
+            "1s",
+            "1m",
+            "3m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "2h",
+            "4h",
+            "6h",
+            "8h",
+            "12h",
+            "1d",
+            "3d",
+            "1w",
+            "1M"
+          ]
+        },
+        "bars": {
+          "type": "integer",
+          "description": "Number of closed bars to test on, counted back from the newest, default 3000",
+          "minimum": 100,
+          "maximum": 20000
+        },
+        "before": {
+          "type": "integer",
+          "description": "Test only on bars before this time (Unix ms)"
+        },
+        "params": {
+          "type": "object",
+          "description": "Values for the script's param() settings, for example {\"fast\": 9}"
+        },
+        "capital": {
+          "type": "number",
+          "description": "Starting capital, default 10000",
+          "exclusiveMinimum": 0
+        },
+        "fee_pct": {
+          "type": "number",
+          "description": "Fee per fill in percent, default 0.1",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "slippage_pct": {
+          "type": "number",
+          "description": "Slippage per fill in percent, default 0.05",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "funding_pct_per_8h": {
+          "type": "number",
+          "description": "Funding for perpetual futures, percent per 8 hours, default none",
+          "minimum": -2,
+          "maximum": 2
+        },
+        "allow_short": {
+          "type": "boolean",
+          "description": "A sell signal also opens a short position, default false"
+        },
+        "leverage": {
+          "type": "number",
+          "description": "Leverage, default 1",
+          "minimum": 1,
+          "maximum": 125
+        },
+        "sizing": {
+          "type": "object",
+          "description": "Position size, default {\"mode\":\"all_in\"}. Others: {\"mode\":\"percent_equity\",\"value\":20}, {\"mode\":\"fixed_notional\",\"value\":1000}, {\"mode\":\"fixed_risk\",\"value\":1} (needs stops)",
+          "required": ["mode"],
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "type": "string",
+              "description": "How the size is set",
+              "enum": ["all_in", "percent_equity", "fixed_notional", "fixed_risk"]
+            },
+            "value": {
+              "type": "number",
+              "description": "Amount for the mode",
+              "minimum": 0
+            }
+          }
+        },
+        "stop_loss_pct": {
+          "type": "number",
+          "description": "Stop loss in percent",
+          "exclusiveMinimum": 0
+        },
+        "take_profit_pct": {
+          "type": "number",
+          "description": "Take profit in percent",
+          "exclusiveMinimum": 0
+        },
+        "trailing_stop_pct": {
+          "type": "number",
+          "description": "Trailing stop in percent",
+          "exclusiveMinimum": 0
+        },
+        "time_stop_bars": {
+          "type": "integer",
+          "description": "Close after this many bars",
+          "minimum": 1
+        },
+        "ranges": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "description": "Settings to try, for example [{\"name\":\"fast\",\"from\":5,\"to\":20,\"step\":5}]",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "from", "to", "step"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Name of a param() in the script"
+              },
+              "from": {
+                "type": "number",
+                "description": "First value"
+              },
+              "to": {
+                "type": "number",
+                "description": "Last value"
+              },
+              "step": {
+                "type": "number",
+                "description": "Step",
+                "exclusiveMinimum": 0
+              }
+            }
+          }
+        },
+        "objective": {
+          "type": "string",
+          "description": "What counts as better, default net_return",
+          "enum": ["net_return", "sharpe", "calmar", "profit_factor"]
+        },
+        "runs": {
+          "type": "integer",
+          "description": "Number of shuffled markets, default 100",
+          "minimum": 20,
+          "maximum": 500
+        },
+        "seed": {
+          "type": "integer",
+          "description": "Same seed, same result; default 1",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+]

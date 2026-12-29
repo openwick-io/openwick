@@ -40,19 +40,29 @@ impl BinanceClient {
         interval: Interval,
         limit: u32,
     ) -> Result<Vec<Candle>, CoreError> {
+        self.klines_before(symbol, interval, limit, None).await
+    }
+
+    /// Like [`Self::klines`], but only candles that open before `before` (Unix ms), for older history.
+    pub async fn klines_before(
+        &self,
+        symbol: &str,
+        interval: Interval,
+        limit: u32,
+        before: Option<i64>,
+    ) -> Result<Vec<Candle>, CoreError> {
         let symbol = normalize_symbol(symbol)?;
         let limit = limit.clamp(1, MAX_LIMIT);
         let url = format!("{}/api/v3/klines", self.base_url);
-        let resp = self
-            .http
-            .get(url)
-            .query(&[
-                ("symbol", symbol.as_str()),
-                ("interval", interval.as_str()),
-                ("limit", &limit.to_string()),
-            ])
-            .send()
-            .await?;
+        let mut query = vec![
+            ("symbol", symbol),
+            ("interval", interval.as_str().to_string()),
+            ("limit", limit.to_string()),
+        ];
+        if let Some(t) = before {
+            query.push(("endTime", (t - 1).to_string()));
+        }
+        let resp = self.http.get(url).query(&query).send().await?;
         let status = resp.status();
         let body = resp.text().await?;
         if !status.is_success() {

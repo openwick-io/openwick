@@ -35,9 +35,10 @@ export class BinanceRestProvider implements DataProvider {
     symbol,
     timeframe,
     limit = 500,
+    before,
     signal,
   }: KlinesRequest): Promise<KlinesResult> {
-    const url = `${BASE}?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&limit=${limit}`;
+    const url = `${BASE}?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&limit=${limit}${before === undefined ? '' : `&endTime=${before - 1}`}`;
     let res: Response;
     try {
       res = await fetch(url, { signal });

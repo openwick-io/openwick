@@ -1,3 +1,4 @@
+mod agent;
 mod auth;
 mod background;
 mod script;
@@ -15,10 +16,11 @@ async fn fetch_klines(
     symbol: String,
     interval: String,
     limit: Option<u32>,
+    before: Option<i64>,
 ) -> Result<Vec<Candle>, CoreError> {
     let interval: Interval = interval.parse()?;
     BinanceClient::new()
-        .klines(&symbol, interval, limit.unwrap_or(500))
+        .klines_before(&symbol, interval, limit.unwrap_or(500), before)
         .await
 }
 
@@ -33,6 +35,12 @@ async fn run_script(source: String, input: RunInput) -> RunResult {
         .unwrap_or_else(|_| script::engine_stopped(bars))
 }
 
+/// `openwick mcp`: the server that AI agents start (see `crates/mcp`). No window, and it returns the exit code.
+#[cfg(desktop)]
+pub fn mcp() -> i32 {
+    openwick_mcp::server::run()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // openwick://auth/callback brings the browser back into the app after signing in on a phone (Android may stop
@@ -45,6 +53,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_opener::init());
     builder
         .manage(auth::AuthState::default())
+        .manage(agent::Agent::default())
         .invoke_handler(tauri::generate_handler![
             fetch_klines,
             run_script,
@@ -55,11 +64,18 @@ pub fn run() {
             auth::keychain_delete,
             auth::open_external,
             background::background_set,
-            background::notify
+            background::notify,
+            agent::agent_set,
+            agent::agent_reply,
+            agent::agent_command
         ])
         .build(tauri::generate_context!())
         .expect("error while running Openwick")
         .run(|_app, _event| {
+            #[cfg(desktop)]
+            if let tauri::RunEvent::Exit = _event {
+                agent::stop(_app);
+            }
             // Clicking the dock icon brings a window back that was closed to the menu bar.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {

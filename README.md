@@ -36,6 +36,9 @@ machine unless you choose to sign in.
   native Rust engine in the desktop app) and read backtest stats and signals.
 - **Marketplace.** Browse the listings of openwick.io without an account, add one to the chart, install it for
   offline use or open it in the Studio. Paid listings open the website.
+- **Made for AI agents.** Claude Code, Codex, Cursor and other MCP clients can use your real chart: read the market, draw,
+  write and backtest strategies, check whether a result is just luck, and set alerts. It runs on your computer, without
+  request limits, and it cannot trade. See [docs/MCP.md](docs/MCP.md).
 - **Studio.** The same workspace as on openwick.io: file tree, editor, run bar and preview chart.
 - **Private by default.** Your workspace is stored locally. An account is only needed for what you buy.
 
@@ -78,6 +81,7 @@ URL parameters for the web app: `?symbol=ETHUSDT&tf=15m` picks a symbol and time
 | `packages/chart`   | Chart engine, Canvas2D renderer behind a renderer interface (TypeScript)                                                     |
 | `packages/studio`  | Studio workspace, shared with openwick.io                                                                                    |
 | `apps/app`         | React + Vite UI for the browser and the Tauri 2 desktop shell                                                                |
+| `crates/mcp`       | The MCP server for AI agents: tools, connection to the app, backtests (Rust)                                                 |
 | `crates/core`      | Candle types and the Binance klines client (Rust)                                                                            |
 | `openwick-engine`  | Starlark script engine with sandbox and backtester, native and wasm ([repo](https://github.com/openwick-io/openwick-engine)) |
 | `openwick-library` | Free community scripts, verified by SHA-256 ([repo](https://github.com/openwick-io/openwick-library))                        |
