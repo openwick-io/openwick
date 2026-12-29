@@ -3413,6 +3413,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "openwick-broker"
+version = "0.6.0"
+dependencies = [
+ "base64 0.22.1",
+ "openwick-trade",
+ "reqwest 0.12.28",
+ "ring",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "openwick-core"
 version = "0.6.0"
 dependencies = [

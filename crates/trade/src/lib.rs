@@ -4,3 +4,5 @@
 //! here can be tested exactly and runs the same in the desktop app and in the browser. Money is never a float.
 pub mod paper;
 pub mod types;
+
+pub use types::{Kind, Side, Size};
