@@ -15,7 +15,7 @@ import { decimal, onTick } from '../../trade/instrument';
 import { amount, priceText } from '../../trade/lines';
 import type { Grid, Intent, Kind, Side, Tif } from '../../trade/types';
 import type { Trading } from '../../trade/useTrading';
-import { AccountMenu, BrokerNotes } from './AccountMenu';
+import { AccountMenu, ViewOnly } from './AccountMenu';
 import { Choice, NumberField, Segments, valid } from './fields';
 import './trade.css';
 
@@ -391,7 +391,7 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
   return (
     <div className="ticket" data-testid="ticket">
       <AccountMenu t={t} />
-      <BrokerNotes t={t} />
+      <ViewOnly t={t} />
       <div className="tk-market">
         <b>{displaySymbol(symbol)}</b>
         <SourceTag id={symbol} />

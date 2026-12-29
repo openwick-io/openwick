@@ -108,16 +108,22 @@ export function BrokerNotes({ t }: { t: Trading }) {
           <span>Not up to date: {broker.problem}</span>
         </div>
       )}
-      {!a.trading && (
-        <div className="acc-note" data-testid="broker-view-only">
-          <span>View only.</span>
-          {(a.env === 'demo' || broker.overview?.live_orders) && (
-            <button type="button" className="btn small" onClick={() => broker.open(a.id)}>
-              Turn on trading
-            </button>
-          )}
-        </div>
-      )}
     </>
+  );
+}
+
+/** An account that may only be looked at: leads to where that is changed. */
+export function ViewOnly({ t }: { t: Trading }) {
+  const a = t.broker.account;
+  if (!a || a.trading || (a.env === 'live' && !t.broker.overview?.live_orders)) return null;
+  return (
+    <button
+      type="button"
+      className="btn"
+      data-testid="broker-view-only"
+      onClick={() => t.broker.open(a.id)}
+    >
+      Turn on trading
+    </button>
   );
 }

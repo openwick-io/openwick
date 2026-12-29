@@ -367,9 +367,49 @@ test.describe('broker accounts', () => {
   test('a real account is view only: nothing can be sent', async ({ page }) => {
     await open(page, { accounts: [LIVE], chosen: 'a2' });
     await expect(page.getByTestId('account-menu').first()).toContainText('Real money');
-    await expect(page.getByTestId('broker-view-only').first()).toBeVisible();
+    await expect(page.getByText('This account is view only.')).toBeVisible();
     await expect(page.getByTestId('ticket-send')).toBeDisabled();
+    await expect(page.getByTestId(`position-${PERP}`)).toBeVisible();
+    await expect(page.getByTestId(`close-${PERP}`)).toBeHidden();
+    await page.getByTestId('trade-orders').click();
+    await expect(page.getByTestId('order-77')).toContainText('49,500');
+    await expect(page.getByTestId('cancel-77')).toBeHidden();
+    await expect(page.getByTestId('order-price-77')).toHaveCount(0);
     expect(await commands(page)).toEqual([]);
+  });
+
+  test('dragging a line on the chart moves the order, and it stays while the broker thinks', async ({
+    page,
+  }) => {
+    await open(page, { accounts: [DEMO], chosen: 'a1', slow: 1200 });
+    await page.getByTestId('trade-orders').click();
+    const price = page.getByTestId('order-price-77');
+    await expect(price).toContainText('49,500');
+    const canvas = page.getByLabel('Price chart').first();
+    const box = (await canvas.boundingBox())!;
+    // Where the line is: found with the cursor, which turns into a hand there.
+    const x = box.x + 300;
+    let y = 0;
+    for (let at = box.y + 60; at < box.y + 460; at += 3) {
+      await page.mouse.move(x, at);
+      if ((await canvas.evaluate((e) => getComputedStyle(e).cursor)) === 'ns-resize') {
+        y = at;
+        break;
+      }
+    }
+    expect(y).toBeGreaterThan(0);
+    await page.mouse.move(x, y + 1);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 41, { steps: 5 });
+    await page.mouse.up();
+    // Not confirmed yet, and already shown where it was put.
+    await expect(price).not.toContainText('49,500', { timeout: 900 });
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    const [c] = await commands(page);
+    expect(c).toMatchObject({ do: 'amend', id: '77', qty: null });
+    expect(Number(c!.price)).toBeLessThan(49_500);
+    await expect(page.getByTestId('toast-broker')).toBeVisible();
+    await expect(price).toContainText(Number(c!.price).toLocaleString('en-US'));
   });
 
   test('the chart of another exchange offers the market of the broker', async ({ page }) => {

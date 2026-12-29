@@ -6,7 +6,15 @@ import type { Cell } from '../state/useCell';
 import type { CellConfig } from '../state/workspace';
 import type { useToasts } from '../components/Toasts';
 import { decimal, onTick, paperInstrument } from './instrument';
-import { amount, orderLine, priceText, protectLine, tradeLines, type LineColors } from './lines';
+import {
+  amount,
+  orderLine,
+  priceText,
+  protectLine,
+  lookOnly,
+  tradeLines,
+  type LineColors,
+} from './lines';
 import { accountWord, toMarket } from './broker';
 import { PaperStore } from './paper';
 import type { Grid, GridQuote, Instrument, Intent, Margin, Order, Quote } from './types';
@@ -52,6 +60,8 @@ export interface Trading {
   /** `account` is null in it for paper trading. */
   broker: Broker;
   can: Can;
+  /** The account may only be looked at. */
+  locked: boolean;
   /** Where an order goes: `Paper`, `Broker demo` or `Real money`. */
   word: string;
   /** The same market at the chosen broker, when the chart shows another exchange. */
@@ -101,6 +111,7 @@ export function useTrading(o: {
   /** The chosen broker account, or null: paper trading. */
   const live = o.demo ? null : broker.account;
   const state = live ? broker.state : paper;
+  const locked = !!live && !live.trading;
   const [seen, setPrices] = useState<Record<string, number>>({});
   const latest = useRef<Record<string, number>>({});
   const toast = useRef(o.toast);
@@ -244,7 +255,7 @@ export function useTrading(o: {
         : live && broker.info && !toMarket(broker.info, o.symbol)
           ? `This account trades at ${broker.info.name}.`
           : live && !live.trading
-            ? 'View only.'
+            ? 'This account is view only.'
             : live && broker.state.status !== 'ready'
               ? (broker.problem ?? 'Loading…')
               : null;
@@ -309,10 +320,18 @@ export function useTrading(o: {
   const lines = useMemo(
     () =>
       account
-        ? tradeLines(account, prices, o.colors, live?.name, !live || broker.info?.guard !== 'none')
+        ? (locked ? lookOnly : same)(
+            tradeLines(
+              account,
+              prices,
+              o.colors,
+              live?.name,
+              !live || broker.info?.guard !== 'none',
+            ),
+          )
         : {},
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the colours, not the object
-    [account, prices, o.colors.up, o.colors.down, live?.name, broker.info],
+    [account, prices, o.colors.up, o.colors.down, live?.name, broker.info, locked],
   );
   const charts: (Chart | null)[] = o.cells.map((c) => (c.replay.active ? null : c.chart));
   const symbols = o.configs.map((c) => c.symbol).join();
@@ -399,13 +418,14 @@ export function useTrading(o: {
   return {
     demo: o.demo,
     broker,
+    locked,
     can:
       live && broker.info
         ? {
             stops: false,
             protect: broker.info.protect && perp,
             guard: broker.info.guard !== 'none',
-            leverage: broker.info.leverage,
+            leverage: broker.info.leverage && !locked,
             marginMode: broker.info.margin_mode,
             estimates: false,
           }
@@ -514,6 +534,7 @@ export function useTrading(o: {
   };
 }
 
+const same = <T>(x: T): T => x;
 /** The outcome was shown already. */
 class Shown extends Error {}
 const sent = (ok: boolean): void => {
