@@ -21,7 +21,13 @@ export interface ListingSummary {
   title: string;
   summary: string;
   tags: string[];
-  creator: { username: string; display_name: string; avatar_url: string | null };
+  creator: {
+    username: string;
+    display_name: string;
+    avatar_url: string | null;
+    /** 1 to 10 for a founding creator. */
+    founder?: number | null;
+  };
   timeframe: string;
   /** A few raw values of the author's equity curve (strategies) or price (indicators). */
   preview: number[];
