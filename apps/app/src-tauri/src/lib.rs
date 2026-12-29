@@ -130,6 +130,15 @@ mod tests {
         Manager, WebviewWindowBuilder,
     };
 
+    /// The order calculator (`crates/trade-wasm`) is WebAssembly. Without this it does not load in the desktop app, and only
+    /// there: the browser tests have no such policy.
+    #[test]
+    fn the_page_may_run_the_calculator_but_no_text_as_code() {
+        let conf = include_str!("../tauri.conf.json");
+        let csp = conf.lines().find(|l| l.contains("\"csp\"")).unwrap();
+        assert!(csp.contains("script-src 'self' 'wasm-unsafe-eval';"));
+    }
+
     /// The most important rule of the exchange windows: a page that got into the main window cannot confirm anything.
     /// It can hand in a key, but there is no command that gives one back.
     #[test]
