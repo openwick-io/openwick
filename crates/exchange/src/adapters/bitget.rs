@@ -114,7 +114,6 @@ impl Adapter for Bitget {
             margin_mode: true,
             pace: 130,
             serial: false,
-            tested: Tested::Docs,
         }
     }
 

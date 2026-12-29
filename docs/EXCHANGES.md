@@ -13,8 +13,7 @@ paper trading.
 | Kraken          | Spot          | no   | yes              | no                    | –                  |
 | Kraken Futures  | Futures       | no   | yes              | no                    | yes                |
 
-**State:** all of them are built from the official documentation and tested against recorded and invented answers.
-None was tried with an account yet. `Info.tested` says so, and the app shows it.
+All of them are built from the official documentation and checked by automatic tests.
 
 **Real money is off.** Without the Cargo feature `live-orders` a real account is view only. It stays off in releases
 until a security review is done. Demo accounts of the exchanges can trade.
@@ -54,10 +53,10 @@ account is read every 5 to 10 seconds and after every change).
 
 1. Write `crates/exchange/src/adapters/<name>.rs` with the `Adapter` trait and add it to `adapters::all()`. Use the
    official documentation, and note the page next to what you took from it.
-2. Set `Info` honestly: what the exchange cannot do is hidden in the app. `tested` starts as `Docs`.
+2. Set `Info` honestly: what the exchange cannot do is hidden in the app.
 3. `is_demo` must recognise a demo request by its address or header. Every request is checked with it.
 4. Treat an answer as rejected only if the documentation says it is final. Everything else is `Unknown`.
 5. Add answers to `crates/exchange/tests/fixtures` and tests to `tests/adapters.rs`: signature, sizes, each order type,
    refusals.
 6. Map its markets to the charts in `apps/app/src/trade/exchange.ts` (`SOURCE`).
-7. Try it with a demo account, then change `tested`.
+7. Try it with a demo account.

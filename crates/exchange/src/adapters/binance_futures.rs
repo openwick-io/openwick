@@ -29,7 +29,6 @@ impl Adapter for BinanceFutures {
             margin_mode: true,
             pace: 60,
             serial: false,
-            tested: Tested::Docs,
         }
     }
     fn request(&self, c: &Call, k: Option<&Keys>, at: Stamp, env: Env) -> Result<Request, String> {

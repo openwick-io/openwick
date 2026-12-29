@@ -14,7 +14,6 @@ export interface ExchangeInfo {
   replace: boolean;
   leverage: boolean;
   margin_mode: boolean;
-  tested: 'docs' | 'demo' | 'live';
 }
 export interface Account {
   id: string;

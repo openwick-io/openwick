@@ -64,7 +64,6 @@ impl Adapter for Bybit {
             margin_mode: false,
             pace: 130,
             serial: false,
-            tested: Tested::Docs,
         }
     }
 

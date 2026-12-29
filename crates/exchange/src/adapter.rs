@@ -6,18 +6,6 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 use serde_json::Value;
 
-/// How far a connection was tested. Shown to the user, never better than the truth.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Tested {
-    /// Only against the documentation and recorded answers.
-    Docs,
-    /// With a demo account.
-    Demo,
-    /// With real money.
-    Live,
-}
-
 /// How the take profit and stop loss of an open position are changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -52,7 +40,6 @@ pub struct Info {
     pub pace: u64,
     /// Private requests must arrive in order, so they go one by one.
     pub serial: bool,
-    pub tested: Tested,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -60,7 +60,6 @@ impl Adapter for Bitunix {
             margin_mode: true,
             pace: 100,
             serial: false,
-            tested: Tested::Docs,
         }
     }
 

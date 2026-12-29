@@ -18,7 +18,6 @@ const EXCHANGES = [
   replace: false,
   leverage: b.futures,
   margin_mode: b.futures,
-  tested: 'docs',
   ...b,
 }));
 const DEMO = {
