@@ -172,6 +172,7 @@ export class Chart {
   private studies: StudySpec[] = [];
   private markers: Marker[] = [];
   private overlayLines: OverlayLine[] = [];
+  private tradeLines: OverlayLine[] = [];
   private paneWeights = new Map<string, number>();
   private paneStates = new Map<string, PaneState>();
 
@@ -434,6 +435,12 @@ export class Chart {
   /** Host-owned horizontal price lines (alert levels): dashed line plus a tagged label on the price axis. */
   setOverlayLines(lines: OverlayLine[]): void {
     this.overlayLines = lines;
+    this.invalidate();
+  }
+
+  /** Positions and orders. Apart from `setOverlayLines`, and never in a `screenshot`: they are private. */
+  setTradeLines(lines: OverlayLine[]): void {
+    this.tradeLines = lines;
     this.invalidate();
   }
 
@@ -722,7 +729,11 @@ export class Chart {
    */
   screenshot(title?: string, subtitle?: string): HTMLCanvasElement | null {
     if (!this.canvas || this.width <= 0) return null;
+    const trade = this.tradeLines;
+    this.tradeLines = [];
     this.renderer.render(this.buildScene());
+    this.tradeLines = trade;
+    this.invalidate(); // the screen gets them back with the next frame
     const dpr = this.dpr;
     const band = title ? 40 : 0;
     const out = document.createElement('canvas');
@@ -1026,12 +1037,12 @@ export class Chart {
             sub: this.countdownText(),
           });
         }
-        for (const o of this.overlayLines)
+        for (const o of [...this.overlayLines, ...this.tradeLines])
           tags.push({
             y: yScale.toPx(o.price),
             text: formatValue(o.price, precision),
             bg: o.color,
-            fg: '#1a1205',
+            fg: o.icon ? '#1a1205' : '#ffffff',
             icon: o.icon,
             hideOffscreen: true,
           });
@@ -1142,11 +1153,11 @@ export class Chart {
         lastPriceLine = { y, color: last.close >= last.open ? t.up : t.down };
     }
 
-    const overlayPx: { y: number; color: string }[] = [];
-    for (const o of this.overlayLines) {
+    const overlayPx: NonNullable<Scene['overlayLines']> = [];
+    for (const o of [...this.overlayLines, ...this.tradeLines]) {
       const y = mainPane.yScale.toPx(o.price);
       if (y >= mainPane.rect.y && y <= mainPane.rect.y + mainPane.rect.h)
-        overlayPx.push({ y, color: o.color });
+        overlayPx.push({ y, color: o.color, label: o.label, solid: o.solid });
     }
 
     const xTarget = Math.max(2, Math.floor(plotW / 100));

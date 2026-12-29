@@ -80,6 +80,13 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   data, editing a dataset after import, datasets are not exported with a workspace backup.
 - **Local-first:** workspace and drawings stored in the browser / desktop app only.
 
+## Trading
+
+- **Paper trading** (Trade tab, order ticket, lines on the chart): spot with market, limit and stop orders, take profit
+  and stop loss, fees and slippage. Runs in the app; the rules are in `crates/trade`. Orders are filled only while
+  Openwick is open, and nothing is sent anywhere.
+- Real broker accounts are being built. Only the user places orders: never a script, an alert or an AI agent.
+
 ## Planned next (in priority order)
 
 1. Marketplace: paid and closed listings in the app, installed-listing updates.
@@ -97,5 +104,5 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
 
 ## Not in scope
 
-Accounts, subscriptions, telemetry, ads, broker/trading connections, social features, anything that sends
+Accounts, subscriptions, telemetry, ads, custody of money, automatic trading, orders by scripts or AI agents, social features, anything that sends
 the user's data or scripts to a server by default.

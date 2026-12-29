@@ -30,6 +30,7 @@ import { IconButton, Switch } from './ui';
 
 const TABS: { id: SidebarTab; icon: IconName; label: string }[] = [
   { id: 'watchlist', icon: 'watchlist', label: 'Watchlist' },
+  { id: 'order', icon: 'trade', label: 'Order' },
   { id: 'signals', icon: 'signal', label: 'Signals' },
   { id: 'objects', icon: 'layers', label: 'Object tree' },
   { id: 'data', icon: 'data', label: 'Data window' },
@@ -53,7 +54,7 @@ export function SidebarTabs(p: {
           onClick={() => p.onTab(p.tab === t.id ? null : t.id)}
           size={20}
           tipSide="left"
-          testId={t.id === 'alerts' ? 'alerts-tab' : undefined}
+          testId={t.id === 'alerts' ? 'alerts-tab' : t.id === 'order' ? 'order-tab' : undefined}
         >
           {t.id === 'alerts' && (p.alertBadge ?? 0) > 0 && (
             <span className="tab-badge" data-testid="alerts-badge">

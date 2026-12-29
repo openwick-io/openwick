@@ -209,14 +209,15 @@ export class Canvas2DRenderer implements Renderer {
       }
       if (s.overlayLines?.length) {
         ctx.lineWidth = 1 / this.dpr;
-        ctx.setLineDash([6, 4]);
         for (const o of s.overlayLines) {
+          ctx.setLineDash(o.solid ? [] : [6, 4]);
           ctx.strokeStyle = o.color;
           ctx.beginPath();
           const y = this.snap(o.y);
           ctx.moveTo(r.x, y);
           ctx.lineTo(r.x + r.w, y);
           ctx.stroke();
+          if (o.label && r.w >= 200) this.lineLabel(s, o.label, r.x + r.w - 8, y, o.color);
         }
         ctx.setLineDash([]);
       }
@@ -226,6 +227,23 @@ export class Canvas2DRenderer implements Renderer {
       // pane title watermark-ish is rendered by the host legend
     }
 
+    ctx.restore();
+  }
+
+  /** A small tag on a price line, right-aligned at `right`. */
+  private lineLabel(s: Scene, text: string, right: number, y: number, color: string): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.font = `11px ${s.theme.fontFamily}`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const w = ctx.measureText(text).width + 12;
+    ctx.fillStyle = s.theme.background;
+    ctx.fillRect(right - w, y - 9, w, 18);
+    ctx.strokeRect(right - w, y - 9, w, 18);
+    ctx.fillStyle = color;
+    ctx.fillText(text, right - w + 6, y + 0.5);
     ctx.restore();
   }
 

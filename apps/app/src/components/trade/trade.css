@@ -1,0 +1,236 @@
+/* ---------------------------------------------------------------- order ticket */
+.ticket {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+}
+.ticket .seg {
+  display: flex;
+}
+.ticket .seg button {
+  flex: 1;
+  justify-content: center;
+}
+.tk-market {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 14px;
+}
+.tk-side button.active.buy {
+  color: var(--up);
+}
+.tk-side button.active.sell {
+  color: var(--down);
+}
+.tk-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.tk-field:focus-within {
+  border-color: var(--accent-text);
+}
+.tk-field span,
+.tk-field small {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tk-field input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  text-align: right;
+}
+.ticket > .tk-field {
+  flex: none;
+}
+.tk-size {
+  display: flex;
+  gap: 6px;
+}
+.tk-size select {
+  width: 78px;
+  padding: 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+.tk-pct {
+  display: flex;
+  gap: 6px;
+  margin-top: -4px;
+}
+.tk-pct button {
+  flex: 1;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: none;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.tk-pct button:hover {
+  background: var(--surface-2);
+}
+.tk-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.tk-pair {
+  display: flex;
+  gap: 6px;
+}
+.tk-sum {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 12px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.tk-sum dt {
+  color: var(--muted);
+}
+.tk-sum dd {
+  margin: 0;
+  text-align: right;
+}
+.ticket .error-text {
+  margin: 0;
+}
+.tk-send {
+  height: 40px;
+  font-weight: 600;
+}
+.tk-send.buy {
+  border-color: var(--up);
+  background: var(--up-soft);
+  color: var(--up);
+}
+.tk-send.sell {
+  border-color: var(--down);
+  background: var(--down-soft);
+  color: var(--down);
+}
+.tk-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 32px 14px;
+  text-align: center;
+}
+.tk-empty p {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* ---------------------------------------------------------------- trade panel */
+.trade {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.tp-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  min-height: 38px;
+  padding: 3px 8px 3px 12px;
+}
+.tp-account {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tp-bar .seg button {
+  height: 24px;
+}
+.tp-bar .count {
+  color: var(--accent-text);
+  font-size: 11px;
+}
+.tp-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.trade .log {
+  width: 100%;
+}
+.trade .log th.num {
+  text-align: right;
+}
+.trade .log td.up {
+  color: var(--up);
+}
+.trade .log td.down {
+  color: var(--down);
+}
+.trade .log td {
+  padding-block: 4px;
+}
+.trade .btn.small {
+  height: 24px;
+}
+.trade .icon-btn {
+  width: 26px;
+  height: 24px;
+}
+.tp-act {
+  width: 1%;
+  text-align: right;
+}
+.tp-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.tp-edit {
+  display: inline-flex;
+  gap: 6px;
+}
+.tp-edit input {
+  width: 100px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--accent-line);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: right;
+}
+.app-phone .tp-bar {
+  flex-wrap: wrap;
+}
+.app-phone .trade {
+  height: auto;
+}
+.app-phone .tk-send,
+.app-phone .tk-field {
+  height: 46px;
+}
+.app-phone .tk-pct button {
+  height: 40px;
+}

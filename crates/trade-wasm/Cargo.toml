@@ -1,0 +1,22 @@
+[package]
+name = "openwick-trade-wasm"
+description = "WebAssembly bindings for openwick-trade (paper trading in the app)"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+openwick-trade = { path = "../trade" }
+wasm-bindgen = "0.2"
+
+[lints]
+workspace = true
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals"]

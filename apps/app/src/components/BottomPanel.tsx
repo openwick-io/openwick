@@ -34,6 +34,7 @@ function fmtTime(ms: number): string {
 export function BottomPanel(p: {
   open: boolean;
   tab: BottomTab;
+  tradeView: ReactNode;
   strategyView: ReactNode;
   editorView: ReactNode;
   strategyCount: number;
@@ -73,6 +74,7 @@ export function BottomPanel(p: {
   return (
     <section className={`bottom${p.open ? ' open' : ''}${p.tab === 'editor' ? ' tall' : ''}`}>
       <div className="bp-bar">
+        {tabBtn('trade', 'Trade')}
         {tabBtn('signals', 'Signals log')}
         {tabBtn('strategy', 'Strategy')}
         {tabBtn('editor', 'Editor')}
@@ -123,7 +125,9 @@ export function BottomPanel(p: {
       </div>
       {p.open && (
         <div className="bp-body">
-          {p.tab === 'signals' ? (
+          {p.tab === 'trade' ? (
+            p.tradeView
+          ) : p.tab === 'signals' ? (
             <SignalsLog signals={p.signals} connected={p.connected} onSymbol={p.onSymbol} />
           ) : p.tab === 'strategy' ? (
             p.strategyView
