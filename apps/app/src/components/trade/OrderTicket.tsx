@@ -15,6 +15,7 @@ import { decimal, onTick } from '../../trade/instrument';
 import { amount, priceText } from '../../trade/lines';
 import type { Grid, Intent, Kind, Side, Tif } from '../../trade/types';
 import type { Trading } from '../../trade/useTrading';
+import { AccountMenu, BrokerNotes } from './AccountMenu';
 import { Choice, NumberField, Segments, valid } from './fields';
 import './trade.css';
 
@@ -62,13 +63,15 @@ export function OrderTicket(p: { t: Trading; symbol: string; onSymbol(id: string
           Start paper trading
         </button>
         <p className="muted">Real prices, invented money.</p>
+        <AccountMenu t={t} />
       </div>
     );
   if (state.status !== 'ready' || !ins)
     return (
       <div className="ticket">
+        <AccountMenu t={t} />
         <Markets symbol={symbol} onSymbol={p.onSymbol} demo={t.demo} />
-        <p className="empty">
+        <p className="empty" data-testid="ticket-waiting">
           {t.blocked ??
             (state.status === 'broken'
               ? 'The paper account could not be read.'
@@ -76,10 +79,27 @@ export function OrderTicket(p: { t: Trading; symbol: string; onSymbol(id: string
                 ? 'Waiting for a price.'
                 : 'Loading…')}
         </p>
+        <Elsewhere {...p} />
       </div>
     );
   // Another market: nothing of the last order may stay behind.
   return <Form key={symbol} {...p} />;
+}
+
+/** The chart shows another exchange than the one of the account. */
+function Elsewhere({ t, onSymbol }: { t: Trading; onSymbol(id: string): void }) {
+  const to = t.elsewhere;
+  if (!to) return null;
+  return (
+    <button
+      type="button"
+      className="btn primary"
+      data-testid="ticket-elsewhere"
+      onClick={() => onSymbol(to)}
+    >
+      Open {displaySymbol(to)} at {t.broker.info?.name}
+    </button>
+  );
 }
 
 /** The same market as spot or as a perpetual future. */
@@ -108,7 +128,8 @@ function Markets(p: { symbol: string; demo: boolean; onSymbol(id: string): void 
 }
 
 function Leverage({ t, symbol }: { t: Trading; symbol: string }) {
-  const now = t.state.account?.margins[symbol] ?? { leverage: '10', cross: false };
+  const set = t.state.account?.margins[symbol];
+  const now = set ?? { leverage: t.broker.account ? '' : '10', cross: false };
   const [text, setText] = useState<string | null>(null);
   const done = () => {
     if (text !== null && valid(text) && Number(text) !== Number(now.leverage))
@@ -117,19 +138,23 @@ function Leverage({ t, symbol }: { t: Trading; symbol: string }) {
   };
   return (
     <div className="tk-pair">
-      <Choice
-        label="Margin mode"
-        value={now.cross ? 'cross' : 'isolated'}
-        testId="ticket-margin-mode"
-        options={[
-          ['isolated', 'Isolated'],
-          ['cross', 'Cross'],
-        ]}
-        onChange={(v) => void t.setMargin(symbol, { ...now, cross: v === 'cross' })}
-      />
+      {t.can.marginMode && (
+        <Choice
+          label="Margin mode"
+          value={now.cross ? 'cross' : 'isolated'}
+          testId="ticket-margin-mode"
+          options={[
+            ['isolated', 'Isolated'],
+            ['cross', 'Cross'],
+          ]}
+          onChange={(v) =>
+            void t.setMargin(symbol, { leverage: now.leverage || '1', cross: v === 'cross' })
+          }
+        />
+      )}
       <NumberField
         label="Leverage"
-        value={text ?? String(Number(now.leverage))}
+        value={text ?? (now.leverage && String(Number(now.leverage)))}
         unit="x"
         testId="ticket-leverage"
         onChange={setText}
@@ -163,7 +188,6 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
   /** The order is drawn on the chart from the first change until it is sent. */
   const [drawn, setDrawn] = useState(false);
 
-  const market = decimal(last);
   const buy = side === 'buy';
   const set = (key: DraftField, v: string) => {
     if (key === 'from' || key === 'to') setOwnRange(true);
@@ -199,7 +223,7 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
             ? { type: 'stop_limit', trigger: prices.trigger || '0', price: prices.price || '0' }
             : { type: 'trail', by: trail || '0' };
   // Spot has nothing to protect when it sells, and an order that only closes has nothing either.
-  const canProtect = (perp || buy) && !(perp && reduce);
+  const canProtect = t.can.protect && (perp || buy) && !(perp && reduce);
   const from = Number(prices.from);
   const to = Number(prices.to);
   const entry = grid
@@ -246,24 +270,24 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
     (!grid || (valid(prices.from ?? '') && valid(prices.to ?? ''))) &&
     (!limitPrice || valid(prices.price ?? '')) &&
     (!triggered || valid(prices.trigger ?? ''));
-  const single = complete && !grid ? t.store.preview(intent(size, unit), market) : {};
-  const many = complete && grid ? t.store.previewGrid(gridOrder, market) : {};
+  const single = complete && !grid ? t.preview(intent(size, unit)) : {};
+  const many = complete && grid ? t.previewGrid(gridOrder) : {};
   const q = single.quote ?? many.quote;
   const error = t.blocked ?? single.error ?? many.error;
   const free = Number(
-    t.store.preview(
-      {
-        ...intent('100', 'percent'),
-        kind: { type: 'market' },
-        take_profit: null,
-        stop_loss: null,
-        reduce_only: false,
-        tif: 'gtc',
-      },
-      market,
-    ).quote?.free ?? 0,
+    t.preview({
+      ...intent('100', 'percent'),
+      kind: { type: 'market' },
+      take_profit: null,
+      stop_loss: null,
+      reduce_only: false,
+      tif: 'gtc',
+    }).quote?.free ?? 0,
   );
-  const leverage = perp ? Number(t.state.account?.margins[symbol]?.leverage ?? 10) : 1;
+  const ownLeverage = t.state.account?.margins[symbol]?.leverage;
+  const leverage = perp ? Number(ownLeverage ?? 10) : 1;
+  /** A broker may not say which leverage is on. */
+  const known = !!ownLeverage || t.can.estimates;
 
   // ---------------------------------------------------------------- the same order on the chart
   /** `moved`: a line that is being dragged is somewhere else. */
@@ -337,7 +361,7 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
   };
   const percent = (p: number) => {
     if (!grid) {
-      const r = t.store.preview(intent(String(p), 'percent'), market);
+      const r = t.preview(intent(String(p), 'percent'));
       setUnit('base');
       resize(r.quote ? String(r.quote.qty) : '');
       return;
@@ -366,13 +390,15 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
   const liquidation = q?.liquidation;
   return (
     <div className="ticket" data-testid="ticket">
+      <AccountMenu t={t} />
+      <BrokerNotes t={t} />
       <div className="tk-market">
         <b>{displaySymbol(symbol)}</b>
         <SourceTag id={symbol} />
         <span className="num">{priceText(last, ins)}</span>
       </div>
       <Markets symbol={symbol} onSymbol={onSymbol} demo={t.demo} />
-      {perp && <Leverage t={t} symbol={symbol} />}
+      {perp && t.can.leverage && <Leverage t={t} symbol={symbol} />}
       <Segments
         label="Side"
         className="tk-side"
@@ -388,7 +414,7 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
       <Segments
         label="Order type"
         value={type}
-        options={TYPES}
+        options={TYPES.filter(([v]) => v !== 'stop' || t.can.stops)}
         testId={(v) => `ticket-${v}`}
         onChange={(v) => changeType(v)}
       />
@@ -545,9 +571,9 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
         </dd>
         {perp && (
           <>
-            <dt>Margin incl. fee</dt>
+            <dt>{t.can.estimates ? 'Margin incl. fee' : 'Margin'}</dt>
             <dd className="num" data-testid="ticket-margin">
-              {q?.margin ? money(q.margin) : '—'}
+              {q?.margin && known ? money(q.margin) : '—'}
             </dd>
           </>
         )}
@@ -559,7 +585,7 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
             </dd>
           </>
         )}
-        {perp && (
+        {perp && t.can.estimates && (
           <>
             <dt>Liquidation, est.</dt>
             <dd className="num" data-testid="ticket-liquidation">
@@ -567,8 +593,12 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
             </dd>
           </>
         )}
-        <dt>Fee, est.</dt>
-        <dd className="num">{q ? money(q.fee, 4) : '—'}</dd>
+        {t.can.estimates && (
+          <>
+            <dt>Fee, est.</dt>
+            <dd className="num">{q ? money(q.fee, 4) : '—'}</dd>
+          </>
+        )}
       </dl>
       {atOnce > 0 && !error && (
         <p className="tk-warn" data-testid="ticket-at-once">
@@ -589,10 +619,10 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
         onClick={() => void send()}
       >
         {!q
-          ? `${words[side]} · Paper`
+          ? `${words[side]} · ${t.word}`
           : grid
-            ? `${words[side]} ${amount(q.qty)} ${ins.base} in ${many.quote?.rungs.length} orders · Paper`
-            : `${words[side]} ${amount(q.qty)} ${ins.base} · Paper`}
+            ? `${words[side]} ${amount(q.qty)} ${ins.base} in ${many.quote?.rungs.length} orders · ${t.word}`
+            : `${words[side]} ${amount(q.qty)} ${ins.base} · ${t.word}`}
       </button>
     </div>
   );

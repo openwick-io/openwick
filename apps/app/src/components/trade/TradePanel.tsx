@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { SourceTag } from '../DataSourceSearch';
 import { displaySymbol } from '../../data';
 import { amount, held, orderName, priceText, signed, type Held } from '../../trade/lines';
@@ -6,6 +6,7 @@ import { orderPrice, type Instrument, type Order } from '../../trade/types';
 import type { Trading } from '../../trade/useTrading';
 import { Icon } from '../icons';
 import { Modal } from '../ui';
+import { AccountMenu, BrokerNotes } from './AccountMenu';
 import './trade.css';
 
 type Tab = 'positions' | 'orders' | 'history' | 'balances';
@@ -87,26 +88,32 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
   const perp = h.margin !== null;
   const mode = account?.margins[h.id];
   const level = (role: Order['role']) => {
-    const o = account?.open.find((x) => x.instrument.id === h.id && x.role === role);
+    const o = account?.open.find(
+      (x) => x.instrument.id === h.id && x.role === role && x.side !== h.side,
+    );
     return (o && orderPrice(o.kind)) ?? '';
   };
   const tp = level('takeprofit');
   const sl = level('stoploss');
-  const dead = liquidation[h.id];
+  const dead = liquidation[h.key];
   const act = (fn: () => void) => (e: { stopPropagation(): void }) => {
     e.stopPropagation();
     setMore(false);
     fn();
   };
   return (
-    <tr onClick={() => onSymbol(h.id)} data-testid={`position-${h.id}`}>
+    <tr onClick={() => onSymbol(h.id)} data-testid={`position-${h.key}`}>
       <Market id={h.id} />
       <td>
         {perp ? <SideChip side={h.side} perp /> : <span className="muted">Spot</span>}
         {perp && (
           <span className="muted">
             {' '}
-            {amount(mode?.leverage ?? 10)}x {mode?.cross ? 'cross' : 'isolated'}
+            {mode
+              ? `${amount(mode.leverage)}x ${mode.cross ? 'cross' : 'isolated'}`
+              : t.broker.account
+                ? ''
+                : '10x isolated'}
           </span>
         )}
       </td>
@@ -114,33 +121,37 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
       <td className="num">{priceText(h.entry, ins)}</td>
       <td className="num">{price === undefined ? '—' : priceText(price, ins)}</td>
       <td className="num tp-liq">{dead ? priceText(dead, ins) : '—'}</td>
-      <td className="num">{perp ? amount(h.margin ?? 0, 2) : '—'}</td>
-      <td className={`num ${tone(pl ?? 0)}`} data-testid={`pl-${h.id}`}>
+      <td className="num">{h.margin ? amount(h.margin, 2) : '—'}</td>
+      <td className={`num ${tone(pl ?? 0)}`} data-testid={`pl-${h.key}`}>
         {pl === null
           ? '—'
           : `${signed(pl)} ${ins.quote} (${signed((pl / (h.margin || h.cost)) * 100)}%)`}
       </td>
       <td className="num">
-        <Editable
-          text={
-            tp || sl ? (
-              <>
-                <span className="up">{tp ? priceText(tp, ins) : '—'}</span>
-                {' / '}
-                <span className="down">{sl ? priceText(sl, ins) : '—'}</span>
-              </>
-            ) : (
-              'Add'
-            )
-          }
-          label="Change take profit and stop loss"
-          testId={`protect-${h.id}`}
-          fields={[
-            { label: 'TP', value: tp },
-            { label: 'SL', value: sl },
-          ]}
-          save={([a, b]) => t.protect(h.id, a || null, b || null)}
-        />
+        {t.can.guard ? (
+          <Editable
+            text={
+              tp || sl ? (
+                <>
+                  <span className="up">{tp ? priceText(tp, ins) : '—'}</span>
+                  {' / '}
+                  <span className="down">{sl ? priceText(sl, ins) : '—'}</span>
+                </>
+              ) : (
+                'Add'
+              )
+            }
+            label="Change take profit and stop loss"
+            testId={`protect-${h.key}`}
+            fields={[
+              { label: 'TP', value: tp },
+              { label: 'SL', value: sl },
+            ]}
+            save={([a, b]) => t.protect(h.key, a || null, b || null)}
+          />
+        ) : (
+          '—'
+        )}
       </td>
       <td className="tp-act">
         <span className="tp-buttons">
@@ -151,8 +162,8 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
                   key={n}
                   type="button"
                   className="btn small"
-                  data-testid={`close-${n}-${h.id}`}
-                  onClick={act(() => t.close(h.id, n))}
+                  data-testid={`close-${n}-${h.key}`}
+                  onClick={act(() => t.close(h.key, n))}
                 >
                   {n}%
                 </button>
@@ -161,8 +172,8 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
                 <button
                   type="button"
                   className="btn small"
-                  data-testid={`reverse-${h.id}`}
-                  onClick={act(() => t.reverse(h.id))}
+                  data-testid={`reverse-${h.key}`}
+                  onClick={act(() => t.reverse(h.key))}
                 >
                   Reverse
                 </button>
@@ -172,9 +183,9 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
           <button
             type="button"
             className="btn small"
-            disabled={price === undefined}
-            data-testid={`close-${h.id}`}
-            onClick={act(() => t.close(h.id))}
+            disabled={price === undefined && !t.broker.account}
+            data-testid={`close-${h.key}`}
+            onClick={act(() => t.close(h.key))}
           >
             Close
           </button>
@@ -183,7 +194,7 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
             className="icon-btn"
             aria-label="Close a part or reverse"
             aria-expanded={more}
-            data-testid={`more-${h.id}`}
+            data-testid={`more-${h.key}`}
             onClick={(e) => {
               e.stopPropagation();
               setMore(!more);
@@ -215,9 +226,13 @@ function OrderRow({ o, t, onSymbol }: { o: Order; t: Trading; onSymbol(id: strin
         {marks.length > 0 && <span className="muted"> {marks.join(', ')}</span>}
       </td>
       <td className="num">
-        {o.role === 'entry' ? (
+        {o.role === 'entry' && !o.fixed ? (
           <Editable
-            text={amount(o.qty)}
+            text={
+              Number(o.filled) > 0
+                ? `${amount(o.qty)} (${amount(o.filled ?? 0)} filled)`
+                : amount(o.qty)
+            }
             label={`Change size ${o.qty}`}
             testId={`order-size-${o.id}`}
             fields={[{ label: 'New size', value: o.qty }]}
@@ -228,16 +243,20 @@ function OrderRow({ o, t, onSymbol }: { o: Order; t: Trading; onSymbol(id: strin
         )}
       </td>
       <td className="num">
-        <Editable
-          text={
-            priceText(now, ins) +
-            (o.kind.type === 'stop_limit' ? ` → ${priceText(o.kind.price, ins)}` : '')
-          }
-          label={`Change price ${now}`}
-          testId={`order-price-${o.id}`}
-          fields={[{ label: 'New price', value: now }]}
-          save={([v]) => t.amend(o, v ?? '')}
-        />
+        {o.fixed ? (
+          priceText(now || 0, ins)
+        ) : (
+          <Editable
+            text={
+              priceText(now, ins) +
+              (o.kind.type === 'stop_limit' ? ` → ${priceText(o.kind.price, ins)}` : '')
+            }
+            label={`Change price ${now}`}
+            testId={`order-price-${o.id}`}
+            fields={[{ label: 'New price', value: now }]}
+            save={([v]) => t.amend(o, v ?? '')}
+          />
+        )}
       </td>
       <td className="num">
         {o.take_profit || o.stop_loss
@@ -263,7 +282,12 @@ function OrderRow({ o, t, onSymbol }: { o: Order; t: Trading; onSymbol(id: strin
 }
 
 /** The orders of one grid as one row that opens. */
-function GridRows(p: { id: number; orders: Order[]; t: Trading; onSymbol(id: string): void }) {
+function GridRows(p: {
+  id: number | string;
+  orders: Order[];
+  t: Trading;
+  onSymbol(id: string): void;
+}) {
   const { id, orders, t } = p;
   const [open, setOpen] = useState(false);
   const first = orders[0] as Order;
@@ -335,12 +359,62 @@ function Table({ head, children }: { head: string[]; children: ReactNode }) {
   );
 }
 
+const OUTCOME = {
+  sending: 'On its way',
+  accepted: 'Sent',
+  rejected: 'Refused',
+  unknown: 'Not confirmed',
+  dismissed: 'Given up',
+} as const;
+
+/** The orders that went out from here. What the broker did with them later is at the broker. */
+function Sent({ t, onSymbol }: { t: Trading; onSymbol(id: string): void }) {
+  const { history, symbolOf } = t.broker;
+  if (history.length === 0) return <p className="empty">No orders sent yet.</p>;
+  return (
+    <Table head={['Time (UTC)', 'Market', 'Order', 'Status']}>
+      {history.map((e) => {
+        const id = symbolOf(e.market);
+        return (
+          <tr key={e.id} onClick={() => onSymbol(id)}>
+            <td className="tp-time">{when(e.at)}</td>
+            <Market id={id} />
+            <td>{e.what}</td>
+            <td>
+              {OUTCOME[e.state]}
+              {(e.reason ?? e.note) && <span className="muted"> {e.reason ?? e.note}</span>}
+            </td>
+          </tr>
+        );
+      })}
+    </Table>
+  );
+}
+
 /** Account, positions and orders. */
 export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): void }) {
   const [tab, setTab] = useState<Tab>('positions');
   const [resetting, setResetting] = useState(false);
   const { status, account, reserved, free } = t.state;
 
+  const { broker } = t;
+  const at = broker.account;
+  const { loadHistory } = broker;
+  const seen = broker.state;
+  useEffect(() => {
+    if (at && tab === 'history') loadHistory();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- again after every look at the account
+  }, [at?.id, tab, seen]);
+
+  if (at && (status !== 'ready' || !account))
+    return (
+      <div className="trade" data-testid="trade-panel">
+        <div className="tp-bar">
+          <AccountMenu t={t} />
+        </div>
+        <p className="empty">{broker.problem ?? 'Loading…'}</p>
+      </div>
+    );
   if (status === 'loading') return <p className="empty">Loading…</p>;
   if (status !== 'ready' || !account)
     return (
@@ -353,11 +427,12 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
         <button type="button" className="btn primary" data-testid="paper-start" onClick={t.start}>
           {status === 'off' ? 'Start paper trading' : 'Start a new one'}
         </button>
+        <AccountMenu t={t} />
       </div>
     );
 
   const positions = held(account);
-  const grids = new Map<number, Order[]>();
+  const grids = new Map<number | string, Order[]>();
   for (const o of account.open)
     if (o.grid != null) grids.set(o.grid, [...(grids.get(o.grid) ?? []), o]);
   const singles = account.open.filter((o) => o.grid == null);
@@ -397,7 +472,7 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
   return (
     <div className="trade" data-testid="trade-panel">
       <div className="tp-bar">
-        <span className="tp-account">Paper{t.demo ? ' · Demo data' : ''}</span>
+        <AccountMenu t={t} />
         <div className="seg">
           {tabBtn('positions', 'Positions', positions.length)}
           {tabBtn('orders', 'Orders', account.open.length)}
@@ -406,7 +481,9 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
         </div>
         <span className="spacer" />
         <dl className="tp-stats">
-          {stat('Equity', `${amount(equity, 2)} ${ccy}`, 'equity')}
+          {at
+            ? stat('Balance', `${amount(account.cash[ccy] ?? 0, 2)} ${ccy}`, 'equity')
+            : stat('Equity', `${amount(equity, 2)} ${ccy}`, 'equity')}
           {stat('Free', amount(free[ccy] ?? 0, 2), 'free')}
           {margin > 0 && stat('Margin', amount(margin, 2), 'margin')}
           {stat('Open P/L', signed(open), 'pl', tone(open))}
@@ -416,7 +493,7 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
             Cancel all
           </button>
         )}
-        {tab === 'balances' && (
+        {tab === 'balances' && !at && (
           <button
             type="button"
             className="btn small"
@@ -427,6 +504,12 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
           </button>
         )}
       </div>
+      <BrokerNotes t={t} />
+      {'partial' in t.state && t.state.partial === true && (
+        <div className="acc-note" role="status">
+          <span>There is more in this account than Openwick can show.</span>
+        </div>
+      )}
       <div className="tp-body">
         {tab === 'positions' &&
           (positions.length === 0 ? (
@@ -447,7 +530,7 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
               ]}
             >
               {positions.map((h) => (
-                <PositionRow key={h.id} h={h} t={t} onSymbol={onSymbol} />
+                <PositionRow key={h.key} h={h} t={t} onSymbol={onSymbol} />
               ))}
             </Table>
           ))}
@@ -464,7 +547,9 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
               ))}
             </Table>
           ))}
+        {tab === 'history' && at && <Sent t={t} onSymbol={onSymbol} />}
         {tab === 'history' &&
+          !at &&
           (account.history.length === 0 ? (
             <p className="empty">No history yet.</p>
           ) : (
@@ -502,9 +587,9 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
             {Object.entries(account.cash).map(([c, v]) => (
               <tr key={c} data-testid={`balance-${c}`}>
                 <td>{c}</td>
-                <td className="num">{amount(v, 2)}</td>
-                <td className="num">{amount(reserved[c] ?? 0, 2)}</td>
-                <td className="num">{amount(free[c] ?? 0, 2)}</td>
+                <td className="num">{amount(v, at ? 8 : 2)}</td>
+                <td className="num">{amount(reserved[c] ?? 0, at ? 8 : 2)}</td>
+                <td className="num">{amount(free[c] ?? 0, at ? 8 : 2)}</td>
               </tr>
             ))}
             {Object.entries(account.holdings).map(([id, h]) => (

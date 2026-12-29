@@ -95,7 +95,7 @@ describe('trade lines', () => {
     const lines = tradeLines(account(), {}, colors)[ID]!;
     expect(lines).toHaveLength(10);
     expect(lines.every((l) => l.quiet && l.draggable)).toBe(true);
-    await s.cancelGrid(account().open[0]!.grid!);
+    await s.cancelGrid(Number(account().open[0]!.grid));
     expect(account().open).toEqual([]);
   });
 

@@ -73,7 +73,8 @@ export interface Position {
 }
 
 export interface Order {
-  id: number;
+  /** A number in the paper account, text at a broker. */
+  id: number | string;
   instrument: Instrument;
   side: Side;
   kind: Kind;
@@ -89,7 +90,10 @@ export interface Order {
   pnl: string | null;
   reduce_only?: boolean;
   tif?: Tif;
-  grid?: number | null;
+  grid?: number | string | null;
+  /** At a broker: how much of it is filled, and whether it can only be cancelled. */
+  filled?: string;
+  fixed?: boolean;
   /** For a futures entry: placed when it fills. */
   take_profit?: string | null;
   stop_loss?: string | null;

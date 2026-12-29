@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Chart, TradeHandlers, TradeLine } from '@openwick/chart';
 import { createStreamingProvider, displaySymbol, sourceOf } from '../data';
+import { symbolParts, isPerp, parseSymbolId } from '../data';
 import type { Cell } from '../state/useCell';
 import type { CellConfig } from '../state/workspace';
 import type { useToasts } from '../components/Toasts';
 import { decimal, onTick, paperInstrument } from './instrument';
 import { amount, orderLine, priceText, protectLine, tradeLines, type LineColors } from './lines';
+import { accountWord, toMarket } from './broker';
 import { PaperStore } from './paper';
-import type { Grid, Instrument, Intent, Margin, Order } from './types';
+import type { Grid, GridQuote, Instrument, Intent, Margin, Order, Quote } from './types';
+import { useBroker, type Broker } from './useBroker';
 
 const stores = {
   live: new PaperStore('openwick.paper'),
@@ -23,9 +26,38 @@ export interface Draft {
   drop(id: string, price: number): void;
 }
 
+/** What the chosen account can do. The ticket hides the rest. */
+export interface Can {
+  stops: boolean;
+  /** Take profit and stop loss with a new order. */
+  protect: boolean;
+  /** The same on a position that is open. */
+  guard: boolean;
+  leverage: boolean;
+  marginMode: boolean;
+  /** Fee and liquidation price are only known for the paper account. */
+  estimates: boolean;
+}
+const PAPER: Can = {
+  stops: true,
+  protect: true,
+  guard: true,
+  leverage: true,
+  marginMode: true,
+  estimates: true,
+};
+
 export interface Trading {
   demo: boolean;
-  store: PaperStore;
+  /** `account` is null in it for paper trading. */
+  broker: Broker;
+  can: Can;
+  /** Where an order goes: `Paper`, `Broker demo` or `Real money`. */
+  word: string;
+  /** The same market at the chosen broker, when the chart shows another exchange. */
+  elsewhere: string | null;
+  preview(intent: Intent): { quote?: Quote; error?: string };
+  previewGrid(grid: Grid): { quote?: GridQuote; error?: string };
   state: ReturnType<PaperStore['get']>;
   /** The market of the focused chart; null when it cannot be traded. */
   instrument: Instrument | null;
@@ -44,7 +76,7 @@ export interface Trading {
   /** From long to short or back, same size. */
   reverse(market: string): void;
   placeGrid(g: Grid): Promise<boolean>;
-  cancelGrid(id: number): void;
+  cancelGrid(id: number | string): void;
   setMargin(market: string, m: Margin): Promise<boolean>;
   protect(market: string, tp: string | null, sl: string | null): Promise<boolean>;
   setDraft(d: Draft | null): void;
@@ -64,8 +96,12 @@ export function useTrading(o: {
   toast: ReturnType<typeof useToasts>['push'];
 }): Trading & { chartTick(symbol: string, price: number): void } {
   const store = o.demo ? stores.demo : stores.live;
-  const state = useSyncExternalStore(store.subscribe, store.get);
-  const [prices, setPrices] = useState<Record<string, number>>({});
+  const paper = useSyncExternalStore(store.subscribe, store.get);
+  const broker = useBroker({ active: o.active && !o.demo, symbol: o.symbol, toast: o.toast });
+  /** The chosen broker account, or null: paper trading. */
+  const live = o.demo ? null : broker.account;
+  const state = live ? broker.state : paper;
+  const [seen, setPrices] = useState<Record<string, number>>({});
   const latest = useRef<Record<string, number>>({});
   const toast = useRef(o.toast);
   toast.current = o.toast;
@@ -153,9 +189,12 @@ export function useTrading(o: {
   const watch = [
     ...new Set([
       ...(o.active ? [o.symbol] : []),
-      ...(account?.open.map((x) => x.instrument.id) ?? []),
-      ...Object.keys(account?.holdings ?? {}),
-      ...Object.keys(account?.positions ?? {}),
+      // The paper account goes on while a broker is chosen.
+      ...[account, paper.account].flatMap((a) => [
+        ...(a?.open.map((x) => x.instrument.id) ?? []),
+        ...Object.keys(a?.holdings ?? {}),
+        ...Object.values(a?.positions ?? {}).map((p) => p.instrument.id),
+      ]),
     ]),
   ]
     .filter((s) => !shown.includes(s) && sourceOf(s) !== 'csv')
@@ -181,20 +220,34 @@ export function useTrading(o: {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when a chart gets its data
   }, [first, onPrice]);
 
+  const marks = live && 'marks' in broker.state ? broker.state.marks : null;
+  const prices = useMemo(() => (marks ? { ...marks, ...seen } : seen), [marks, seen]);
   const price = prices[o.symbol] ?? 0;
-  const instrument = useMemo(
-    () => paperInstrument(o.symbol, price, account),
+  const paperMarket = useMemo(
+    () => paperInstrument(o.symbol, price, paper.account),
     // The step may not change with every tick, only with the size of the price.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [o.symbol, account, price > 0 && Math.ceil(Math.log10(price))],
+    [o.symbol, paper.account, price > 0 && Math.ceil(Math.log10(price))],
   );
+  const instrument = live ? (price > 0 ? broker.instrument(o.symbol) : null) : paperMarket;
+  const parts = symbolParts(o.symbol);
+  const perp = isPerp(parseSymbolId(o.symbol).symbol);
+  const elsewhere = live ? broker.elsewhere(o.symbol, parts.base, parts.quote, perp) : null;
 
   const replaying = o.cells.some((c) => c.chart && (c.replay.active || c.replay.picking));
   const blocked = replaying
     ? 'Replay is on.'
     : sourceOf(o.symbol) === 'csv'
       ? 'Imported data cannot be traded.'
-      : null;
+      : !o.demo && broker.waiting
+        ? 'Loading…'
+        : live && broker.info && !toMarket(broker.info, o.symbol)
+          ? `This account trades at ${broker.info.name}.`
+          : live && !live.trading
+            ? 'View only.'
+            : live && broker.state.status !== 'ready'
+              ? (broker.problem ?? 'Loading…')
+              : null;
   const blockedRef = useRef(blocked);
   blockedRef.current = blocked;
 
@@ -204,41 +257,62 @@ export function useTrading(o: {
       await fn();
       return true;
     } catch (e) {
-      toast.current({ tone: 'error', title: e instanceof Error ? e.message : String(e) });
+      if (!(e instanceof Shown))
+        toast.current({ tone: 'error', title: e instanceof Error ? e.message : String(e) });
       return false;
     }
   };
-  const now = (market: string) => decimal(latest.current[market] ?? 0);
+  const now = (market: string) => decimal(latest.current[market] ?? marks?.[market] ?? 0);
   const quote = instrument?.quote ?? 'USDT';
 
   const protect = (market: string, tp: string | null, sl: string | null) =>
-    attempt(() => store.protect(market, tp, sl, now(market)));
+    live
+      ? (() => {
+          const p = account?.positions[market];
+          const m = p && broker.info && toMarket(broker.info, p.instrument.id);
+          if (!m) return Promise.resolve(false);
+          return broker.run(
+            {
+              do: 'protect',
+              symbol: m.symbol,
+              dir: p.side === 'buy' ? 'long' : 'short',
+              take_profit: tp,
+              stop_loss: sl,
+            },
+            'Changed',
+          );
+        })()
+      : attempt(() => store.protect(market, tp, sl, now(market)));
   const amend = (x: Order, to: string, qty?: string) =>
-    attempt(() => store.amend(x.id, to, now(x.instrument.id), qty));
-  const cancel = (x: Order) => void attempt(() => store.cancel(x.id));
+    live
+      ? broker.amend(x, to, qty)
+      : attempt(() => store.amend(Number(x.id), to, now(x.instrument.id), qty));
+  const cancel = (x: Order) =>
+    live ? broker.cancel(x) : void attempt(() => store.cancel(Number(x.id)));
   const close = (market: string, percent = 100) =>
     void attempt(() => {
       const p = account?.positions[market];
       const h = p ?? account?.holdings[market];
       if (!h) throw new Error('This position is already closed.');
-      return store.place(
-        {
-          instrument: h.instrument,
-          side: p?.side === 'sell' ? 'buy' : 'sell',
-          size: { unit: 'percent', value: String(percent) },
-          kind: { type: 'market' },
-          close: true,
-          reduce_only: p !== undefined,
-        },
-        now(market),
-      );
+      const order: Intent = {
+        instrument: h.instrument,
+        side: p?.side === 'sell' ? 'buy' : 'sell',
+        size: { unit: 'percent', value: String(percent) },
+        kind: { type: 'market' },
+        close: true,
+        reduce_only: p !== undefined,
+      };
+      return live ? broker.place(order) : store.place(order, now(market));
     });
 
   // ---------------------------------------------------------------- lines on the charts
   const lines = useMemo(
-    () => (account ? tradeLines(account, prices, o.colors) : {}),
+    () =>
+      account
+        ? tradeLines(account, prices, o.colors, live?.name, !live || broker.info?.guard !== 'none')
+        : {},
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the colours, not the object
-    [account, prices, o.colors.up, o.colors.down],
+    [account, prices, o.colors.up, o.colors.down, live?.name, broker.info],
   );
   const charts: (Chart | null)[] = o.cells.map((c) => (c.replay.active ? null : c.chart));
   const symbols = o.configs.map((c) => c.symbol).join();
@@ -284,7 +358,11 @@ export function useTrading(o: {
         const h = account?.positions[key] ?? account?.holdings[key];
         if (!h) return Promise.resolve(false);
         const other = (role: Order['role']) => {
-          const x = account?.open.find((v) => v.instrument.id === key && v.role === role);
+          const h = account?.positions[key] ?? account?.holdings[key];
+          const side = account?.positions[key]?.side ?? 'buy';
+          const x = account?.open.find(
+            (v) => v.instrument.id === h?.instrument.id && v.role === role && v.side !== side,
+          );
           return x && x.kind.type === 'limit'
             ? x.kind.price
             : x?.kind.type === 'stop'
@@ -320,7 +398,40 @@ export function useTrading(o: {
 
   return {
     demo: o.demo,
-    store,
+    broker,
+    can:
+      live && broker.info
+        ? {
+            stops: false,
+            protect: broker.info.protect && perp,
+            guard: broker.info.guard !== 'none',
+            leverage: broker.info.leverage,
+            marginMode: broker.info.margin_mode,
+            estimates: false,
+          }
+        : PAPER,
+    word: live ? accountWord(live) : 'Paper',
+    elsewhere,
+    preview: (intent) =>
+      live
+        ? answer(
+            broker.engine(
+              { do: 'preview', intent, price: now(intent.instrument.id) },
+              intent.instrument,
+            ),
+            'quote',
+          )
+        : store.preview(intent, now(intent.instrument.id)),
+    previewGrid: (grid) =>
+      live
+        ? answer(
+            broker.engine(
+              { do: 'preview_grid', grid, price: now(grid.instrument.id) },
+              grid.instrument,
+            ),
+            'grid',
+          )
+        : store.previewGrid(grid, now(grid.instrument.id)),
     state,
     instrument,
     prices,
@@ -329,6 +440,7 @@ export function useTrading(o: {
     place: (intent) =>
       attempt(async () => {
         if (blockedRef.current) throw new Error(blockedRef.current);
+        if (live) return sent(await broker.place(intent));
         const { changed } = await store.place(intent, now(intent.instrument.id));
         const first = changed[0];
         if (first?.state === 'open' || first?.state === 'cancelled')
@@ -339,12 +451,21 @@ export function useTrading(o: {
       }),
     amend,
     cancel,
-    cancelAll: () => void attempt(() => store.cancelAll()),
+    cancelAll: () =>
+      void (live
+        ? broker.run({ do: 'cancel_all' }, 'Orders cancelled')
+        : attempt(() => store.cancelAll())),
     close,
     reverse: (market) =>
       void attempt(() => {
         const p = account?.positions[market];
         if (!p) throw new Error('This position is already closed.');
+        const m = live && broker.info && toMarket(broker.info, p.instrument.id);
+        if (m)
+          return broker.run(
+            { do: 'reverse', symbol: m.symbol, dir: p.side === 'buy' ? 'long' : 'short' },
+            'Position reversed',
+          );
         return store.place(
           {
             instrument: p.instrument,
@@ -358,6 +479,7 @@ export function useTrading(o: {
     placeGrid: (g) =>
       attempt(async () => {
         if (blockedRef.current) throw new Error(blockedRef.current);
+        if (live) return sent(await broker.placeGrid(g));
         const { changed } = await store.placeGrid(g, now(g.instrument.id));
         const open = changed.filter((x) => x.state === 'open').length;
         if (open)
@@ -366,8 +488,24 @@ export function useTrading(o: {
             body: 'Paper',
           });
       }),
-    cancelGrid: (id) => void attempt(() => store.cancelGrid(id)),
-    setMargin: (market, m) => attempt(() => store.setMargin(market, m)),
+    cancelGrid: (id) =>
+      void (live
+        ? broker.run({ do: 'cancel_grid', grid: String(id) }, 'Grid cancelled')
+        : attempt(() => store.cancelGrid(Number(id)))),
+    setMargin: (market, m) => {
+      const key = live && broker.info && toMarket(broker.info, market);
+      return key
+        ? broker.run(
+            {
+              do: 'leverage',
+              symbol: key.symbol,
+              leverage: m.leverage,
+              margin: m.cross ? 'cross' : 'isolated',
+            },
+            'Leverage changed',
+          )
+        : attempt(() => store.setMargin(market, m));
+    },
     protect,
     setDraft,
     colors: o.colors,
@@ -375,6 +513,21 @@ export function useTrading(o: {
     chartTick: onPrice,
   };
 }
+
+/** The outcome was shown already. */
+class Shown extends Error {}
+const sent = (ok: boolean): void => {
+  if (!ok) throw new Shown();
+};
+const answer = <K extends 'quote' | 'grid'>(
+  r: { ok?: unknown; error?: string },
+  key: K,
+): { quote?: (K extends 'grid' ? GridQuote : Quote) | undefined; error?: string } =>
+  r.ok
+    ? { quote: (r.ok as Record<K, K extends 'grid' ? GridQuote : Quote>)[key] }
+    : r.error
+      ? { error: r.error }
+      : {};
 
 const splitId = (id: string): [string, string] => {
   const i = id.indexOf(':');
