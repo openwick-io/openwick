@@ -1,0 +1,38 @@
+{
+ "XXBTZUSD": {
+  "altname": "XBTUSD",
+  "wsname": "XBT/USD",
+  "base": "XXBT",
+  "quote": "ZUSD",
+  "lot_decimals": 8,
+  "pair_decimals": 1,
+  "ordermin": "0.00006",
+  "costmin": "0.5",
+  "tick_size": "0.1",
+  "status": "online"
+ },
+ "XBTUSDT": {
+  "altname": "XBTUSDT",
+  "wsname": "XBT/USDT",
+  "base": "XXBT",
+  "quote": "USDT",
+  "lot_decimals": 8,
+  "pair_decimals": 1,
+  "ordermin": "0.00006",
+  "costmin": "0.5",
+  "tick_size": "0.1",
+  "status": "online"
+ },
+ "ETHUSDT": {
+  "altname": "ETHUSDT",
+  "wsname": "ETH/USDT",
+  "base": "XETH",
+  "quote": "USDT",
+  "lot_decimals": 8,
+  "pair_decimals": 2,
+  "ordermin": "0.002",
+  "costmin": "0.5",
+  "tick_size": "0.01",
+  "status": "online"
+ }
+}

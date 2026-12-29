@@ -1,0 +1,17 @@
+//! Broker connections. An [`Adapter`] only describes one exchange: it builds requests and reads answers. Everything
+//! that must be right for all of them lives in [`Connection`]: keys, clock, limits, the journal, and the rule that an
+//! order is sent once. See `docs/BROKERS.md`.
+
+mod adapter;
+pub mod adapters;
+mod http;
+mod journal;
+mod runtime;
+pub mod sign;
+mod types;
+
+pub use adapter::*;
+pub use http::{Https, Reply, SendError, Sending, Transport};
+pub use journal::{Entry, Journal, State};
+pub use runtime::{Clock, Connection, Options, SystemClock};
+pub use types::*;
