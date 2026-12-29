@@ -2,6 +2,13 @@
 .source-pop {
   width: 440px;
 }
+.source-pop-add {
+  position: fixed;
+  z-index: 60;
+}
+.source-tag {
+  white-space: nowrap;
+}
 .source-pop.source-dragover {
   outline: 2px dashed var(--accent-text);
   outline-offset: -4px;

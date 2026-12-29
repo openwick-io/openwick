@@ -3,11 +3,13 @@ import { fetchJson, sortDedupe } from './http';
 import {
   finiteCandle,
   isObj,
+  sourceSymbol,
   toNum,
   type ExchangeOptions,
   type SourceSymbol,
   type TfMap,
 } from './exchange-common';
+import { nativeFetch } from './native';
 import { ReconnectingSocket } from './socket';
 import type { KlineHandlers, StreamStatus, StreamingProvider, Ticker } from './stream';
 import {
@@ -20,6 +22,10 @@ import {
 
 const REST = 'https://api.kraken.com/0/public';
 const WS = 'wss://ws.kraken.com/v2';
+const PERP_REST = 'https://futures.kraken.com';
+const PERP_WS = 'wss://uws.kraken.com/v2/public';
+/** `XBTUSD.P` in the app is `PF_XBTUSD` at Kraken. */
+const PF = 'PF_';
 /** Kraken OHLC answers with the latest 720 bars only; `since` can only move forward. */
 export const KRAKEN_MAX_BARS = 720;
 
@@ -88,16 +94,36 @@ export function parseKrakenPairs(raw: unknown): SourceSymbol[] {
     const base = (b ?? '').replace(/^XBT$/, 'BTC').replace(/^XDG$/, 'DOGE');
     const quote = (q ?? '').replace(/^XBT$/, 'BTC');
     wsNames.set(p.altname, ws || krakenWsSymbol(p.altname));
-    out.push({
-      id: `kraken:${p.altname}`,
-      source: 'kraken',
-      symbol: p.altname,
-      base,
-      quote,
-      name: quote ? `${base}/${quote}` : p.altname,
-    });
+    out.push(sourceSymbol('kraken', p.altname, quote ? base : p.altname, quote));
   }
   return out.sort((a, b) => a.symbol.localeCompare(b.symbol));
+}
+
+/** `/derivatives/api/v3/instruments`: perpetuals that count in the base currency. */
+export function parseKrakenPerps(raw: unknown): SourceSymbol[] {
+  if (!isObj(raw) || !Array.isArray(raw.instruments))
+    throw new DataError('Unexpected response from Kraken');
+  return raw.instruments
+    .filter((i) => isObj(i) && String(i.symbol).startsWith(PF) && i.tradeable === true)
+    .map((i) =>
+      sourceSymbol('kraken', String(i.symbol).slice(3), String(i.base), String(i.quote), true),
+    );
+}
+
+/** `/api/charts/v1/trade/<symbol>/<interval>`: rows with the time in ms. */
+export function parseKrakenCharts(raw: unknown): Candle[] {
+  if (!isObj(raw) || !Array.isArray(raw.candles))
+    throw new DataError('Unexpected response from Kraken');
+  const out = raw.candles.filter(isObj).map((k) => ({
+    time: toNum(k.time),
+    open: toNum(k.open),
+    high: toNum(k.high),
+    low: toNum(k.low),
+    close: toNum(k.close),
+    volume: toNum(k.volume),
+  }));
+  if (!out.every(finiteCandle)) throw new DataError('Non-numeric Kraken candle');
+  return sortDedupe(out);
 }
 
 /** altname → wsname, filled when the pair list is loaded. */
@@ -118,6 +144,16 @@ export class KrakenProvider implements DataProvider {
   }: KlinesRequest): Promise<KlinesResult> {
     const interval = KRAKEN_INTERVALS[timeframe];
     if (!interval) throw new DataError(`Kraken has no ${timeframe} bars`);
+    if (this.o.perp) {
+      const n = Math.min(limit, 2000);
+      const to = before === undefined ? '' : `&to=${Math.ceil(before / 1000) - 1}`;
+      const raw = await fetchJson(
+        `${PERP_REST}/api/charts/v1/trade/${PF}${encodeURIComponent(symbol)}/${timeframe}?count=${n}${to}`,
+        { label: 'Kraken', signal, fetchImpl: this.o.fetchImpl ?? nativeFetch },
+      );
+      const all = parseKrakenCharts(raw).filter((c) => before === undefined || c.time < before);
+      return { candles: all.slice(-n), source: 'Kraken Futures (public REST)', synthetic: false };
+    }
     const url = `${REST}/OHLC?pair=${encodeURIComponent(symbol)}&interval=${interval}`;
     let candles = parseKrakenOhlc(
       await fetchJson(url, {
@@ -167,7 +203,7 @@ export function parseKrakenTickerMessage(raw: unknown): Ticker[] {
     const last = toNum(d.last);
     const change = toNum(d.change);
     const t: Ticker = {
-      symbol: krakenFromWsSymbol(d.symbol),
+      symbol: d.symbol.startsWith(PF) ? d.symbol.slice(PF.length) : krakenFromWsSymbol(d.symbol),
       last,
       open: last - change,
       high: toNum(d.high),
@@ -187,6 +223,15 @@ export class KrakenStream implements StreamingProvider {
   constructor(private readonly o: ExchangeOptions & { url?: string } = {}) {
     this.Impl = o.WebSocketImpl ?? WebSocket;
   }
+  private get url() {
+    return this.o.url ?? (this.o.perp ? PERP_WS : WS);
+  }
+  private name(symbol: string) {
+    return this.o.perp ? PF + symbol : wsSymbolFor(symbol);
+  }
+  private get extra() {
+    return this.o.perp ? { asset_class: 'derivatives' } : {};
+  }
 
   subscribeKlines(symbol: string, tf: Timeframe, h: KlineHandlers): () => void {
     const interval = KRAKEN_INTERVALS[tf];
@@ -195,9 +240,9 @@ export class KrakenStream implements StreamingProvider {
       h.onStatus?.('offline');
       return () => {};
     }
-    const ws = wsSymbolFor(alt);
+    const ws = this.name(alt);
     const sock = new ReconnectingSocket(
-      this.o.url ?? WS,
+      this.url,
       this.Impl,
       (data) => {
         for (const k of parseKrakenOhlcMessage(data)) if (k.symbol === ws) h.onBar(k.candle, false);
@@ -205,7 +250,10 @@ export class KrakenStream implements StreamingProvider {
       (s) => h.onStatus?.(s),
       {
         onOpen: (send) =>
-          send({ method: 'subscribe', params: { channel: 'ohlc', symbol: [ws], interval } }),
+          send({
+            method: 'subscribe',
+            params: { channel: 'ohlc', symbol: [ws], interval, ...this.extra },
+          }),
         pingMs: 30_000,
         ping: { method: 'ping' },
       },
@@ -223,7 +271,7 @@ export class KrakenStream implements StreamingProvider {
     );
     if (uniq.length === 0) return () => {};
     const sock = new ReconnectingSocket(
-      this.o.url ?? WS,
+      this.url,
       this.Impl,
       (data) => parseKrakenTickerMessage(data).forEach(onTick),
       (s) => onStatus?.(s),
@@ -231,7 +279,7 @@ export class KrakenStream implements StreamingProvider {
         onOpen: (send) =>
           send({
             method: 'subscribe',
-            params: { channel: 'ticker', symbol: uniq.map(wsSymbolFor) },
+            params: { channel: 'ticker', symbol: uniq.map((s) => this.name(s)), ...this.extra },
           }),
         pingMs: 30_000,
         ping: { method: 'ping' },
@@ -244,12 +292,11 @@ export class KrakenStream implements StreamingProvider {
 export async function fetchKrakenSymbols(
   o: ExchangeOptions & { signal?: AbortSignal } = {},
 ): Promise<SourceSymbol[]> {
-  return parseKrakenPairs(
-    await fetchJson(`${REST}/AssetPairs`, {
-      label: 'Kraken',
-      signal: o.signal,
-      fetchImpl: o.fetchImpl,
-      sleepImpl: o.sleepImpl,
-    }),
-  );
+  const get = (url: string, fetchImpl?: typeof fetch) =>
+    fetchJson(url, { label: 'Kraken', signal: o.signal, fetchImpl, sleepImpl: o.sleepImpl });
+  return o.perp
+    ? parseKrakenPerps(
+        await get(`${PERP_REST}/derivatives/api/v3/instruments`, o.fetchImpl ?? nativeFetch),
+      )
+    : parseKrakenPairs(await get(`${REST}/AssetPairs`, o.fetchImpl));
 }

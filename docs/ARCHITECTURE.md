@@ -71,6 +71,8 @@ in. Data access goes through the `DataProvider` interface (`getKlines`):
 | `BinanceRestProvider` | web build            | public REST from the browser            |
 | `TauriProvider`       | inside Tauri         | `invoke('fetch_klines')` into Rust core |
 | `DemoProvider`        | fallback / `?demo=1` | deterministic synthetic data            |
+| `BitgetProvider`      | `bitget:` symbols    | public REST, 90 days/request, parallel  |
+| `BitunixProvider`     | `bitunix:` symbols   | through Rust (`public_get`), app only   |
 | `BybitProvider`       | `bybit:` symbols     | public REST, 1000 bars/request, paged   |
 | `CoinbaseProvider`    | `coinbase:` symbols  | public REST, 300 bars/request, paged    |
 | `KrakenProvider`      | `kraken:` symbols    | public REST, newest 720 bars only       |
@@ -79,7 +81,8 @@ in. Data access goes through the `DataProvider` interface (`getKlines`):
 Every symbol is an id `source:SYMBOL` (`data/sources.ts`; a bare `BTCUSDT` is a legacy Binance symbol and is
 migrated when a workspace loads). `createPrimaryProvider()` / `createStreamingProvider()` (`data/registry.ts`)
 are routers: they read the prefix and hand the raw symbol to that source's provider and WebSocket stream, so
-the chart code never branches on the source. Each source declares the timeframes it can serve (`SOURCES` in
+the chart code never branches on the source. `.P` at the end of the symbol selects the perpetual futures; the router
+removes it and picks the provider made with `perp: true`. Each source declares the timeframes it can serve (`SOURCES` in
 `sources.ts`); the picker greys out the rest. HTTP goes through `data/http.ts` (per-host spacing, retry on
 429/5xx with `Retry-After`), sockets through `data/socket.ts` (backoff, stale watchdog, keep-alive pings).
 Coinbase's public feed has no candle channel, so its live bar is built from the ticker (`CandleBuilder`).

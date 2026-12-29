@@ -226,6 +226,23 @@
 .ph-page-body .panel-head {
   display: none; /* the page header names the panel */
 }
+/* the + of the watchlist sits in the page header */
+.ph-page[data-testid='ph-page-watchlist'] .panel-head {
+  display: flex;
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 52px;
+  border: 0;
+  z-index: 1;
+}
+.ph-page[data-testid='ph-page-watchlist'] .panel-head h3 {
+  display: none;
+}
+.ph-page[data-testid='ph-page-watchlist'] .panel-head .icon-btn {
+  width: 44px;
+  height: 44px;
+}
 .ph-page-body .wl td {
   padding-block: 12px;
   font-size: 14px;
@@ -644,7 +661,7 @@
 /* Symbol search takes the whole screen. */
 [data-form='phone'] .symbol-pop {
   position: fixed;
-  inset: 0;
+  inset: 0 !important; /* also over the place the watchlist gives it */
   z-index: 400;
   width: auto;
   max-height: none;
@@ -780,4 +797,24 @@
 }
 .app-phone .chart-split {
   display: none;
+}
+
+/* The exchange goes under the symbol, side by side the symbol would be cut off. */
+.ph-head .symbol-btn {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  align-content: center;
+  align-items: center;
+  text-align: left;
+  line-height: 1.15;
+}
+.ph-head .symbol-btn > svg {
+  grid-row: span 2;
+}
+.ph-head .symbol-btn .source-tag {
+  grid-column: 2;
+  margin: 0;
+  padding: 0;
+  background: none;
 }

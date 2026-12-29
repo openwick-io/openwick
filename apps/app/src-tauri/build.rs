@@ -4,6 +4,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "fetch_klines",
+            "public_get",
             "run_script",
             "auth_loopback_start",
             "auth_loopback_wait",

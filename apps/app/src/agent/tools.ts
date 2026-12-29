@@ -18,6 +18,7 @@ import { MAX_ALERTS, alertStore, createAlert, sanitizeCondition } from '../alert
 import type { Alert, AlertCondition, AlertFrequency } from '../alerts/types';
 import {
   SOURCE_IDS,
+  availableSources,
   TF_LABEL,
   completeSymbolInput,
   createFallbackProvider,
@@ -265,7 +266,7 @@ async function searchSymbols(a: Args) {
   const q = need(str(a, 'query'), 'query').trim().toLowerCase();
   const only = oneOf(a, 'source', SOURCE_IDS);
   const lists = await Promise.all(
-    (only ? [only] : SOURCE_IDS).map((s) =>
+    (only ? [only] : availableSources()).map((s) =>
       listSourceSymbols(s).catch((): SourceSymbol[] => {
         if (only) fail(`The market list of ${s} could not be loaded.`);
         return [];

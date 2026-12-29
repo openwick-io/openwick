@@ -14,6 +14,7 @@ export {
   createFallbackProvider,
   createStreamingProvider,
   listSourceSymbols,
+  availableSources,
 } from './registry';
 export { importedSymbols, curatedBinanceSymbols } from './registry';
 export { BYBIT_INTERVALS } from './bybit';

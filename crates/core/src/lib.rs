@@ -13,6 +13,7 @@ pub mod auth;
 pub mod binance;
 mod error;
 mod model;
+pub mod public;
 
 pub use error::CoreError;
 pub use model::{Candle, Interval};

@@ -1,14 +1,26 @@
 import type { Candle } from '@openwick/chart';
-import { BinanceRestProvider } from './binance';
-import { BinanceStream } from './binance-ws';
+import { BinanceRestProvider, fetchBinancePerps } from './binance';
+import { BINANCE_PERP_WS, BinanceStream } from './binance-ws';
+import { BitgetProvider, BitgetStream, fetchBitgetSymbols } from './bitget';
+import { BitunixProvider, BitunixStream, fetchBitunixSymbols } from './bitunix';
 import { BybitProvider, BybitStream, fetchBybitSymbols } from './bybit';
 import { CoinbaseProvider, CoinbaseStream, fetchCoinbaseSymbols } from './coinbase';
 import { CsvProvider, listCsvMeta } from './csv-store';
 import { DemoProvider } from './demo';
 import { DemoStream } from './demo-stream';
-import type { SourceSymbol } from './exchange-common';
+import { sourceSymbol, type SourceSymbol } from './exchange-common';
 import { KrakenProvider, KrakenStream, fetchKrakenSymbols } from './kraken';
-import { makeSymbolId, parseSymbolId, type SourceId } from './sources';
+import {
+  PERP,
+  SOURCES,
+  SOURCE_IDS,
+  isPerp,
+  isValidSymbolPart,
+  makeSymbolId,
+  parseSymbolId,
+  withoutPerp,
+  type SourceId,
+} from './sources';
 import type { KlineHandlers, StreamStatus, StreamingProvider, Ticker } from './stream';
 import { CURATED_SYMBOLS } from './symbols';
 import { TauriProvider, isTauri } from './tauri';
@@ -17,29 +29,52 @@ import type { DataProvider, KlinesRequest, KlinesResult, Timeframe } from './typ
 /**
  * Per-symbol routing: every symbol is a `source:SYMBOL` id (a bare symbol is Binance). The
  * routers below look at the prefix and hand the raw symbol to that source's provider/stream, so
- * the chart code only ever deals with ids.
+ * the chart code only ever deals with ids. `.P` at the end of the symbol picks the perpetual futures of the source;
+ * providers and streams never see that mark.
  */
+
+type Exchange = Exclude<SourceId, 'csv'>;
 
 class RoutingProvider implements DataProvider {
   readonly id = 'router';
   readonly label = 'Data sources';
-  constructor(private readonly pick: (source: SourceId) => DataProvider) {}
+  constructor(private readonly pick: (source: SourceId, perp: boolean) => DataProvider) {}
   getKlines(req: KlinesRequest): Promise<KlinesResult> {
     const { source, symbol } = parseSymbolId(req.symbol);
-    return this.pick(source).getKlines({ ...req, symbol });
+    if (source === 'csv') return this.pick(source, false).getKlines({ ...req, symbol });
+    const perp = isPerp(symbol);
+    return this.pick(source, perp).getKlines({ ...req, symbol: withoutPerp(symbol) });
   }
 }
 
-/** Real data: Binance via Rust inside Tauri, otherwise public REST from the browser. */
+function provider(source: SourceId, perp: boolean): DataProvider {
+  switch (source) {
+    case 'binance':
+      return isTauri() && !perp ? new TauriProvider() : new BinanceRestProvider(perp);
+    case 'bitget':
+      return new BitgetProvider({ perp });
+    case 'bitunix':
+      return new BitunixProvider();
+    case 'bybit':
+      return new BybitProvider({ perp });
+    case 'coinbase':
+      return new CoinbaseProvider();
+    case 'kraken':
+      return new KrakenProvider({ perp });
+    case 'csv':
+      return new CsvProvider();
+  }
+}
+
+/** Real data: Binance spot via Rust inside Tauri, otherwise public REST. */
 export function createPrimaryProvider(): DataProvider {
-  const binance: DataProvider = isTauri() ? new TauriProvider() : new BinanceRestProvider();
-  const others: Record<Exclude<SourceId, 'binance'>, DataProvider> = {
-    bybit: new BybitProvider(),
-    coinbase: new CoinbaseProvider(),
-    kraken: new KrakenProvider(),
-    csv: new CsvProvider(),
-  };
-  return new RoutingProvider((s) => (s === 'binance' ? binance : others[s]));
+  const made = new Map<string, DataProvider>();
+  return new RoutingProvider((source, perp) => {
+    const key = `${source}${perp ? PERP : ''}`;
+    const p = made.get(key) ?? provider(source, perp);
+    made.set(key, p);
+    return p;
+  });
 }
 
 /** Offline demo data for exchange symbols; imported datasets are real and always served as is. */
@@ -54,32 +89,39 @@ const noopStream = (h: KlineHandlers) => {
   return () => {};
 };
 
+function liveStream(source: Exchange, perp: boolean): StreamingProvider {
+  switch (source) {
+    case 'binance':
+      return new BinanceStream(perp ? { url: BINANCE_PERP_WS } : {});
+    case 'bitget':
+      return new BitgetStream({ perp });
+    case 'bitunix':
+      return new BitunixStream();
+    case 'bybit':
+      return new BybitStream({ perp });
+    case 'coinbase':
+      return new CoinbaseStream();
+    case 'kraken':
+      return new KrakenStream({ perp });
+  }
+}
+
 class RoutingStream implements StreamingProvider {
   readonly id = 'router';
   private readonly cache = new Map<string, StreamingProvider>();
   constructor(private readonly demo: boolean) {}
 
-  private stream(source: Exclude<SourceId, 'csv'>): StreamingProvider {
-    let s = this.cache.get(source);
-    if (!s) {
-      s = this.demo
-        ? new DemoStream()
-        : source === 'binance'
-          ? new BinanceStream()
-          : source === 'bybit'
-            ? new BybitStream()
-            : source === 'coinbase'
-              ? new CoinbaseStream()
-              : new KrakenStream();
-      this.cache.set(source, s);
-    }
+  private stream(source: Exchange, perp: boolean): StreamingProvider {
+    const key = `${source}${perp ? PERP : ''}`;
+    const s = this.cache.get(key) ?? (this.demo ? new DemoStream() : liveStream(source, perp));
+    this.cache.set(key, s);
     return s;
   }
 
   subscribeKlines(id: string, tf: Timeframe, h: KlineHandlers, seed?: Candle): () => void {
     const { source, symbol } = parseSymbolId(id);
     if (source === 'csv') return noopStream(h);
-    return this.stream(source).subscribeKlines(symbol, tf, h, seed);
+    return this.stream(source, isPerp(symbol)).subscribeKlines(withoutPerp(symbol), tf, h, seed);
   }
 
   subscribeTickers(
@@ -89,22 +131,26 @@ class RoutingStream implements StreamingProvider {
   ): () => void {
     // Ticks echo the id exactly as it was requested (`BTCUSDT` or `binance:BTCUSDT`), so callers
     // that stored legacy plain symbols keep matching.
-    const groups = new Map<Exclude<SourceId, 'csv'>, Map<string, string>>();
+    const groups = new Map<
+      string,
+      { source: Exchange; perp: boolean; back: Map<string, string> }
+    >();
     for (const id of ids) {
       const { source, symbol } = parseSymbolId(id);
       if (source === 'csv') continue;
-      const g = groups.get(source) ?? new Map<string, string>();
-      g.set(symbol.toUpperCase(), id);
-      groups.set(source, g);
+      const perp = isPerp(symbol);
+      const key = `${source}${perp ? PERP : ''}`;
+      const g = groups.get(key) ?? { source, perp, back: new Map<string, string>() };
+      g.back.set(withoutPerp(symbol).toUpperCase(), id);
+      groups.set(key, g);
     }
-    const stops = [...groups].map(([source, back]) =>
-      this.stream(source).subscribeTickers(
+    const stops = [...groups.values()].map(({ source, perp, back }) =>
+      this.stream(source, perp).subscribeTickers(
         [...back.keys()],
-        (t) =>
-          onTick({
-            ...t,
-            symbol: back.get(t.symbol.toUpperCase()) ?? makeSymbolId(source, t.symbol),
-          }),
+        (t) => {
+          const id = back.get(t.symbol.toUpperCase());
+          if (id) onTick({ ...t, symbol: id });
+        },
         onStatus,
       ),
     );
@@ -120,19 +166,29 @@ export function createStreamingProvider(demo: boolean): StreamingProvider {
 
 const LIST_TTL_MS = 12 * 3600_000;
 const memory = new Map<SourceId, SourceSymbol[]>();
+const cacheKey = (source: SourceId) => `openwick.symbols.v2.${source}`;
+
+/** `[symbol, base, quote]`: some exchanges list thousands, and the storage is shared with everything else. */
+type Packed = [string, string, string];
 
 function readCached(source: SourceId): SourceSymbol[] | null {
   try {
-    const raw = JSON.parse(localStorage.getItem(`openwick.symbols.${source}.v1`) ?? 'null') as {
+    localStorage.removeItem(`openwick.symbols.${source}.v1`);
+    const raw = JSON.parse(localStorage.getItem(cacheKey(source)) ?? 'null') as {
       at: number;
-      list: SourceSymbol[];
+      list: Packed[];
     } | null;
-    if (raw && Array.isArray(raw.list) && Date.now() - raw.at < LIST_TTL_MS) return raw.list;
+    if (raw && Array.isArray(raw.list) && Date.now() - raw.at < LIST_TTL_MS)
+      return raw.list.map(([s, b, q]) => sourceSymbol(source, withoutPerp(s), b, q, isPerp(s)));
   } catch {
     /* ignore */
   }
   return null;
 }
+
+/** Sources that work here: some exchanges answer the installed app only. */
+export const availableSources = (): SourceId[] =>
+  SOURCE_IDS.filter((s) => SOURCES[s].appOnly !== 'all' || isTauri());
 
 export function curatedBinanceSymbols(): SourceSymbol[] {
   return CURATED_SYMBOLS.map((s) => ({
@@ -156,31 +212,53 @@ export function importedSymbols(): SourceSymbol[] {
   }));
 }
 
+/** One request per market, so that futures an exchange blocks in some countries do not take spot down with them. */
+function symbolRequests(source: Exchange, signal?: AbortSignal): Promise<SourceSymbol[]>[] {
+  switch (source) {
+    case 'binance':
+      return [Promise.resolve(curatedBinanceSymbols()), fetchBinancePerps({ signal })];
+    case 'bitget':
+      return [fetchBitgetSymbols({ signal }), fetchBitgetSymbols({ signal, perp: true })];
+    case 'bitunix':
+      return [fetchBitunixSymbols({ signal })];
+    case 'bybit':
+      return [fetchBybitSymbols({ signal }), fetchBybitSymbols({ signal, perp: true })];
+    case 'coinbase':
+      return [fetchCoinbaseSymbols({ signal })];
+    case 'kraken':
+      return [
+        fetchKrakenSymbols({ signal }),
+        ...(isTauri() ? [fetchKrakenSymbols({ signal, perp: true })] : []),
+      ];
+  }
+}
+
 /**
- * Symbols a source offers. Binance is a curated list (any other pair can still be typed),
- * imported datasets come from the local index, the other exchanges are fetched once and cached
- * for 12 hours.
+ * Symbols a source offers, fetched once and cached for 12 hours. Binance spot is a curated list (any other pair can
+ * still be typed); imported datasets come from the local index.
  */
 export async function listSourceSymbols(
   source: SourceId,
   signal?: AbortSignal,
 ): Promise<SourceSymbol[]> {
-  if (source === 'binance') return curatedBinanceSymbols();
   if (source === 'csv') return importedSymbols();
   const hit = memory.get(source) ?? readCached(source);
   if (hit) {
     memory.set(source, hit);
     return hit;
   }
-  const list =
-    source === 'bybit'
-      ? await fetchBybitSymbols({ signal })
-      : source === 'coinbase'
-        ? await fetchCoinbaseSymbols({ signal })
-        : await fetchKrakenSymbols({ signal });
+  const parts = await Promise.allSettled(symbolRequests(source, signal));
+  signal?.throwIfAborted();
+  const failed = parts.find((p) => p.status === 'rejected');
+  if (failed && parts.every((p) => p.status === 'rejected')) throw failed.reason;
+  const list = parts
+    .flatMap((p) => (p.status === 'fulfilled' ? p.value : []))
+    .filter((s) => isValidSymbolPart(source, s.symbol));
   memory.set(source, list);
+  if (failed) return list; // asked again on the next start
   try {
-    localStorage.setItem(`openwick.symbols.${source}.v1`, JSON.stringify({ at: Date.now(), list }));
+    const packed = list.map((s): Packed => [s.symbol, s.base, s.quote]);
+    localStorage.setItem(cacheKey(source), JSON.stringify({ at: Date.now(), list: packed }));
   } catch {
     /* too big or disabled: memory cache is enough */
   }

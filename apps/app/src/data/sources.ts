@@ -2,7 +2,15 @@ import { TIMEFRAMES, TIMEFRAME_MS, type Timeframe } from './types';
 import { getCsvMeta } from './csv-store';
 
 /** Data sources the app can read candles from. `csv` = datasets imported by the user. */
-export const SOURCE_IDS = ['binance', 'bybit', 'coinbase', 'kraken', 'csv'] as const;
+export const SOURCE_IDS = [
+  'binance',
+  'bitget',
+  'bitunix',
+  'bybit',
+  'coinbase',
+  'kraken',
+  'csv',
+] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 
 export const isSourceId = (v: unknown): v is SourceId =>
@@ -22,26 +30,64 @@ export interface SourceMeta {
   sep: string;
   /** Does the source stream live updates? */
   live: boolean;
+  /** Bar sizes of its perpetual futures (`BTCUSDT.P`). Missing: the source has none here. */
+  perps?: readonly Timeframe[];
+  /** Set when there is no spot market at all. */
+  perpsOnly?: boolean;
+  /** The exchange does not let web pages read this, only the installed app can. */
+  appOnly?: 'all' | 'perps';
 }
 
 const tf = (...l: Timeframe[]): readonly Timeframe[] => l;
+const without = (...l: Timeframe[]) => TIMEFRAMES.filter((t) => !l.includes(t));
+
+/** As on TradingView: `BTCUSDT` is spot, `BTCUSDT.P` the perpetual future. Their prices differ. */
+export const PERP = '.P';
+export const isPerp = (symbol: string): boolean => symbol.toUpperCase().endsWith(PERP);
+/** The exchange's part of the name, without our mark. */
+export const withoutPerp = (symbol: string): string =>
+  isPerp(symbol) ? symbol.slice(0, -PERP.length) : symbol;
 
 export const SOURCES: Record<SourceId, SourceMeta> = {
   binance: {
     id: 'binance',
-    label: 'Binance spot',
+    label: 'Binance',
     short: 'Binance',
     timeframes: TIMEFRAMES,
+    perps: without('1s'),
+    defaultQuote: 'USDT',
+    sep: '',
+    live: true,
+  },
+  bitget: {
+    id: 'bitget',
+    label: 'Bitget',
+    short: 'Bitget',
+    timeframes: without('1s', '8h'),
+    perps: without('1s', '8h'),
+    defaultQuote: 'USDT',
+    sep: '',
+    live: true,
+  },
+  bitunix: {
+    id: 'bitunix',
+    label: 'Bitunix',
+    short: 'Bitunix',
+    timeframes: without('1s'),
+    perps: without('1s'),
+    perpsOnly: true,
+    appOnly: 'all',
     defaultQuote: 'USDT',
     sep: '',
     live: true,
   },
   bybit: {
     id: 'bybit',
-    label: 'Bybit spot',
+    label: 'Bybit',
     short: 'Bybit',
     // No 1s, 8h or 3d on Bybit.
-    timeframes: tf('1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d', '1w', '1M'),
+    timeframes: without('1s', '8h', '3d'),
+    perps: without('1s', '8h', '3d'),
     defaultQuote: 'USDT',
     sep: '',
     live: true,
@@ -58,10 +104,12 @@ export const SOURCES: Record<SourceId, SourceMeta> = {
   },
   kraken: {
     id: 'kraken',
-    label: 'Kraken spot',
+    label: 'Kraken',
     short: 'Kraken',
     // Kraken OHLC: 1, 5, 15, 30, 60, 240, 1440, 10080, 21600 minutes (15d is not offered here).
     timeframes: tf('1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'),
+    perps: tf('1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'),
+    appOnly: 'perps',
     defaultQuote: 'USD',
     sep: '',
     live: true,
@@ -115,13 +163,23 @@ export function normalizeSymbolId(raw: unknown): string | null {
   const t = raw.trim();
   if (!t) return null;
   const { source, symbol } = parseSymbolId(t);
-  const sym = source === 'csv' ? symbol : symbol.toUpperCase();
+  let sym = source === 'csv' ? symbol : symbol.toUpperCase();
+  if (source !== 'csv') {
+    if (isPerp(sym) && !SOURCES[source].perps) return null;
+    if (!isPerp(sym) && SOURCES[source].perpsOnly) sym += PERP;
+  }
   return isValidSymbolPart(source, sym) ? makeSymbolId(source, sym) : null;
 }
 
 /** Text shown to people: plain symbol (no prefix) for Binance, `Source:SYMBOL` otherwise is too noisy; the chip shows the source. */
 export function displaySymbol(id: string): string {
   return parseSymbolId(id).symbol;
+}
+
+/** Exchange and kind of market: `Bitget`, `Bitget Perp`. */
+export function sourceLabel(id: string): string {
+  const { source, symbol } = parseSymbolId(id);
+  return SOURCES[source].short + (source !== 'csv' && isPerp(symbol) ? ' Perp' : '');
 }
 
 export function sourceOf(id: string): SourceId {
@@ -148,16 +206,20 @@ export function completeSymbolInput(text: string, fallback: SourceId = 'binance'
   if (source === 'csv') return normalizeSymbolId(makeSymbolId('csv', sym));
   sym = sym.toUpperCase();
   const m = SOURCES[source];
+  // Exchanges with futures only: `BTC` can only mean the perpetual.
+  const perp = isPerp(sym) || m.perpsOnly === true;
+  sym = withoutPerp(sym);
   if (m.defaultQuote && !sym.includes(m.sep || '\u0000') && !sym.endsWith(m.defaultQuote)) {
     if (sym.length <= 6 && /^[A-Z0-9]+$/.test(sym)) sym = `${sym}${m.sep}${m.defaultQuote}`;
   }
-  return normalizeSymbolId(makeSymbolId(source, sym));
+  return normalizeSymbolId(makeSymbolId(source, perp ? sym + PERP : sym));
 }
 
 /** Timeframes the symbol's source can serve (CSV: the file's own bar size and its multiples). */
 export function timeframesFor(id: string): readonly Timeframe[] {
   const { source, symbol } = parseSymbolId(id);
-  if (source !== 'csv') return SOURCES[source].timeframes;
+  if (source !== 'csv')
+    return (isPerp(symbol) && SOURCES[source].perps) || SOURCES[source].timeframes;
   const meta = getCsvMeta(symbol);
   if (!meta) return TIMEFRAMES;
   return TIMEFRAMES.filter(
@@ -211,12 +273,16 @@ const QUOTES = ['USDT', 'USDC', 'FDUSD', 'USD', 'EUR', 'GBP', 'JPY', 'BTC', 'ETH
 
 /** Split an id into base and quote for compact lists (`BTCUSDT` → `BTC` + `USDT`). */
 export function symbolParts(id: string): { base: string; quote: string; source: SourceId } {
-  const { source, symbol } = parseSymbolId(id);
+  const { source, symbol: full } = parseSymbolId(id);
+  const symbol = source === 'csv' ? full : withoutPerp(full);
   if (source === 'csv') return { base: symbol, quote: '', source };
   if (symbol.includes('-')) {
     const [b = symbol, q = ''] = symbol.split('-');
     return { base: b, quote: q, source };
   }
+  // Bybit names its USDC futures `BTCPERP`.
+  if (source === 'bybit' && isPerp(full) && symbol.endsWith('PERP'))
+    return { base: symbol.slice(0, -4), quote: 'USDC', source };
   const q = QUOTES.find((x) => symbol.length > x.length && symbol.endsWith(x));
   return q
     ? { base: symbol.slice(0, -q.length), quote: q, source }

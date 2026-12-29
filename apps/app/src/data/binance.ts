@@ -1,7 +1,10 @@
 import type { Candle } from '@openwick/chart';
+import { isObj, sourceSymbol, type ExchangeOptions, type SourceSymbol } from './exchange-common';
+import { fetchJson } from './http';
 import { DataError, type DataProvider, type KlinesRequest, type KlinesResult } from './types';
 
 const BASE = 'https://api.binance.com/api/v3/klines';
+const PERP_BASE = 'https://fapi.binance.com/fapi/v1';
 
 /**
  * Parse Binance's kline array-of-arrays:
@@ -26,10 +29,30 @@ export function parseBinanceKlines(raw: unknown): Candle[] {
   return out;
 }
 
-/** Public, key-less Binance spot klines fetched straight from the browser. */
+/** `/fapi/v1/exchangeInfo`: the perpetual futures. */
+export function parseBinancePerps(raw: unknown): SourceSymbol[] {
+  if (!isObj(raw) || !Array.isArray(raw.symbols))
+    throw new DataError('Unexpected response from Binance');
+  return raw.symbols
+    .filter((s) => isObj(s) && s.contractType === 'PERPETUAL' && s.status === 'TRADING')
+    .map((s) =>
+      sourceSymbol('binance', String(s.symbol), String(s.baseAsset), String(s.quoteAsset), true),
+    );
+}
+
+export async function fetchBinancePerps(
+  o: ExchangeOptions & { signal?: AbortSignal } = {},
+): Promise<SourceSymbol[]> {
+  return parseBinancePerps(
+    await fetchJson(`${PERP_BASE}/exchangeInfo`, { label: 'Binance', retries: 1, ...o }),
+  );
+}
+
+/** Public, key-less Binance klines fetched straight from the browser. */
 export class BinanceRestProvider implements DataProvider {
   readonly id = 'binance-rest';
   readonly label = 'Binance (public REST)';
+  constructor(private readonly perp = false) {}
 
   async getKlines({
     symbol,
@@ -38,7 +61,7 @@ export class BinanceRestProvider implements DataProvider {
     before,
     signal,
   }: KlinesRequest): Promise<KlinesResult> {
-    const url = `${BASE}?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&limit=${limit}${before === undefined ? '' : `&endTime=${before - 1}`}`;
+    const url = `${this.perp ? `${PERP_BASE}/klines` : BASE}?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&limit=${limit}${before === undefined ? '' : `&endTime=${before - 1}`}`;
     let res: Response;
     try {
       res = await fetch(url, { signal });

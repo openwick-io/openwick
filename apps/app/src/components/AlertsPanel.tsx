@@ -1,3 +1,4 @@
+import { SourceTag } from './DataSourceSearch';
 import { useState } from 'react';
 import { describeCondition } from '../alerts/evaluate';
 import { notifyPermission, requestNotifyPermission } from '../alerts/notify';
@@ -73,6 +74,7 @@ export function AlertsPanel(p: {
                     onClick={() => p.onSymbol(a.symbol)}
                   >
                     {displaySymbol(a.symbol)}
+                    <SourceTag id={a.symbol} />
                   </button>
                   <span className="alert-cond">{describeCondition(a)}</span>
                   <small className="alert-meta">
@@ -158,7 +160,8 @@ export function AlertsPanel(p: {
           <ul className="alert-log" data-testid="alert-history">
             {history.map((f) => (
               <li key={f.id} data-testid={`alert-history-${f.id}`}>
-                <b>{displaySymbol(f.symbol)}</b> <span>{f.text}</span>
+                <b>{displaySymbol(f.symbol)}</b>
+                <SourceTag id={f.symbol} /> <span>{f.text}</span>
                 {f.message && <small> · {f.message}</small>}
                 <small className="alert-time">{ago(f.time)}</small>
               </li>

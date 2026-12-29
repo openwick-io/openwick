@@ -7,6 +7,11 @@ All notable changes to Openwick are documented here. The format follows
 
 ### Added
 
+- Charts of every exchange you trade on: Bitget, Bitunix (desktop app), and perpetual futures at Binance, Bitget, Bybit
+  and Kraken (desktop app), next to spot. `BTCUSDT.P` is the perpetual. The exchange is named on every symbol: search,
+  chart, watchlist, order ticket, positions and alerts.
+- The + of the watchlist opens the full symbol search and adds several symbols in one go.
+- The symbol search looks at all exchanges at once, best match first.
 - Paper trading: a Trade tab, an order ticket and your positions and orders on the chart. Market, limit and stop orders
   with take profit and stop loss, on real prices with invented money. No account needed.
 - Build your own chart layout: split any chart to the right or below, drag the dividers to resize, drag a chart next to

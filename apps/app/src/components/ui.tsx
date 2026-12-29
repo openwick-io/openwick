@@ -4,13 +4,20 @@ import { useBackClose } from './phone/Sheet';
 import { isAndroidApp } from '../lib/androidBack';
 
 /** Call `onClose` on a pointerdown outside `ref` or on Escape while `active`. */
-export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => void, active = true) {
+export function useDismiss(
+  ref: RefObject<HTMLElement | null>,
+  onClose: () => void,
+  active = true,
+  /** A second element that counts as inside, for a popover rendered elsewhere. */
+  also?: RefObject<HTMLElement | null>,
+) {
   const cb = useRef(onClose);
   cb.current = onClose;
   useEffect(() => {
     if (!active) return;
     const down = (e: PointerEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) cb.current();
+      const t = e.target as Node;
+      if (ref.current && !ref.current.contains(t) && !also?.current?.contains(t)) cb.current();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') cb.current();
@@ -21,7 +28,7 @@ export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => vo
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('keydown', key);
     };
-  }, [ref, active]);
+  }, [ref, active, also]);
 }
 
 export function IconButton({

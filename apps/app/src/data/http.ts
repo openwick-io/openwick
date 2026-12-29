@@ -52,7 +52,7 @@ export async function fetchJson(url: string, o: FetchJsonOptions): Promise<unkno
     try {
       res = await doFetch(url, { signal: o.signal });
     } catch (e) {
-      if (o.signal?.aborted) throw e;
+      if (o.signal?.aborted || e instanceof DataError) throw e;
       if (attempt < retries) {
         await wait(400 * 2 ** attempt);
         continue;

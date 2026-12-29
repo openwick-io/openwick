@@ -11,6 +11,8 @@ import {
 } from './stream';
 
 const DEFAULT_URL = 'wss://stream.binance.com:9443';
+/** Futures market data. Without `/market` the server accepts the connection and stays silent. */
+export const BINANCE_PERP_WS = 'wss://fstream.binance.com/market';
 
 export interface BinanceStreamOptions {
   /** Base WebSocket URL without path (default `wss://stream.binance.com:9443`). */
