@@ -96,9 +96,6 @@
   display: flex;
   flex-direction: column;
 }
-.ph-chart .layout-grid {
-  gap: 1px;
-}
 .ph-chart .layout-cell {
   border-radius: 0;
 }
@@ -769,4 +766,18 @@
 [data-form='phone'] .ph-drawsheet .drawset-btn {
   height: 36px;
   font-size: 14px;
+}
+
+/* A column on the left, clear of the round drawing button. Splitting is in the Layout menu. */
+.app-phone .chart-tools {
+  right: auto;
+  left: 6px;
+  flex-direction: column;
+}
+.app-phone .chart-tools .icon-btn {
+  width: 40px;
+  height: 40px;
+}
+.app-phone .chart-split {
+  display: none;
 }

@@ -60,6 +60,7 @@ Everything else is in the [guide for AI agents](docs/MCP.md).
   live prices and PNG snapshots. A labelled demo dataset works offline.
 - **About 85 drawing tools** in 13 groups: lines, channels, pitchforks, the full Fibonacci family, Gann, harmonic and
   chart patterns, Elliott waves, positions, anchored VWAP, volume profile and more. Magnet, lock, hide, undo and redo.
+- **Your own layouts.** Up to 8 charts: split, resize, move and save them, with synced time, symbol and crosshair.
 - **Indicators.** SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV and volume, in the chart or
   in their own panes.
 - **Scripts and backtests.** Write indicators and strategies in Starlark, run them locally (wasm in the browser, the
@@ -133,7 +134,6 @@ See [docs/development.md](docs/development.md) for the desktop app, tests and la
 
 - Hosted alerts for when your device is off (alerts on your own device are included today)
 - More exchanges and user-supplied data sources
-- Saved layouts with multiple charts
 - A WebGL rendering backend
 - Signed desktop and Android releases, an iOS build
 

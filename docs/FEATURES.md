@@ -87,7 +87,7 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
    stickers, multi-select. (Done: templates, per-tool defaults, tool search + favourites, magnet off/weak/strong,
    bars pattern, ghost feed, emoji stickers, fill/font/level-colour/label settings, per-drawing lock, z-order,
    duplicate / copy / paste, right-click menu, arrow nudge, Shift angle constraint.)
-3. Saved multi-chart layouts, replay mode. (Local alerts shipped, see below.)
+3. (Done: own layouts with up to 8 charts, replay mode, local alerts.)
 4. More data sources, remaining: OKX and other exchanges, futures/perpetual markets, user API keys and custom
    endpoints, older-history paging while scrolling left (the providers paginate already, the chart does not
    ask yet), live ticker for imported data. (Done: see "Data sources" below.)

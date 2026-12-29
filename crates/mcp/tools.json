@@ -171,7 +171,7 @@
   {
     "name": "set_chart",
     "title": "Change the chart",
-    "description": "Change market, timeframe, chart type, price scale, visible time range or the layout. Everything applies to the focused chart; use focus to move to another one. Waits until the data is loaded.",
+    "description": "Change market, timeframe, chart type, price scale, visible time range or the layout, add a chart or close one. Everything applies to the focused chart; use focus to move to another one. Waits until the data is loaded.",
     "where": "app",
     "readOnly": false,
     "destructive": false,
@@ -216,14 +216,23 @@
         },
         "layout": {
           "type": "string",
-          "description": "1 = one chart, 2v = two side by side, 2h = two stacked, 3 = three, 4 = two by two",
+          "description": "A ready-made layout: 1 = one chart, 2v = two side by side, 2h = two stacked, 3 = three, 4 = two by two. Use add and close for others.",
           "enum": ["1", "2v", "2h", "3", "4"]
         },
         "focus": {
           "type": "integer",
           "description": "Chart to work on, counted from 1",
           "minimum": 1,
-          "maximum": 4
+          "maximum": 8
+        },
+        "add": {
+          "type": "string",
+          "description": "Add a chart next to the focused one (up to 8). It starts with the same market, gets the focus, and the rest of this call applies to it.",
+          "enum": ["right", "below"]
+        },
+        "close": {
+          "type": "boolean",
+          "description": "Close the focused chart. The rest of this call applies to the chart that gets the focus."
         },
         "from": {
           "type": "integer",
