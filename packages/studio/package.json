@@ -12,6 +12,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./analysis": "./src/analysis.ts",
     "./editor.css": "./src/editor.css",
     "./studio.css": "./src/studio.css",
     "./base.css": "./src/base.css"

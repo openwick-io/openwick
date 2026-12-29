@@ -5,7 +5,7 @@ import { CandleChart } from './CandleChart';
 import type { ChartMarker } from './CandleChart';
 import { Sparkline } from './Sparkline';
 import { priceNum } from './format';
-import { equityPoints, tradesFrom } from './analysis';
+import { equityPoints, backtest } from './analysis';
 import type { ParamDef, RunOut } from './analysis';
 import type { DatasetMeta } from './datasets';
 import { SxI } from './icons';
@@ -352,10 +352,12 @@ export function BacktestPanel({
   kind: 'strategy' | 'indicator';
 }) {
   const r = run.result;
-  const trades = useMemo(
-    () => (r && !r.error ? tradesFrom(r.signals, run.bars) : []),
+  const test = useMemo(
+    () => (r && !r.error && r.stats && run.bars.length ? backtest(r.signals, run.bars) : null),
     [r, run.bars],
   );
+  const trades = useMemo(() => test?.trades ?? [], [test]);
+  const stats = test?.stats;
   const eq = useMemo(() => equityPoints(trades), [trades]);
   return (
     <div className="sx-bt">
@@ -372,7 +374,7 @@ export function BacktestPanel({
           <span>Run the project to see strategy statistics and trades.</span>
         </div>
       )}
-      {r && !r.error && r.stats && (
+      {stats && (
         <>
           {run.stale && (
             <p className="sx-stale small">
@@ -380,24 +382,24 @@ export function BacktestPanel({
             </p>
           )}
           <div className="sx-kpis">
-            <Stat label="Trades" value={r.stats.trades} />
+            <Stat label="Trades" value={stats.trades} />
             <Stat
               label="Win rate"
-              value={r.stats.win_rate === null ? '–' : `${r.stats.win_rate.toFixed(0)}%`}
+              value={stats.win_rate === null ? '–' : `${stats.win_rate.toFixed(0)}%`}
             />
             <Stat
               label="Net return"
               value={
                 <span
-                  className={r.stats.net_return_pct >= 0 ? 'up' : 'down'}
-                >{`${r.stats.net_return_pct >= 0 ? '+' : ''}${r.stats.net_return_pct.toFixed(2)}%`}</span>
+                  className={stats.net_return_pct >= 0 ? 'up' : 'down'}
+                >{`${stats.net_return_pct >= 0 ? '+' : ''}${stats.net_return_pct.toFixed(2)}%`}</span>
               }
-              hint="Long / flat, no fees"
+              hint="Long / flat, stops and targets, no fees"
             />
             <Stat
               label="Max drawdown"
               value={
-                <span className="down">{`-${Math.abs(r.stats.max_drawdown_pct).toFixed(2)}%`}</span>
+                <span className="down">{`-${Math.abs(stats.max_drawdown_pct).toFixed(2)}%`}</span>
               }
             />
             <div className="sx-stat sx-eq" aria-label="Equity curve">
@@ -433,6 +435,9 @@ export function BacktestPanel({
                     <td className="r num">{priceNum(t.entry)}</td>
                     <td className="num small">
                       {t.exitT ? fmtT(t.exitT) : <span className="chip chip-info">open</span>}
+                      {(t.by === 'stop' || t.by === 'target') && (
+                        <span className="muted"> {t.by}</span>
+                      )}
                     </td>
                     <td className="r num">{t.exit !== null ? priceNum(t.exit) : '–'}</td>
                     <td

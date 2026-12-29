@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { formatValue, pricePrecision } from '@openwick/chart';
+import type { Signal, Trade } from '@openwick/studio';
 import type { ScriptRun } from '../state/useScripts';
 import type { ScriptStudyConfig } from '../state/workspace';
 import { Icon } from './icons';
@@ -16,6 +17,54 @@ const pct = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
 export interface StrategyEntry {
   study: ScriptStudyConfig;
   run: ScriptRun | undefined;
+}
+
+interface Row {
+  key: string;
+  time: number;
+  side: Signal['side'];
+  label: string;
+  price: number;
+  ret: number | null;
+  note: string;
+}
+
+/** The signals, plus a row for each trade that ended at its stop or target. Newest first, at most 500. */
+export function strategyRows(signals: Signal[], trades: Trade[]): Row[] {
+  const exits = new Map<number, Trade>(); // by exit signal: at most one trade closes per bar and price
+  const rows: Row[] = [];
+  for (const t of trades) {
+    if (t.exitT === null || t.exit === null) continue;
+    if (t.by === 'signal') exits.set(t.exitT, t);
+    else
+      rows.push({
+        key: `x${t.n}`,
+        time: t.exitT,
+        side: 'close',
+        label: t.by === 'stop' ? 'stop' : 'target',
+        price: t.exit,
+        ret: t.retPct,
+        note: t.by === 'stop' ? 'Left at the stop' : 'Left at the target',
+      });
+  }
+  signals.forEach((s, i) => {
+    const t = s.side === 'buy' ? undefined : exits.get(s.bar_time);
+    if (t) exits.delete(s.bar_time);
+    rows.push({
+      key: `s${i}`,
+      time: s.bar_time,
+      side: s.side,
+      label: s.side,
+      price: s.price,
+      ret: t?.retPct ?? null,
+      note: s.note,
+    });
+  });
+  // Stable: on the same bar the level was hit before the signals at the close.
+  return rows
+    .sort((a, b) => a.time - b.time)
+    .reverse()
+    .slice(0, 500);
 }
 
 /** Strategy tab: backtest stats and signals of a strategy script on the chart. */
@@ -49,25 +98,9 @@ export function StrategyPanel({
     );
   const e = entries.find((x) => x.study.id === pick) ?? (entries[0] as StrategyEntry);
   const rr = e.run?.result;
-  const stats = rr?.stats;
+  const stats = e.run?.test?.stats;
   const signals = rr?.signals ?? [];
-  // Pair entries with exits (long/flat) to show the return of each closed trade.
-  const rets: (number | null)[] = [];
-  let entry: number | null = null;
-  for (const s of signals) {
-    if (s.side === 'buy') {
-      entry ??= s.price;
-      rets.push(null);
-    } else if (entry !== null) {
-      rets.push((s.price / entry - 1) * 100);
-      entry = null;
-    } else rets.push(null);
-  }
-  // newest first, capped so very chatty strategies stay responsive
-  const order = signals
-    .map((_, i) => i)
-    .reverse()
-    .slice(0, 500);
+  const rows = strategyRows(signals, e.run?.test?.trades ?? []);
   const stat = (label: string, value: string, tone?: string) => (
     <div className="st-tile">
       <span>{label}</span>
@@ -111,7 +144,8 @@ export function StrategyPanel({
           {stat('Net return', pct(stats.net_return_pct), stats.net_return_pct >= 0 ? 'up' : 'down')}
           {stat('Max drawdown', `${stats.max_drawdown_pct.toFixed(2)}%`, 'down')}
           <small className="st-note">
-            Long/flat backtest on the bars shown, no promise about the future.
+            Long/flat test on the bars shown, with stops and targets, without fees. No promise about
+            the future.
           </small>
         </div>
       )}
@@ -127,23 +161,19 @@ export function StrategyPanel({
             </tr>
           </thead>
           <tbody>
-            {order.map((i) => {
-              const s = signals[i] as (typeof signals)[number];
-              const r = rets[i];
-              return (
-                <tr key={i}>
-                  <td className="num">{fmtTime(s.bar_time)}</td>
-                  <td>
-                    <span className={`side-chip ${sideClass(s.side)}`}>{s.side}</span>
-                  </td>
-                  <td className="num">{formatValue(s.price, pricePrecision(s.price))}</td>
-                  <td className={`num ${r == null ? '' : r >= 0 ? 'up' : 'down'}`}>
-                    {r == null ? '—' : pct(r)}
-                  </td>
-                  <td className="muted">{s.note}</td>
-                </tr>
-              );
-            })}
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <td className="num">{fmtTime(r.time)}</td>
+                <td>
+                  <span className={`side-chip ${sideClass(r.side)}`}>{r.label}</span>
+                </td>
+                <td className="num">{formatValue(r.price, pricePrecision(r.price))}</td>
+                <td className={`num ${r.ret === null ? '' : r.ret >= 0 ? 'up' : 'down'}`}>
+                  {r.ret === null ? '—' : pct(r.ret)}
+                </td>
+                <td className="muted">{r.note}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       ) : (

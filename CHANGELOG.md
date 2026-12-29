@@ -22,6 +22,12 @@ All notable changes to Openwick are documented here. The format follows
 - The desktop app uses the operating system's notifications for alerts, without asking for permission in the app first.
 - Starting the desktop app while it is already running shows the open window instead of a second one.
 
+### Fixed
+
+- The Strategy tab and the Studio's backtest count stops and targets, like openwick.io. Before, a trade that left at its
+  stop was treated as still open, which could make a result far too bad or too good. Trades that ended at a stop or
+  target are now listed.
+
 ## [0.5.1] - 2026-12-16
 
 ### Changed
