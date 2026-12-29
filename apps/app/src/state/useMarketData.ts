@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Candle, Chart } from '@openwick/chart';
+import { timeSync } from './timeSync';
 import {
   TIMEFRAME_MS,
   createFallbackProvider,
@@ -65,12 +66,12 @@ export function useMarketData(opts: {
   }, []);
 
   useEffect(() => {
+    setState((s) => (s.status === 'loading' ? s : { status: 'loading' }));
+    setLive('offline');
+    candlesRef.current = [];
     if (!chart) return;
     const ctrl = new AbortController();
     let unsubscribe: (() => void) | null = null;
-    setState({ status: 'loading' });
-    setLive('offline');
-    candlesRef.current = [];
     const req = { symbol, timeframe, limit: historyLimit(demo), signal: ctrl.signal };
     const provider = demo ? createFallbackProvider() : createPrimaryProvider();
 
@@ -81,6 +82,7 @@ export function useMarketData(opts: {
         if (r.candles.length === 0) throw new Error(`No data for ${symbol}`);
         candlesRef.current = r.candles.slice();
         chart.setData(candlesRef.current, TIMEFRAME_MS[timeframe]);
+        timeSync.loaded(chart);
         setState({ status: 'ready', source: r.source, synthetic: r.synthetic });
         setVersion((v) => v + 1);
         setBarCount(r.candles.length);
@@ -100,6 +102,7 @@ export function useMarketData(opts: {
                 setBarCount(arr.length);
               }
               chart.update(c);
+              timeSync.followed(chart);
               onTickRef.current?.(symbol, timeframe, c, closed, arr);
               scheduleBump();
             },
@@ -115,6 +118,7 @@ export function useMarketData(opts: {
 
     return () => {
       ctrl.abort();
+      timeSync.unloaded(chart);
       unsubscribe?.();
     };
   }, [chart, symbol, timeframe, demo, reloadKey, scheduleBump]);

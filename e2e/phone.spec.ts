@@ -254,4 +254,17 @@ test.describe('phone layout', () => {
     await expect(page.getByTestId('drawbar')).toBeVisible();
     await expect(page.getByTestId('phone-shell')).toHaveCount(0);
   });
+
+  test('a chart is added and closed from the menu', async ({ page }) => {
+    await openPhone(page);
+    await page.getByTestId('ph-tab-menu').tap();
+    await page.getByTestId('layout-button').tap();
+    await page.getByTestId('layout-add-below').tap();
+    await page.getByTestId('ph-tab-chart').tap();
+    await expect(page.locator('[data-testid^="cell-"]')).toHaveCount(2);
+    await page.getByTestId('chart-close-2').tap();
+    await expect(page.locator('[data-testid^="cell-"]')).toHaveCount(1);
+    await page.getByTestId('toast-chart-closed').tap();
+    await expect(page.locator('[data-testid^="cell-"]')).toHaveCount(2);
+  });
 });

@@ -17,6 +17,8 @@ import { ReplayEngine, indexAtTime, type ReplayView } from '../replay/engine';
 import { buildIndicatorStudy, type ComputedStudy, type IndicatorCache } from '../studies/build';
 import { getTheme, useThemeRevision } from '../theme';
 import { setCrosshair } from './crosshair';
+import { MAX_CELLS } from './layoutTree';
+import { timeSync } from './timeSync';
 import { useMarketData } from './useMarketData';
 import { useScripts, type ScriptRun } from './useScripts';
 import { drawingsKey, type CellConfig, type ThemeName } from './workspace';
@@ -34,6 +36,9 @@ export function loadDrawings(symbol: string): Drawing[] {
       (d as Drawing).points.every((p) => Number.isFinite(p?.time) && Number.isFinite(p?.price)),
   );
 }
+
+/** The charts on screen, to keep the drawings of a market the same on all of them. */
+const drawingPeers = new Set<{ key(): string; show(list: Drawing[]): void }>();
 
 export interface CellGlobals {
   theme: ThemeName;
@@ -124,6 +129,7 @@ export function useCell(o: UseCellOpts) {
         c.setData(vis, interval);
         c.setVisibleTimeRange(r);
       }
+      timeSync.followed(c);
     },
     [chart, interval],
   );
@@ -143,6 +149,7 @@ export function useCell(o: UseCellOpts) {
         setReplay(v);
       });
       chart.setData(e.visible(), interval);
+      timeSync.moved(chart);
       setPicking(false);
       setReplay(e.view());
     },
@@ -248,10 +255,30 @@ export function useCell(o: UseCellOpts) {
 
   const symbolRef = useRef(cfg.symbol);
   symbolRef.current = cfg.symbol;
-  const persistDrawings = useCallback((list: Drawing[]) => {
-    setDrawings(list);
-    writeJson(drawingsKey(symbolRef.current), list);
-  }, []);
+  const peer = useMemo(
+    () => ({
+      key: () => drawingsKey(symbolRef.current),
+      show: (list: Drawing[]) => {
+        chart?.setDrawings(list);
+        setDrawings(list);
+      },
+    }),
+    [chart],
+  );
+  useEffect(() => {
+    if (!chart) return;
+    drawingPeers.add(peer);
+    return () => void drawingPeers.delete(peer);
+  }, [chart, peer]);
+  const persistDrawings = useCallback(
+    (list: Drawing[]) => {
+      setDrawings(list);
+      writeJson(peer.key(), list);
+      // Another chart of this market would otherwise save its own, older list over this one.
+      for (const p of drawingPeers) if (p !== peer && p.key() === peer.key()) p.show(list);
+    },
+    [peer],
+  );
 
   // ---------------------------------------------------------------- chart events
   useEffect(() => {
@@ -263,6 +290,7 @@ export function useCell(o: UseCellOpts) {
       }),
       chart.on('layout', setLayout),
       chart.on('view', setView),
+      chart.on('navigate', () => timeSync.moved(chart)),
       chart.on('selection', setSelected),
       chart.on('tool', (t) => cb.current.onTool(t)),
       chart.on('scale', (s) => setAutoScale(s.auto)),
@@ -368,3 +396,12 @@ export function useCell(o: UseCellOpts) {
 }
 
 export type Cell = ReturnType<typeof useCell>;
+
+/**
+ * One `useCell` per slot, always the same number of them (hook order must be stable); slots that are not shown have
+ * no chart and stay idle.
+ */
+export function useCells(opts: (index: number) => UseCellOpts): Cell[] {
+  // eslint-disable-next-line react-hooks/rules-of-hooks -- MAX_CELLS never changes
+  return Array.from({ length: MAX_CELLS }, (_, i) => useCell(opts(i)));
+}

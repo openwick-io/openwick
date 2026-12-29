@@ -1,21 +1,20 @@
-import { useRef, useState, type ReactNode } from 'react';
-import { LAYOUT_IDS, LAYOUT_LABEL, layoutCellCount, type LayoutId } from '../state/layouts';
-import type { LayoutPreset, LayoutSplits, LayoutSync } from '../state/workspace';
+import { useRef, useState } from 'react';
+import { LAYOUT_LABEL } from '../state/layouts';
+import {
+  LAYOUT_IDS,
+  leaves,
+  measure,
+  template,
+  templateOf,
+  type LayoutId,
+  type LayoutTree,
+} from '../state/layoutTree';
+import type { LayoutPreset, LayoutSync } from '../state/workspace';
 import { Icon } from './icons';
 import { useDismiss } from './ui';
 
-/** Tiny schematic of a layout for the picker. */
-function LayoutGlyph({ id }: { id: LayoutId }) {
-  const r = (x: number, y: number, w: number, h: number) => (
-    <rect key={`${x}${y}`} x={x} y={y} width={w} height={h} rx="1" />
-  );
-  const cells: Record<LayoutId, ReactNode[]> = {
-    '1': [r(1, 1, 22, 16)],
-    '2v': [r(1, 1, 10.5, 16), r(12.5, 1, 10.5, 16)],
-    '2h': [r(1, 1, 22, 7.5), r(1, 9.5, 22, 7.5)],
-    '3': [r(1, 1, 10.5, 16), r(12.5, 1, 10.5, 7.5), r(12.5, 9.5, 10.5, 7.5)],
-    '4': [r(1, 1, 10.5, 7.5), r(12.5, 1, 10.5, 7.5), r(1, 9.5, 10.5, 7.5), r(12.5, 9.5, 10.5, 7.5)],
-  };
+/** Tiny picture of an arrangement. */
+function LayoutGlyph({ tree }: { tree: LayoutTree }) {
   return (
     <svg
       width="24"
@@ -24,8 +23,18 @@ function LayoutGlyph({ id }: { id: LayoutId }) {
       fill="none"
       stroke="currentColor"
       strokeWidth="1.3"
+      aria-hidden="true"
     >
-      {cells[id]}
+      {[...measure(tree).slots].map(([slot, b]) => (
+        <rect
+          key={slot}
+          x={1 + b.x * 22 + (b.x > 0 ? 0.6 : 0)}
+          y={1 + b.y * 16 + (b.y > 0 ? 0.6 : 0)}
+          width={Math.max(1, b.w * 22 - (b.x > 0 ? 0.6 : 0) - (b.x + b.w < 0.999 ? 0.6 : 0))}
+          height={Math.max(1, b.h * 16 - (b.y > 0 ? 0.6 : 0) - (b.y + b.h < 0.999 ? 0.6 : 0))}
+          rx="1"
+        />
+      ))}
     </svg>
   );
 }
@@ -38,16 +47,23 @@ const SYNC_LABEL: Record<keyof LayoutSync, string> = {
 };
 
 export function LayoutMenu(p: {
-  layoutId: LayoutId;
+  tree: LayoutTree;
   sync: LayoutSync;
   presets: LayoutPreset[];
+  /** Why the focused chart cannot be split to that side, if so. */
+  noRight: string | null;
+  noBelow: string | null;
   onLayout(id: LayoutId): void;
+  onAdd(side: 'right' | 'bottom'): void;
+  onClose(): void;
   onSync(patch: Partial<LayoutSync>): void;
   onSave(name: string): void;
   onLoad(id: string): void;
   onRename(id: string, name: string): void;
   onDelete(id: string): void;
 }) {
+  const single = 'slot' in p.tree;
+  const current = templateOf(p.tree);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -63,7 +79,7 @@ export function LayoutMenu(p: {
     <div className="popover-anchor" ref={ref}>
       <button
         type="button"
-        className={`text-btn${p.layoutId !== '1' ? ' active' : ''}`}
+        className={`text-btn${!single ? ' active' : ''}`}
         data-testid="layout-button"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -80,16 +96,44 @@ export function LayoutMenu(p: {
               <button
                 key={id}
                 type="button"
-                className={`layout-opt${p.layoutId === id ? ' on' : ''}`}
+                className={`layout-opt${current === id ? ' on' : ''}`}
                 data-testid={`layout-${id}`}
-                aria-pressed={p.layoutId === id}
+                aria-pressed={current === id}
                 aria-label={LAYOUT_LABEL[id]}
                 data-tip={LAYOUT_LABEL[id]}
                 onClick={() => p.onLayout(id)}
               >
-                <LayoutGlyph id={id} />
+                <LayoutGlyph tree={template(id)} />
               </button>
             ))}
+          </div>
+          <div className="layout-edit">
+            <button
+              type="button"
+              data-testid="layout-add-right"
+              disabled={p.noRight !== null}
+              title={p.noRight ?? undefined}
+              onClick={() => p.onAdd('right')}
+            >
+              <Icon name="splitRight" size={16} /> Add right
+            </button>
+            <button
+              type="button"
+              data-testid="layout-add-below"
+              disabled={p.noBelow !== null}
+              title={p.noBelow ?? undefined}
+              onClick={() => p.onAdd('bottom')}
+            >
+              <Icon name="splitDown" size={16} /> Add below
+            </button>
+            <button
+              type="button"
+              data-testid="layout-close-chart"
+              disabled={single}
+              onClick={p.onClose}
+            >
+              <Icon name="close" size={16} /> Close chart
+            </button>
           </div>
           <div className="layout-sec">Sync across charts</div>
           {(Object.keys(SYNC_LABEL) as (keyof LayoutSync)[]).map((k) => (
@@ -98,7 +142,7 @@ export function LayoutMenu(p: {
                 type="checkbox"
                 data-testid={`layout-sync-${k}`}
                 checked={p.sync[k]}
-                disabled={p.layoutId === '1'}
+                disabled={single}
                 onChange={(e) => p.onSync({ [k]: e.target.checked })}
               />
               {SYNC_LABEL[k]}
@@ -158,9 +202,9 @@ export function LayoutMenu(p: {
                       setOpen(false);
                     }}
                   >
-                    <LayoutGlyph id={pr.layoutId} />
+                    <LayoutGlyph tree={pr.tree} />
                     <span>{pr.name}</span>
-                    <small>{layoutCellCount(pr.layoutId)}</small>
+                    <small>{leaves(pr.tree).length}</small>
                   </button>
                 )}
                 <button
@@ -187,109 +231,6 @@ export function LayoutMenu(p: {
             ))}
           </ul>
         </div>
-      )}
-    </div>
-  );
-}
-
-/** CSS-grid placement of each cell and the divider handles for a layout. */
-export function LayoutGrid(p: {
-  layoutId: LayoutId;
-  splits: LayoutSplits;
-  onSplits(s: Partial<LayoutSplits>): void;
-  render(index: number): ReactNode;
-}) {
-  const host = useRef<HTMLDivElement>(null);
-  const n = layoutCellCount(p.layoutId);
-  const { col, row } = p.splits;
-  const two = p.layoutId === '2v' || p.layoutId === '2h';
-  const hasCol = p.layoutId !== '1' && p.layoutId !== '2h';
-  const hasRow = p.layoutId !== '1' && p.layoutId !== '2v';
-
-  const style: React.CSSProperties =
-    p.layoutId === '2h'
-      ? { gridTemplateColumns: '1fr', gridTemplateRows: `${row}fr ${1 - row}fr` }
-      : { gridTemplateColumns: `${col}fr ${1 - col}fr`, gridTemplateRows: `${row}fr ${1 - row}fr` };
-  const place = (i: number): React.CSSProperties => {
-    if (p.layoutId === '1') return { gridArea: '1 / 1 / 3 / 3' };
-    if (p.layoutId === '2v') return { gridArea: `1 / ${i + 1} / 3 / ${i + 2}` };
-    if (p.layoutId === '2h') return { gridArea: `${i + 1} / 1 / ${i + 2} / 2` };
-    if (p.layoutId === '3')
-      return i === 0 ? { gridArea: '1 / 1 / 3 / 2' } : { gridArea: `${i} / 2 / ${i + 1} / 3` };
-    return {
-      gridArea: `${Math.floor(i / 2) + 1} / ${(i % 2) + 1} / ${Math.floor(i / 2) + 2} / ${(i % 2) + 2}`,
-    };
-  };
-
-  const startDrag = (axis: 'col' | 'row') => (e: React.PointerEvent) => {
-    e.preventDefault();
-    const box = host.current?.getBoundingClientRect();
-    if (!box) return;
-    const target = e.currentTarget as HTMLElement;
-    target.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) => {
-      const f =
-        axis === 'col' ? (ev.clientX - box.left) / box.width : (ev.clientY - box.top) / box.height;
-      p.onSplits({ [axis]: f });
-    };
-    const up = () => {
-      target.removeEventListener('pointermove', move);
-      target.removeEventListener('pointerup', up);
-    };
-    target.addEventListener('pointermove', move);
-    target.addEventListener('pointerup', up);
-  };
-
-  return (
-    <div
-      ref={host}
-      className={`layout-grid layout-${p.layoutId}`}
-      data-testid="layout-grid"
-      data-layout={p.layoutId}
-      style={style}
-    >
-      {Array.from({ length: n }, (_, i) => (
-        <div key={i} className="layout-slot" style={place(i)}>
-          {p.render(i)}
-        </div>
-      ))}
-      {hasCol && (
-        <div
-          className="layout-divider col"
-          data-testid="layout-divider-col"
-          role="separator"
-          aria-orientation="vertical"
-          style={{
-            left: `calc(${col * 100}% - 3px)`,
-            top: 0,
-            bottom: 0,
-          }}
-          onPointerDown={startDrag('col')}
-        />
-      )}
-      {hasRow && !two && (
-        <div
-          className="layout-divider row"
-          data-testid="layout-divider-row"
-          role="separator"
-          aria-orientation="horizontal"
-          style={{
-            top: `calc(${row * 100}% - 3px)`,
-            left: p.layoutId === '3' ? `${col * 100}%` : 0,
-            right: 0,
-          }}
-          onPointerDown={startDrag('row')}
-        />
-      )}
-      {p.layoutId === '2h' && (
-        <div
-          className="layout-divider row"
-          data-testid="layout-divider-row"
-          role="separator"
-          aria-orientation="horizontal"
-          style={{ top: `calc(${row * 100}% - 3px)`, left: 0, right: 0 }}
-          onPointerDown={startDrag('row')}
-        />
       )}
     </div>
   );

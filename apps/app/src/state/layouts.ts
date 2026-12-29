@@ -1,18 +1,22 @@
 import {
-  CELL_KEYS,
-  DEFAULT_SPLITS,
-  cellOf,
-  layoutCellCount,
-  sanitizeSplits,
-  type CellConfig,
+  MAX_CELLS,
+  leaves,
+  moveLeaf,
+  removeLeaf,
+  splitLeaf,
+  template,
   type LayoutId,
+  type LayoutTree,
+  type Side,
+} from './layoutTree';
+import {
+  CELL_KEYS,
+  cellOf,
+  type CellConfig,
   type LayoutPreset,
-  type LayoutSplits,
   type LayoutSync,
   type Workspace,
 } from './workspace';
-
-export { LAYOUT_IDS, layoutCellCount, type LayoutId } from './workspace';
 
 export const LAYOUT_LABEL: Record<LayoutId, string> = {
   '1': 'Single chart',
@@ -42,10 +46,10 @@ export function applyPatch(ws: Workspace, patch: Partial<Workspace>): Workspace 
       (cellPatch as Record<string, unknown>)[k] = (patch as Record<string, unknown>)[k];
   const next = { ...ws, ...patch };
   if (Object.keys(cellPatch).length === 0) return next;
-  const count = layoutCellCount(ws.layoutId);
+  const shown = leaves(ws.tree);
   const cells = ws.cells.map((c, i) => {
     if (i === ws.focused) return { ...c, ...cellPatch };
-    if (i >= count) return c;
+    if (!shown.includes(i)) return c;
     const shared: Partial<CellConfig> = {};
     if (ws.sync.symbol && cellPatch.symbol) shared.symbol = cellPatch.symbol;
     if (ws.sync.timeframe && cellPatch.timeframe) shared.timeframe = cellPatch.timeframe;
@@ -66,39 +70,69 @@ export function applyCellPatch(
 }
 
 export function focusCell(ws: Workspace, index: number): Workspace {
-  if (index === ws.focused || index < 0 || index >= layoutCellCount(ws.layoutId)) return ws;
+  if (index === ws.focused || !leaves(ws.tree).includes(index)) return ws;
   return mirror({ ...ws, focused: index });
 }
 
+/** Show another arrangement; the focus stays on its chart when that is still there. */
+export function setTree(ws: Workspace, tree: LayoutTree): Workspace {
+  if (tree === ws.tree) return ws;
+  const shown = leaves(tree);
+  const focused = shown.includes(ws.focused) ? ws.focused : (shown[shown.length - 1] as number);
+  return mirror({ ...ws, tree, focused });
+}
+
+/** Give the other visible charts the symbol / timeframe of the focused one. */
+function align(ws: Workspace, sync: Partial<LayoutSync>): Workspace {
+  if (!sync.symbol && !sync.timeframe) return ws;
+  const { symbol, timeframe } = ws.cells[ws.focused] as CellConfig;
+  const shared = { ...(sync.symbol && { symbol }), ...(sync.timeframe && { timeframe }) };
+  const shown = leaves(ws.tree);
+  return { ...ws, cells: ws.cells.map((c, i) => (shown.includes(i) ? { ...c, ...shared } : c)) };
+}
+
+/** One of the ready-made arrangements: the open charts first, then the ones closed before. */
 export function setLayoutId(ws: Workspace, id: LayoutId): Workspace {
-  if (id === ws.layoutId) return ws;
-  const focused = Math.min(ws.focused, layoutCellCount(id) - 1);
-  return mirror({ ...ws, layoutId: id, focused });
+  const open = leaves(ws.tree);
+  const closed = ws.cells.map((_, i) => i).filter((i) => !open.includes(i));
+  return align(setTree(ws, template(id, [...open, ...closed])), ws.sync);
+}
+
+export const canAddChart = (ws: Workspace): boolean => leaves(ws.tree).length < MAX_CELLS;
+
+/** Split a chart: the new one shows the same market, without indicators, and gets the focus. */
+export function addChart(ws: Workspace, at: number, side: Side): Workspace {
+  const open = leaves(ws.tree);
+  const closed = ws.cells.map((_, i) => i).filter((i) => !open.includes(i));
+  // Closed charts can come back with a layout: keep the ones with indicators as long as possible.
+  const plain = (i: number) => !ws.cells[i]?.studies.length && !ws.cells[i]?.scripts.length;
+  const slot = closed.find(plain) ?? closed[0];
+  const from = ws.cells[at];
+  if (slot === undefined || !from || !open.includes(at)) return ws;
+  const cell: CellConfig = { ...cellOf(from), studies: [], scripts: [], paneWeights: {} };
+  return mirror({
+    ...ws,
+    tree: splitLeaf(ws.tree, at, side, slot),
+    cells: ws.cells.map((c, i) => (i === slot ? cell : c)),
+    focused: slot,
+  });
+}
+
+export function closeChart(ws: Workspace, slot: number): Workspace {
+  return setTree(ws, removeLeaf(ws.tree, slot));
+}
+
+export function moveChart(
+  ws: Workspace,
+  slot: number,
+  target: number,
+  zone: Side | 'center',
+): Workspace {
+  return setTree(ws, moveLeaf(ws.tree, slot, target, zone));
 }
 
 export function setSync(ws: Workspace, patch: Partial<LayoutSync>): Workspace {
-  const sync = { ...ws.sync, ...patch };
-  let next: Workspace = { ...ws, sync };
-  // Turning symbol/timeframe sync on aligns the other visible cells with the focused one.
-  const fc = ws.cells[ws.focused] as CellConfig;
-  const count = layoutCellCount(ws.layoutId);
-  next = {
-    ...next,
-    cells: next.cells.map((c, i) =>
-      i === ws.focused || i >= count
-        ? c
-        : {
-            ...c,
-            ...(patch.symbol ? { symbol: fc.symbol } : {}),
-            ...(patch.timeframe ? { timeframe: fc.timeframe } : {}),
-          },
-    ),
-  };
-  return next;
-}
-
-export function setSplits(ws: Workspace, splits: Partial<LayoutSplits>): Workspace {
-  return { ...ws, splits: sanitizeSplits({ ...ws.splits, ...splits }) };
+  return align({ ...ws, sync: { ...ws.sync, ...patch } }, patch);
 }
 
 let presetCounter = 0;
@@ -117,10 +151,9 @@ export function savePreset(ws: Workspace, name: string, id: string = newPresetId
   const preset: LayoutPreset = {
     id: existing?.id ?? id,
     name: nm,
-    layoutId: ws.layoutId,
+    tree: ws.tree,
     cells: ws.cells,
     sync: ws.sync,
-    splits: ws.splits,
   };
   return {
     ...ws,
@@ -145,12 +178,9 @@ export function loadPreset(ws: Workspace, id: string): Workspace {
   if (!p) return ws;
   return mirror({
     ...ws,
-    layoutId: p.layoutId,
+    tree: p.tree,
     cells: p.cells,
     sync: p.sync,
-    splits: p.splits,
-    focused: 0,
+    focused: leaves(p.tree)[0] as number,
   });
 }
-
-export { DEFAULT_SPLITS };

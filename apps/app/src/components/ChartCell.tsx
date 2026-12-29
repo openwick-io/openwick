@@ -33,12 +33,12 @@ export function ChartCell(p: {
   multi: boolean;
   legendStudies: ComputedStudy[];
   onFocus(): void;
-  onHover(): void;
   onToggle(id: string): void;
   onSettings(id: string): void;
   onRemove(id: string): void;
   onUseDemo(): void;
   syncCrosshair: boolean;
+  tools: ReactNode;
   children?: ReactNode;
 }) {
   const { cell } = p;
@@ -50,7 +50,6 @@ export function ChartCell(p: {
       data-focused={p.focused}
       data-symbol={p.symbol}
       onPointerDownCapture={p.onFocus}
-      onPointerEnter={p.onHover}
     >
       <ChartView onReady={cell.setChart}>
         {cell.ready && (
@@ -72,6 +71,7 @@ export function ChartCell(p: {
           />
         )}
         {(cell.replay.active || cell.replay.picking) && <ReplayOverlay cell={cell} />}
+        {p.tools}
         {p.syncCrosshair && <SyncedLine cell={cell} />}
         {data.state.status === 'loading' && (
           <div className="overlay">

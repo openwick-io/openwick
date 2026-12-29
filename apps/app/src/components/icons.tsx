@@ -239,6 +239,19 @@ const PATHS = {
       <path d="M12 4.5v15M3.5 12H12" />
     </>
   ),
+  splitRight: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
+      <path d="M12 4.5v15M16.2 9.7v4.6M13.9 12h4.6" />
+    </>
+  ),
+  splitDown: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
+      <path d="M3.5 12h17M12 13.5v4.4M9.8 15.7h4.4" />
+    </>
+  ),
+  grip: <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" strokeWidth="2.6" />,
   scissors: (
     <>
       <circle cx="6.5" cy="6.5" r="2.5" />
