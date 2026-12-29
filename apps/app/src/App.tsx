@@ -56,7 +56,9 @@ import {
   coerceTimeframe,
   createFallbackProvider,
   createPrimaryProvider,
+  SOURCES,
   displaySymbol,
+  sourceOf,
   normalizeSymbolId,
   timeframesFor,
 } from './data';
@@ -524,7 +526,10 @@ export function App() {
     const sub = c
       ? `O ${formatValue(c.open, prec)}  H ${formatValue(c.high, prec)}  L ${formatValue(c.low, prec)}  C ${formatValue(c.close, prec)}`
       : '';
-    const canvas = chart.screenshot(`${displaySymbol(ws.symbol)} · ${TF_LABEL[ws.timeframe]}`, sub);
+    const canvas = chart.screenshot(
+      `${displaySymbol(ws.symbol)} · ${SOURCES[sourceOf(ws.symbol)].short} · ${TF_LABEL[ws.timeframe]}`,
+      sub,
+    );
     canvas?.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
@@ -878,8 +883,7 @@ export function App() {
             current={ws.symbol}
             demo={forceDemo}
             onSelect={setSymbol}
-            onAdd={(s) => !ws.watchlist.includes(s) && update({ watchlist: [...ws.watchlist, s] })}
-            onRemove={(s) => update({ watchlist: ws.watchlist.filter((x) => x !== s) })}
+            onToggle={toggleWatch}
           />
         );
       case 'signals':

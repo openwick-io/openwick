@@ -30,7 +30,7 @@
         "source": {
           "type": "string",
           "description": "Only this source",
-          "enum": ["binance", "bybit", "coinbase", "kraken", "csv"]
+          "enum": ["binance", "bitget", "bitunix", "bybit", "coinbase", "kraken", "csv"]
         }
       },
       "additionalProperties": false,
@@ -49,7 +49,7 @@
       "properties": {
         "symbol": {
           "type": "string",
-          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+          "description": "Market, for example BTCUSDT, bitget:BTCUSDT.P, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. .P at the end is the perpetual future, its price differs from spot. A plain symbol means Binance spot. Default: the market of the focused chart."
         },
         "timeframe": {
           "type": "string",
@@ -120,7 +120,7 @@
         },
         "symbol": {
           "type": "string",
-          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+          "description": "Market, for example BTCUSDT, bitget:BTCUSDT.P, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. .P at the end is the perpetual future, its price differs from spot. A plain symbol means Binance spot. Default: the market of the focused chart."
         },
         "timeframe": {
           "type": "string",
@@ -180,7 +180,7 @@
       "properties": {
         "symbol": {
           "type": "string",
-          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+          "description": "Market, for example BTCUSDT, bitget:BTCUSDT.P, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. .P at the end is the perpetual future, its price differs from spot. A plain symbol means Binance spot. Default: the market of the focused chart."
         },
         "timeframe": {
           "type": "string",
@@ -551,7 +551,7 @@
         },
         "symbol": {
           "type": "string",
-          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+          "description": "Market, for example BTCUSDT, bitget:BTCUSDT.P, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. .P at the end is the perpetual future, its price differs from spot. A plain symbol means Binance spot. Default: the market of the focused chart."
         },
         "timeframe": {
           "type": "string",
@@ -979,7 +979,7 @@
         },
         "symbol": {
           "type": "string",
-          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+          "description": "Market, for example BTCUSDT, bitget:BTCUSDT.P, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. .P at the end is the perpetual future, its price differs from spot. A plain symbol means Binance spot. Default: the market of the focused chart."
         },
         "timeframe": {
           "type": "string",
@@ -1134,7 +1134,7 @@
         },
         "symbol": {
           "type": "string",
-          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+          "description": "Market, for example BTCUSDT, bitget:BTCUSDT.P, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. .P at the end is the perpetual future, its price differs from spot. A plain symbol means Binance spot. Default: the market of the focused chart."
         },
         "timeframe": {
           "type": "string",
@@ -1310,7 +1310,7 @@
         },
         "symbol": {
           "type": "string",
-          "description": "Market, for example BTCUSDT, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. A plain symbol means Binance spot. Default: the market of the focused chart."
+          "description": "Market, for example BTCUSDT, bitget:BTCUSDT.P, bybit:ETHUSDT, coinbase:BTC-USD, kraken:XBTUSD or csv:<name> for an imported file. .P at the end is the perpetual future, its price differs from spot. A plain symbol means Binance spot. Default: the market of the focused chart."
         },
         "timeframe": {
           "type": "string",

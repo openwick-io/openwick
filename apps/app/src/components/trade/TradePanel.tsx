@@ -1,3 +1,4 @@
+import { SourceTag } from '../DataSourceSearch';
 import { useState } from 'react';
 import { displaySymbol } from '../../data';
 import { orderPrice, type Order } from '../../trade/types';
@@ -144,7 +145,10 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
                   const pl = price === undefined ? null : price * Number(h.qty) - Number(h.cost);
                   return (
                     <tr key={id} onClick={() => onSymbol(id)} data-testid={`position-${id}`}>
-                      <td>{displaySymbol(id)}</td>
+                      <td>
+                        {displaySymbol(id)}
+                        <SourceTag id={id} />
+                      </td>
                       <td className="num">{amount(h.qty)}</td>
                       <td className="num">
                         {priceText(Number(h.cost) / Number(h.qty), h.instrument)}
@@ -195,7 +199,10 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
               <tbody>
                 {account.open.map((o) => (
                   <tr key={o.id} onClick={() => onSymbol(o.instrument.id)}>
-                    <td>{displaySymbol(o.instrument.id)}</td>
+                    <td>
+                      {displaySymbol(o.instrument.id)}
+                      <SourceTag id={o.instrument.id} />
+                    </td>
                     <td>
                       <SideChip side={o.side} />
                     </td>
@@ -244,7 +251,10 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
                 {account.history.slice(0, 200).map((o) => (
                   <tr key={o.id} onClick={() => onSymbol(o.instrument.id)}>
                     <td className="tp-time">{when(o.updated_ms)}</td>
-                    <td>{displaySymbol(o.instrument.id)}</td>
+                    <td>
+                      {displaySymbol(o.instrument.id)}
+                      <SourceTag id={o.instrument.id} />
+                    </td>
                     <td>
                       <SideChip side={o.side} />
                     </td>
@@ -289,6 +299,7 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
                 <tr key={id}>
                   <td>
                     {h.instrument.base} <span className="muted">{displaySymbol(id)}</span>
+                    <SourceTag id={id} />
                   </td>
                   <td className="num">{amount(h.qty)}</td>
                   <td className="num">{amount(reserved[id] ?? 0)}</td>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SourceTag } from '../DataSourceSearch';
 import { displaySymbol } from '../../data';
 import type { Intent, Kind, Side } from '../../trade/types';
 import { amount, priceText, type Trading } from '../../trade/useTrading';
@@ -136,6 +137,7 @@ function Form({ t, symbol }: { t: Trading; symbol: string }) {
     <div className="ticket" data-testid="ticket">
       <div className="tk-market">
         <b>{displaySymbol(symbol)}</b>
+        <SourceTag id={symbol} />
         <span className="num">{priceText(last, ins)}</span>
       </div>
       <div className="seg tk-side" role="group" aria-label="Side">

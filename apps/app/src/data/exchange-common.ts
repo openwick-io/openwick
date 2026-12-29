@@ -12,6 +12,26 @@ export interface SourceSymbol {
   name: string;
 }
 
+/** A list entry; the name says when it is a perpetual future. */
+export function sourceSymbol(
+  source: string,
+  symbol: string,
+  base: string,
+  quote: string,
+  perp = false,
+): SourceSymbol {
+  const sym = perp ? `${symbol}.P` : symbol;
+  const pair = quote ? `${base}/${quote}` : base;
+  return {
+    id: `${source}:${sym}`,
+    source,
+    symbol: sym,
+    base,
+    quote,
+    name: perp ? `${pair} perpetual` : pair,
+  };
+}
+
 type Obj = Record<string, unknown>;
 export const isObj = (v: unknown): v is Obj =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -71,4 +91,6 @@ export interface ExchangeOptions {
   sleepImpl?: (ms: number) => Promise<void>;
   WebSocketImpl?: typeof WebSocket;
   minGapMs?: number;
+  /** The perpetual futures of the exchange instead of its spot market. */
+  perp?: boolean;
 }

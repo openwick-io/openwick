@@ -60,15 +60,16 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   check. Settings → AI agents: off (default), look only, look and change, setup text, activity list. See `MCP.md`. Not
   done: hosted version for agents in the browser or on a phone, reports to share, themes and layouts
   presets as tools.
-- **Data sources:** every symbol is `source:SYMBOL`. Binance spot (curated list, any pair can be typed), Bybit
-  spot, Coinbase Exchange and Kraken spot (symbol lists fetched on demand, cached 12 h), each with REST history
-  and WebSocket live updates (reconnect with backoff; Bybit/Kraken stream klines, Coinbase builds the live bar
-  from its ticker). Timeframes a source lacks are greyed out with a tooltip (Bybit: no 1s/8h/3d; Coinbase: only
-  1m 5m 15m 1h 6h 1d; Kraken: 1m 5m 15m 30m 1h 4h 1d 1w) and switching to such a source moves to the closest
-  supported one. Kraken only serves its newest 720 bars (API limit). The symbol search has source chips and
-  the watchlist can mix sources. Old workspaces (plain `BTCUSDT`) migrate silently and keep their drawings.
-  Verified against the public docs and live endpoints for CORS; tests use fixtures only. Not done: OKX, futures,
-  authenticated feeds.
+- **Data sources:** every symbol is `source:SYMBOL`, and `.P` at the end is the perpetual future (as on TradingView):
+  `bitget:BTCUSDT` and `bitget:BTCUSDT.P` are two charts with two prices. Binance, Bitget, Bybit and Kraken with spot and
+  perpetuals, Coinbase with spot, Bitunix with perpetuals. All public data, no account or API key. REST history and
+  live updates by WebSocket (Coinbase builds the live bar from its ticker, Bitget bars of 6 h and more from its price
+  and a refresh every 10 s). Bar sizes an exchange lacks are greyed out; switching moves to the closest one. Kraken
+  spot only serves its newest 720 bars. Bitget days and weeks start at midnight UTC, not at 16:00 as in its own app.
+  Bitunix and Kraken perpetuals do not let web pages read them: they work in the installed app, which asks through
+  Rust (`crates/core/src/public.rs`, fixed addresses only). The search asks every exchange once something is typed and
+  names the exchange on each row; so do the chart, watchlist, order ticket, positions and alerts. The + of the
+  watchlist opens the same search. Symbol lists are cached for 12 hours. Not done: OKX.
 - **Imported data (CSV / JSON):** file picker or drag and drop into the symbol search under "Imported". Auto-detects
   delimiter, header, decimal mark (comma or dot), epoch seconds / ms / us / ns, ISO and dd.mm.yyyy dates, with
   a time-zone choice for dates that carry none; maps Time/Open/High/Low/Close/Volume columns (volume optional);

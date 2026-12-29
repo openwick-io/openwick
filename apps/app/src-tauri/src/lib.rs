@@ -24,6 +24,12 @@ async fn fetch_klines(
         .await
 }
 
+/// Public market data of exchanges that turn web pages away (`apps/app/src/data/native.ts`).
+#[tauri::command]
+async fn public_get(url: String) -> Result<(u16, String), CoreError> {
+    openwick_core::public::get(&url).await
+}
+
 /// Runs an Openwick script natively (`invoke('run_script', { source, input })`, see
 /// `apps/app/src/scripts/runtime.ts`). The interpreter runs on a blocking thread so the UI and the async runtime
 /// never wait for it. Script problems are returned inside `RunResult::error`, never as a command error.
@@ -56,6 +62,7 @@ pub fn run() {
         .manage(agent::Agent::default())
         .invoke_handler(tauri::generate_handler![
             fetch_klines,
+            public_get,
             run_script,
             auth::auth_loopback_start,
             auth::auth_loopback_wait,
