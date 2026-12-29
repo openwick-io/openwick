@@ -47,7 +47,10 @@ export const orderName = (o: Order): string =>
 
 /** Spot holdings and futures positions, seen the same way. */
 export interface Held {
+  /** The market. */
   id: string;
+  /** The position: the market too, except for a second one in the same market. */
+  key: string;
   instrument: Instrument;
   side: 'buy' | 'sell';
   qty: number;
@@ -75,7 +78,8 @@ export function held(a: Account): Held[] {
     const qty = Number(h.qty);
     const cost = Number(h.cost);
     return {
-      id,
+      id: h.instrument.id,
+      key: id,
       instrument: h.instrument,
       side,
       qty,
@@ -100,7 +104,7 @@ export function orderLine(o: Order, a: Account, c: LineColors, at?: string): Tra
   const price = Number(at ?? orderPrice(o.kind) ?? 0);
   const buy = o.side === 'buy';
   const color = buy ? c.up : c.down;
-  const line = { id: `order:${o.id}`, price, draggable: true };
+  const line = { id: `order:${o.id}`, price, draggable: !o.fixed };
   const cancel = { ...CROSS, action: 'cancel' };
   const protects = o.role === 'takeprofit' || o.role === 'stoploss';
   // What closes a position shows what it would bring.
@@ -134,17 +138,17 @@ export function orderLine(o: Order, a: Account, c: LineColors, at?: string): Tra
 /** A take profit or stop loss that is pulled out of a position. */
 export function protectLine(
   kind: 'tp' | 'sl',
-  market: string,
+  key: string,
   price: number,
   a: Account,
   c: LineColors,
 ): TradeLine | null {
-  const h = held(a).find((x) => x.id === market);
+  const h = held(a).find((x) => x.key === key);
   if (!h) return null;
   const at = Number(onTick(price, h.instrument));
   const color = kind === 'tp' ? c.up : c.down;
   return {
-    id: `${kind}:${market}`,
+    id: `${kind}:${key}`,
     price: at,
     color,
     chips: [
@@ -159,25 +163,30 @@ export function tradeLines(
   a: Account,
   prices: Readonly<Record<string, number>>,
   c: LineColors,
+  /** `Paper`, or the name of the broker account. */
+  name = 'Paper',
+  /** The broker lets a position have a take profit and stop loss. */
+  canProtect = true,
 ): Record<string, TradeLine[]> {
   const out: Record<string, TradeLine[]> = {};
   for (const h of held(a)) {
     const color = h.side === 'buy' ? c.up : c.down;
     const price = prices[h.id];
     const has = (role: Order['role']) =>
-      a.open.some((o) => o.instrument.id === h.id && o.role === role);
+      !canProtect ||
+      a.open.some((o) => o.instrument.id === h.id && o.side !== h.side && o.role === role);
     const word = h.margin === null ? '' : h.side === 'buy' ? 'Long ' : 'Short ';
     (out[h.id] ??= []).push({
-      id: `position:${h.id}`,
+      id: `position:${h.key}`,
       price: h.entry,
       color,
       solid: true,
       chips: [
         { text: `${word}${amount(h.qty)}`, fill: color },
         ...(price === undefined ? [] : [result(h.profit(price), h.instrument.quote, c)]),
-        { text: 'Paper', wide: true },
-        ...(has('takeprofit') ? [] : [{ text: 'TP', color: c.up, drag: `tp:${h.id}` }]),
-        ...(has('stoploss') ? [] : [{ text: 'SL', color: c.down, drag: `sl:${h.id}` }]),
+        { text: name, wide: true },
+        ...(has('takeprofit') ? [] : [{ text: 'TP', color: c.up, drag: `tp:${h.key}` }]),
+        ...(has('stoploss') ? [] : [{ text: 'SL', color: c.down, drag: `sl:${h.key}` }]),
         { ...CROSS, action: 'close' },
       ],
     });

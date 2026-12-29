@@ -23,7 +23,13 @@ export default defineConfig(({ mode }) => {
           hmr: { clientPort: Number(process.env.OPENWICK_HMR_CLIENT_PORT) || 5173 },
         }
       : { port: 5173, strictPort: true, host: process.env.TAURI_DEV_HOST || false },
-    build: { target: 'es2022', sourcemap: true, outDir: 'dist' },
+    build: {
+      target: 'es2022',
+      sourcemap: true,
+      outDir: 'dist',
+      // The installed app has a second page, for API keys and confirmations (src/trusted). The website does not.
+      ...(embed ? {} : { rollupOptions: { input: ['index.html', 'trusted.html'] } }),
+    },
     // The script engine worker lazy-loads the wasm glue (code-splitting needs ES workers).
     worker: { format: 'es' as const },
   };
