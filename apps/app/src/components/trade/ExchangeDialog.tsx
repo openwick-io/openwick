@@ -153,7 +153,6 @@ function KeyForm(p: {
           : 'Trading on, withdrawals off.'}{' '}
         {env === 'live' && !p.liveOrders && 'Real accounts are view only in this version. '}
         The key is kept on this device and only sent to {info.name}.
-        {info.tested === 'docs' && ' Not tried with a real account yet.'}
       </p>
       {error && (
         <p className="error-text" role="alert" data-testid="connect-error">

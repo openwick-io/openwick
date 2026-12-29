@@ -81,7 +81,6 @@ impl Adapter for KrakenFutures {
             margin_mode: true,
             pace: 250,
             serial: true,
-            tested: Tested::Docs,
         }
     }
 

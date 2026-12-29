@@ -30,7 +30,6 @@ const info = (id: string, x: Partial<ExchangeInfo> = {}): ExchangeInfo => ({
   replace: false,
   leverage: true,
   margin_mode: true,
-  tested: 'docs',
   ...x,
 });
 const btc: ExchangeMarket = {

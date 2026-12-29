@@ -75,7 +75,6 @@ impl Adapter for Kraken {
             margin_mode: false,
             pace: 400,
             serial: true,
-            tested: Tested::Docs,
         }
     }
 

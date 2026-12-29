@@ -209,7 +209,6 @@ impl Adapter for Binance {
             margin_mode: false,
             pace: 120,
             serial: false,
-            tested: Tested::Docs,
         }
     }
     fn request(&self, c: &Call, k: Option<&Keys>, at: Stamp, env: Env) -> Result<Request, String> {
