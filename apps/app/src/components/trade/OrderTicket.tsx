@@ -13,7 +13,7 @@ import {
 import { draftLines, type DraftField, type DraftPrices } from '../../trade/draft';
 import { decimal, onTick } from '../../trade/instrument';
 import { amount, priceText } from '../../trade/lines';
-import type { Grid, Intent, Kind, Side, Tif } from '../../trade/types';
+import type { Grid, Intent, Kind, Margin, Side, Tif } from '../../trade/types';
 import type { Trading } from '../../trade/useTrading';
 import { AccountMenu, ViewOnly } from './AccountMenu';
 import { Choice, NumberField, Segments, valid } from './fields';
@@ -127,42 +127,61 @@ function Markets(p: { symbol: string; demo: boolean; onSymbol(id: string): void 
   );
 }
 
+/** Both are sent together. What the broker does not say has to be chosen first, never guessed. */
 function Leverage({ t, symbol }: { t: Trading; symbol: string }) {
   const set = t.state.account?.margins[symbol];
-  const now = set ?? { leverage: t.broker.account ? '' : '10', cross: false };
+  const now: Margin = set ?? (t.broker.account ? UNKNOWN : { leverage: '10', cross: false });
   const [text, setText] = useState<string | null>(null);
-  const done = () => {
-    if (text !== null && valid(text) && Number(text) !== Number(now.leverage))
-      void t.setMargin(symbol, { ...now, leverage: text });
+  const [mode, setMode] = useState<boolean | null>(null);
+  const cross = now.cross ?? mode;
+  const send = (next: Margin) => {
+    if (next.leverage === null || next.cross === null) return;
+    void t.setMargin(symbol, next);
     setText(null);
+    setMode(null);
+  };
+  const done = () => {
+    if (text === null || !valid(text)) return setText(null);
+    if (now.leverage !== null && Number(text) === Number(now.leverage)) return setText(null);
+    // Without a mode the number stays until there is one.
+    send({ leverage: text, cross });
   };
   return (
     <div className="tk-pair">
       {t.can.marginMode && (
         <Choice
           label="Margin mode"
-          value={now.cross ? 'cross' : 'isolated'}
+          value={cross === null ? '' : cross ? 'cross' : 'isolated'}
           testId="ticket-margin-mode"
           options={[
+            ...(cross === null ? [['', 'Margin mode'] as ['', string]] : []),
             ['isolated', 'Isolated'],
             ['cross', 'Cross'],
           ]}
-          onChange={(v) =>
-            void t.setMargin(symbol, { leverage: now.leverage || '1', cross: v === 'cross' })
-          }
+          onChange={(v) => {
+            if (v === '') return;
+            setMode(v === 'cross');
+            send({
+              leverage: now.leverage ?? (text && valid(text) ? text : null),
+              cross: v === 'cross',
+            });
+          }}
         />
       )}
-      <NumberField
-        label="Leverage"
-        value={text ?? (now.leverage && String(Number(now.leverage)))}
-        unit="x"
-        testId="ticket-leverage"
-        onChange={setText}
-        onDone={done}
-      />
+      {(t.can.marginMode || now.cross !== null) && (
+        <NumberField
+          label="Leverage"
+          value={text ?? (now.leverage === null ? '' : String(Number(now.leverage)))}
+          unit="x"
+          testId="ticket-leverage"
+          onChange={setText}
+          onDone={done}
+        />
+      )}
     </div>
   );
 }
+const UNKNOWN: Margin = { leverage: null, cross: null };
 
 function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id: string): void }) {
   const ins = t.instrument as NonNullable<Trading['instrument']>;

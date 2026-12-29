@@ -19,6 +19,8 @@ None was tried with an account yet. `Info.tested` says so, and the app shows it.
 **Real money is off.** Without the Cargo feature `live-orders` a real account is view only. It stays off in releases
 until a security review is done. Demo accounts of the brokers can trade.
 
+The window for keys was opened in a real build on Linux only, not on macOS or Windows.
+
 Not built yet: stop, stop limit and trailing stop orders at a broker, coin-margined contracts, WebSocket updates (the
 account is read every 5 to 10 seconds and after every change).
 

@@ -12,7 +12,8 @@ import {
   type BrokerView,
 } from './broker';
 import type { BrokerInfo, BrokerMarket, BrokerOrder, Snapshot } from './broker-types';
-import type { Quote } from './types';
+import { orderName, tradeLines } from './lines';
+import type { Intent, Quote } from './types';
 import { apply, initSync } from './wasm/openwick_trade.js';
 
 initSync({ module: readFileSync(new URL('./wasm/openwick_trade_bg.wasm', import.meta.url)) });
@@ -178,14 +179,26 @@ describe('a broker account on the screen', () => {
     expect(s.account!.open).toEqual([]);
   });
 
-  const quote = (v: BrokerView, value: string, side: 'buy' | 'sell' = 'buy', unit = 'quote') =>
+  const quote = (
+    v: BrokerView,
+    value: string,
+    side: 'buy' | 'sell' = 'buy',
+    unit: Intent['size']['unit'] = 'quote',
+    reduce_only = false,
+  ) =>
     calculate(
       { apply },
       v,
       {
         do: 'preview',
         price: '50000',
-        intent: { instrument: ins, side, size: { unit, value }, kind: { type: 'market' } },
+        intent: {
+          instrument: ins,
+          side,
+          size: { unit, value },
+          kind: { type: 'market' },
+          reduce_only,
+        },
       },
       ins,
     ) as { ok?: { quote: Quote }; error?: string };
@@ -197,6 +210,69 @@ describe('a broker account on the screen', () => {
     expect(Number(q.ok!.quote.free)).toBe(600);
     expect(Number(q.ok!.quote.margin)).toBeCloseTo(500, -1);
     expect(quote(v, '7000').error).toBeTruthy();
+  });
+
+  it('says that it does not know leverage and margin mode, instead of a guess', () => {
+    const id = 'bitget:BTCUSDT.P';
+    const unknown = { ...position, leverage: null, margin: null };
+    expect(state({ positions: [unknown] }).account!.margins[id]).toEqual({
+      leverage: null,
+      cross: null,
+    });
+    expect(state({}).account!.margins).toEqual({});
+    // One place knows the leverage, the other the mode.
+    const s = state({
+      positions: [position],
+      settings: [{ symbol: 'BTCUSDT', leverage: '20', margin: null }],
+    });
+    expect(s.account!.margins[id]).toEqual({ leverage: '20', cross: true });
+  });
+
+  it('long and short at once: an order only sees the position it belongs to', () => {
+    const v = state({
+      hedge: true,
+      positions: [position, { ...position, dir: 'short', qty: '0.3' }],
+    });
+    // Closing the short is a buy, whichever position came first.
+    const short = quote(v, '100', 'buy', 'percent', true);
+    expect(short.error).toBeUndefined();
+    expect(Number(short.ok!.quote.qty)).toBe(0.3);
+    const long = quote(v, '100', 'sell', 'percent', true);
+    expect(Number(long.ok!.quote.qty)).toBe(0.5);
+    // More of the short needs money: it does not close the long.
+    const more = quote(v, '5000', 'sell');
+    expect(more.error).toBeUndefined();
+    expect(Number(more.ok!.quote.margin)).toBeCloseTo(500, -1);
+    expect(Number(more.ok!.quote.free)).toBe(600);
+  });
+
+  it('take profit and stop loss of a part stay one order, which can only be cancelled', () => {
+    const s = state({
+      positions: [position],
+      orders: [
+        order({
+          price: null,
+          trigger: true,
+          plain: false,
+          take_profit: '60000',
+          stop_loss: '45000',
+        }),
+      ],
+    });
+    expect(s.account!.open).toHaveLength(1);
+    const [o] = s.account!.open;
+    expect(o).toMatchObject({ id: '9', fixed: true, take_profit: '60000', stop_loss: '45000' });
+    expect(orderName(o!)).toBe('TP / SL');
+    expect(guardOf(String(o!.id))).toBeNull();
+    // The position itself still has none.
+    const chips = tradeLines(s.account!, {}, { up: 'u', down: 'd' })['bitget:BTCUSDT.P']![0]!.chips;
+    expect(chips.filter((c) => c.drag)).toHaveLength(2);
+  });
+
+  it('an order without a known price is not drawn at zero', () => {
+    const s = state({ orders: [order({ price: null, trigger: true, plain: false })] });
+    expect(s.account!.open).toHaveLength(1);
+    expect(tradeLines(s.account!, {}, { up: 'u', down: 'd' })).toEqual({});
   });
 
   it('it also works for an empty account and for spot', () => {

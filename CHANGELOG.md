@@ -33,6 +33,7 @@ All notable changes to Openwick are documented here. The format follows
 
 ### Fixed
 
+- The order ticket has a price at once when you open the Trade tab after the chart, not only after the next trade.
 - Two charts of the same market no longer overwrite each other's drawings.
 - "Sync time range": the other charts follow the one you move, also with the keyboard, and no longer jump when a chart
   is opened or loads another market.

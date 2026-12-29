@@ -89,7 +89,7 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
   const mode = account?.margins[h.id];
   const level = (role: Order['role']) => {
     const o = account?.open.find(
-      (x) => x.instrument.id === h.id && x.role === role && x.side !== h.side,
+      (x) => x.instrument.id === h.id && x.role === role && x.side !== h.side && !x.fixed,
     );
     return (o && orderPrice(o.kind)) ?? '';
   };
@@ -110,7 +110,12 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
           <span className="muted">
             {' '}
             {mode
-              ? `${amount(mode.leverage)}x ${mode.cross ? 'cross' : 'isolated'}`
+              ? [
+                  mode.leverage && `${amount(mode.leverage)}x`,
+                  mode.cross === null ? '' : mode.cross ? 'cross' : 'isolated',
+                ]
+                  .filter(Boolean)
+                  .join(' ')
               : t.broker.account
                 ? ''
                 : '10x isolated'}
@@ -244,7 +249,11 @@ function OrderRow({ o, t, onSymbol }: { o: Order; t: Trading; onSymbol(id: strin
       </td>
       <td className="num">
         {o.fixed || t.locked ? (
-          priceText(now || 0, ins)
+          now ? (
+            priceText(now, ins)
+          ) : (
+            '—'
+          )
         ) : (
           <Editable
             text={

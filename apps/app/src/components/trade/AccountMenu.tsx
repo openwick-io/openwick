@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import { accountWord } from '../../trade/broker';
 import type { Trading } from '../../trade/useTrading';
-import { isTauri } from '../../data';
 import { Icon } from '../icons';
 import { useDismiss } from '../ui';
 
@@ -12,7 +11,8 @@ export function AccountMenu({ t }: { t: Trading }) {
   useDismiss(ref, () => setOpen(false), open);
   const { broker } = t;
   const now = broker.account;
-  const desktop = isTauri();
+  /** Only the desktop app knows brokers: not the website, and not the Android app. */
+  const desktop = broker.overview !== null;
   const pick = (fn: () => void) => () => {
     setOpen(false);
     fn();
