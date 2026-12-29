@@ -63,6 +63,8 @@ export const toInstrument = (broker: string, m: BrokerMarket): Instrument => ({
 export const positionKey = (id: string, dir: Dir, hedge: boolean): string =>
   hedge && dir === 'short' ? `${id}#short` : id;
 
+const crossOf = (m: 'cross' | 'isolated' | null): boolean | null => (m ? m === 'cross' : null);
+
 const GUARD = /^(.*):(tp|sl)$/;
 /** The two halves of the id of a take profit or stop loss. */
 export const guardOf = (id: string): { venue: string; role: 'tp' | 'sl' } | null => {
@@ -84,7 +86,20 @@ function orders(o: BrokerOrder, ins: Instrument): Order[] {
     reduce_only: o.reduce,
     tif: o.post ? ('post' as const) : ('gtc' as const),
   };
-  // One entry at the broker can be a take profit and a stop loss; on the chart they are two lines.
+  // Both in one, for a part of the position: it can only be cancelled as one, so it stays one.
+  if (o.trigger && o.take_profit && o.stop_loss && !o.whole)
+    return [
+      {
+        ...base,
+        id: o.venue_id,
+        role: 'stoploss',
+        kind: { type: 'stop', trigger: o.stop_loss },
+        take_profit: o.take_profit,
+        stop_loss: o.stop_loss,
+        fixed: true,
+      },
+    ];
+  // For the whole position they are two lines, and each can be changed on its own.
   if (o.trigger && (o.take_profit || o.stop_loss)) {
     const one = (role: 'takeprofit' | 'stoploss', price: string | null, end: string): Order[] =>
       price
@@ -114,6 +129,8 @@ function orders(o: BrokerOrder, ins: Instrument): Order[] {
 }
 
 export interface BrokerView extends PaperState {
+  /** Long and short in the same market are two positions. */
+  hedge: boolean;
   /** The price of the broker itself, for markets without a live one. */
   marks: Record<string, number>;
   /** Something was left out, or the broker has more than was read. */
@@ -143,6 +160,7 @@ export function toState(
     free: {},
     liquidation: {},
     marks: {},
+    hedge: s.hedge,
     partial: s.partial,
   };
   for (const b of s.balances) {
@@ -153,9 +171,11 @@ export function toState(
     );
   }
   for (const m of s.settings) {
-    if (!m.leverage) continue;
     const id = toSymbol(info.id, { symbol: m.symbol, product: 'linear' });
-    account.margins[id] = { leverage: m.leverage, cross: m.margin === 'cross' };
+    account.margins[id] = {
+      leverage: m.leverage,
+      cross: crossOf(m.margin),
+    };
   }
   for (const p of s.positions) {
     const ins = instrument({ symbol: p.symbol, product: 'linear' });
@@ -174,8 +194,11 @@ export function toState(
       fees: '0',
     };
     account.positions[key] = position;
-    if (p.leverage)
-      account.margins[ins.id] ??= { leverage: p.leverage, cross: p.margin === 'cross' };
+    const set = account.margins[ins.id];
+    account.margins[ins.id] = {
+      leverage: set?.leverage ?? p.leverage,
+      cross: set?.cross ?? crossOf(p.margin),
+    };
     if (Number(p.mark) > 0) view.marks[ins.id] = Number(p.mark);
     if (p.liquidation) view.liquidation[key] = p.liquidation;
   }
@@ -207,9 +230,11 @@ export function toState(
 }
 
 /** A small account for the calculator of the ticket: what is free, and what is held in this one market. */
-export function calcAccount(v: BrokerView, ins: Instrument, empty: Account): Account {
+/** `dir`: the position the order belongs to. The other one of a hedge has nothing to do with it. */
+export function calcAccount(v: BrokerView, ins: Instrument, dir: Dir, empty: Account): Account {
   const held = Object.entries(v.account?.positions ?? {}).filter(
-    ([, p]) => p.instrument.id === ins.id,
+    ([, p]) =>
+      p.instrument.id === ins.id && (!v.hedge || p.side === (dir === 'long' ? 'buy' : 'sell')),
   );
   const position = held[0]?.[1];
   const free = Number(v.free[ins.quote] ?? 0) + Number(position?.margin ?? 0);
@@ -229,17 +254,23 @@ export function calcAccount(v: BrokerView, ins: Instrument, empty: Account): Acc
   };
 }
 
+export type Question =
+  | { do: 'preview'; intent: Intent; price: string }
+  | { do: 'preview_grid'; grid: Grid; price: string };
+
 /** Asks the calculator of the paper account about an order for a broker. Nothing is kept. */
 export function calculate(
   engine: Engine,
   v: BrokerView,
-  command: object,
+  command: Question,
   ins: Instrument,
 ): { ok?: unknown; error?: string } {
   const start = JSON.parse(engine.apply('', JSON.stringify({ do: 'open', quote: ins.quote }))) as {
     ok: { account: Account };
   };
-  const account = calcAccount(v, ins, start.ok.account);
+  const x = 'intent' in command ? command.intent : command.grid;
+  const { dir } = meaning(x, !!ins.perp, !!x.reduce_only);
+  const account = calcAccount(v, ins, dir, start.ok.account);
   return JSON.parse(engine.apply(JSON.stringify(account), JSON.stringify(command))) as object;
 }
 

@@ -35,15 +35,17 @@ const KIND = {
   trail: 'Trailing stop',
 } as const;
 export const orderName = (o: Order): string =>
-  o.role === 'takeprofit'
-    ? 'TP'
-    : o.role === 'stoploss'
-      ? 'SL'
-      : o.role === 'liquidation'
-        ? 'Liquidation'
-        : o.kind.type === 'trail'
-          ? `Trailing ${amount(o.kind.by)}%`
-          : KIND[o.kind.type];
+  o.take_profit && o.stop_loss && o.role === 'stoploss'
+    ? 'TP / SL'
+    : o.role === 'takeprofit'
+      ? 'TP'
+      : o.role === 'stoploss'
+        ? 'SL'
+        : o.role === 'liquidation'
+          ? 'Liquidation'
+          : o.kind.type === 'trail'
+            ? `Trailing ${amount(o.kind.by)}%`
+            : KIND[o.kind.type];
 
 /** Spot holdings and futures positions, seen the same way. */
 export interface Held {
@@ -187,7 +189,9 @@ export function tradeLines(
     const price = prices[h.id];
     const has = (role: Order['role']) =>
       !canProtect ||
-      a.open.some((o) => o.instrument.id === h.id && o.side !== h.side && o.role === role);
+      a.open.some(
+        (o) => o.instrument.id === h.id && o.side !== h.side && o.role === role && !o.fixed,
+      );
     const word = h.margin === null ? '' : h.side === 'buy' ? 'Long ' : 'Short ';
     (out[h.id] ??= []).push({
       id: `position:${h.key}`,
@@ -204,6 +208,8 @@ export function tradeLines(
       ],
     });
   }
-  for (const o of a.open) (out[o.instrument.id] ??= []).push(orderLine(o, a, c));
+  // An order whose price is not known has no place on the chart.
+  for (const o of a.open)
+    if (Number(orderPrice(o.kind)) > 0) (out[o.instrument.id] ??= []).push(orderLine(o, a, c));
   return out;
 }

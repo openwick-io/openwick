@@ -12,6 +12,7 @@ import {
   toState,
   toSymbol,
   type BrokerView,
+  type Question,
 } from './broker';
 import type {
   Account,
@@ -27,6 +28,7 @@ import type {
 import { loadEngine, type Engine, type PaperState } from './paper';
 import type { Grid, Instrument, Intent, Order } from './types';
 
+const RETRY_MS = 5_000;
 const CHOSEN = 'openwick.broker';
 /** Told by the desktop app when an account was added, changed or removed. */
 const CHANGED = 'openwick://broker';
@@ -71,7 +73,7 @@ export interface Broker {
   instrument(symbol: string): Instrument | null;
   /** The futures or spot market of the same name at this broker, when the chart shows another exchange. */
   elsewhere(symbol: string, base: string, quote: string, perp: boolean): string | null;
-  engine(command: object, ins: Instrument): { ok?: unknown; error?: string };
+  engine(command: Question, ins: Instrument): { ok?: unknown; error?: string };
   run(c: Command, words?: string): Promise<boolean>;
   place(i: Intent): Promise<boolean>;
   placeGrid(g: Grid): Promise<boolean>;
@@ -91,6 +93,7 @@ export function useBroker(o: {
   const [snap, setSnap] = useState<{ id: string; s: Snapshot } | null>(null);
   const [markets, setMarkets] = useState<{ id: string; all: BrokerMarket[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [marketProblem, setMarketProblem] = useState<string | null>(null);
   const [questions, setQuestions] = useState<Entry[]>([]);
   const [history, setHistory] = useState<Entry[]>([]);
   const [moving, setMoving] = useState<{ id: string; price: string } | null>(null);
@@ -179,14 +182,28 @@ export function useBroker(o: {
     setQuestions([]);
     setHistory([]);
     setProblem(null);
+    setMarketProblem(null);
     if (!id) return;
     let off = false;
-    void call<BrokerMarket[]>('broker_markets', { account: id }).then(
-      (all) => !off && setMarkets({ id, all }),
-      (e: unknown) => !off && setProblem(text(e)),
-    );
+    // Without the markets nothing can be shown, so it goes on until they are there.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () =>
+      void call<BrokerMarket[]>('broker_markets', { account: id }).then(
+        (all) => {
+          if (off) return;
+          setMarkets({ id, all });
+          setMarketProblem(null);
+        },
+        (e: unknown) => {
+          if (off) return;
+          setMarketProblem(text(e));
+          timer = setTimeout(load, RETRY_MS);
+        },
+      );
+    load();
     return () => {
       off = true;
+      clearTimeout(timer);
     };
   }, [id]);
 
@@ -266,7 +283,8 @@ export function useBroker(o: {
     const done = await (guard
       ? protectWith(x, guard.role, price)
       : run({ do: 'amend', id: key, price, qty: qty ?? null }, 'Order changed'));
-    setMoving(null);
+    // Another line may be on its way by now.
+    setMoving((m) => (m?.id === key && m.price === price ? null : m));
     return done;
   };
   /** Changes one of take profit and stop loss, and keeps the other. */
@@ -302,7 +320,7 @@ export function useBroker(o: {
         toast.current({ tone: 'error', title: text(e) }),
       ),
     state,
-    problem,
+    problem: marketProblem ?? problem,
     questions,
     history,
     loadHistory: () =>

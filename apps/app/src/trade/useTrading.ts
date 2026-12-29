@@ -228,11 +228,16 @@ export function useTrading(o: {
       if (c.ready && !c.replay.active && last && !latest.current[symbol])
         onPrice(symbol, last.close, false);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- when a chart gets its data
-  }, [first, onPrice]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when a chart gets its data, and when trading starts after that
+  }, [first, onPrice, wanted]);
 
   const marks = live && 'marks' in broker.state ? broker.state.marks : null;
-  const prices = useMemo(() => (marks ? { ...marks, ...seen } : seen), [marks, seen]);
+  /** A demo market has prices of its own, which are not those on the chart. */
+  const own = live?.env === 'demo';
+  const prices = useMemo(
+    () => (!marks ? seen : own ? { ...seen, ...marks } : { ...marks, ...seen }),
+    [marks, seen, own],
+  );
   const price = prices[o.symbol] ?? 0;
   const paperMarket = useMemo(
     () => paperInstrument(o.symbol, price, paper.account),
@@ -273,7 +278,8 @@ export function useTrading(o: {
       return false;
     }
   };
-  const now = (market: string) => decimal(latest.current[market] ?? marks?.[market] ?? 0);
+  const now = (market: string) =>
+    decimal((own && marks?.[market]) || latest.current[market] || marks?.[market] || 0);
   const quote = instrument?.quote ?? 'USDT';
 
   const protect = (market: string, tp: string | null, sl: string | null) =>
@@ -380,7 +386,11 @@ export function useTrading(o: {
           const h = account?.positions[key] ?? account?.holdings[key];
           const side = account?.positions[key]?.side ?? 'buy';
           const x = account?.open.find(
-            (v) => v.instrument.id === h?.instrument.id && v.role === role && v.side !== side,
+            (v) =>
+              v.instrument.id === h?.instrument.id &&
+              v.role === role &&
+              v.side !== side &&
+              !v.fixed,
           );
           return x && x.kind.type === 'limit'
             ? x.kind.price
@@ -513,14 +523,16 @@ export function useTrading(o: {
         ? broker.run({ do: 'cancel_grid', grid: String(id) }, 'Grid cancelled')
         : attempt(() => store.cancelGrid(Number(id)))),
     setMargin: (market, m) => {
+      const { leverage, cross } = m;
+      if (leverage === null || cross === null) return Promise.resolve(false);
       const key = live && broker.info && toMarket(broker.info, market);
       return key
         ? broker.run(
             {
               do: 'leverage',
               symbol: key.symbol,
-              leverage: m.leverage,
-              margin: m.cross ? 'cross' : 'isolated',
+              leverage,
+              margin: cross ? 'cross' : 'isolated',
             },
             'Leverage changed',
           )

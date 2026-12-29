@@ -149,10 +149,21 @@ fn open(app: &AppHandle, page: Page) -> Result<(), String> {
         .inner_size(440.0, height)
         .min_inner_size(380.0, 380.0)
         .center()
-        // Shares no storage, cache or service worker with the main window.
-        .incognito(true)
-        .on_navigation(|url| url.path() == "/trusted.html")
-        .build();
+        .on_navigation(|url| url.path() == "/trusted.html");
+    // Shares no storage, cache or service worker with the main window. On Linux a private window cannot load the pages
+    // that come with the app (tauri-runtime-wry registers their address only once), so it has a folder of its own. The
+    // page saves nothing.
+    #[cfg(target_os = "linux")]
+    let win = match app.path().app_cache_dir() {
+        Ok(dir) => win.data_directory(dir.join(TRUSTED)),
+        Err(e) => {
+            b.show(None);
+            return Err(e.to_string());
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let win = win.incognito(true);
+    let win = win.build();
     let win = win.map_err(|e| {
         b.show(None);
         format!("The window could not be opened: {e}")

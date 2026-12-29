@@ -40,6 +40,10 @@ interface Setup {
   /** What the next command ends with. */
   result?: object | null;
   slow?: number;
+  /** Changes what the broker reports. */
+  snapshot?: object;
+  /** So many times the markets cannot be read. */
+  marketsFail?: number;
 }
 
 async function fakeDesktop(page: Page, setup: Setup) {
@@ -114,6 +118,8 @@ async function fakeDesktop(page: Page, setup: Setup) {
         settings: [{ symbol: 'BTCUSDT', leverage: '10', margin: 'isolated' }],
         partial: false,
       };
+      Object.assign(snapshot, setup.snapshot);
+      let fails = setup.marketsFail ?? 0;
       let questions = setup.questions ?? [];
       const run = (c: Record<string, unknown>) => {
         if (setup.result !== undefined) return setup.result;
@@ -126,7 +132,10 @@ async function fakeDesktop(page: Page, setup: Setup) {
       };
       const answers: Record<string, (a: Record<string, unknown>) => unknown> = {
         broker_overview: () => ({ brokers, accounts: setup.accounts ?? [], live_orders: false }),
-        broker_markets: () => [market],
+        broker_markets: () => {
+          if (fails-- > 0) throw 'Bitget did not answer.';
+          return [market];
+        },
         broker_snapshot: () => ({ snapshot: structuredClone(snapshot), questions }),
         broker_history: () => [
           {
@@ -410,6 +419,32 @@ test.describe('broker accounts', () => {
     expect(Number(c!.price)).toBeLessThan(49_500);
     await expect(page.getByTestId('toast-broker')).toBeVisible();
     await expect(price).toContainText(Number(c!.price).toLocaleString('en-US'));
+  });
+
+  test('unknown leverage and margin mode are asked for, never guessed', async ({ page }) => {
+    await open(page, {
+      accounts: [DEMO],
+      chosen: 'a1',
+      snapshot: { positions: [], orders: [], settings: [] },
+    });
+    await expect(page.getByTestId('ticket-margin-mode')).toHaveValue('');
+    await expect(page.getByTestId('ticket-leverage')).toHaveValue('');
+    await page.getByTestId('ticket-margin-mode').selectOption('cross');
+    await page.waitForTimeout(300);
+    expect(await commands(page)).toEqual([]);
+    await page.getByTestId('ticket-leverage').fill('5');
+    await page.getByTestId('ticket-leverage').press('Enter');
+    await expect
+      .poll(() => commands(page))
+      .toEqual([{ do: 'leverage', symbol: 'BTCUSDT', leverage: '5', margin: 'cross' }]);
+  });
+
+  test('markets that cannot be read at first come later, and the reason is shown', async ({
+    page,
+  }) => {
+    await open(page, { accounts: [DEMO], chosen: 'a1', marketsFail: 1 });
+    await expect(page.getByTestId('trade-panel')).toContainText('Bitget did not answer.');
+    await expect(page.getByTestId(`position-${PERP}`)).toBeVisible({ timeout: 9000 });
   });
 
   test('the chart of another exchange offers the market of the broker', async ({ page }) => {

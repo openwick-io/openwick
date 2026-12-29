@@ -58,9 +58,10 @@ export interface GridQuote {
   liquidation: string | null;
   at_once: number;
 }
+/** Null: the broker does not say. Never filled with a guess, because it is sent back when one of the two changes. */
 export interface Margin {
-  leverage: string;
-  cross: boolean;
+  leverage: string | null;
+  cross: boolean | null;
 }
 export interface Position {
   instrument: Instrument;
