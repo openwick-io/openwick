@@ -3,6 +3,7 @@ import { SourceTag } from '../DataSourceSearch';
 import {
   displaySymbol,
   isPerp,
+  isTauri,
   makeSymbolId,
   parseSymbolId,
   PERP,
@@ -65,17 +66,25 @@ export function OrderTicket(p: { t: Trading; symbol: string; onSymbol(id: string
     );
   if (state.status !== 'ready' || !ins)
     return (
-      <p className="empty">
-        {t.blocked ??
-          (state.status === 'broken' ? 'The paper account could not be read.' : 'Loading…')}
-      </p>
+      <div className="ticket">
+        <Markets symbol={symbol} onSymbol={p.onSymbol} demo={t.demo} />
+        <p className="empty">
+          {t.blocked ??
+            (state.status === 'broken'
+              ? 'The paper account could not be read.'
+              : state.status === 'ready'
+                ? 'Waiting for a price.'
+                : 'Loading…')}
+        </p>
+      </div>
     );
   // Another market: nothing of the last order may stay behind.
   return <Form key={symbol} {...p} />;
 }
 
 /** The same market as spot or as a perpetual future. */
-function Markets({ symbol, onSymbol }: { symbol: string; onSymbol(id: string): void }) {
+function Markets(p: { symbol: string; demo: boolean; onSymbol(id: string): void }) {
+  const { symbol, onSymbol } = p;
   const { source, symbol: name } = parseSymbolId(symbol);
   const meta = SOURCES[source];
   if (!meta.perps || meta.perpsOnly) return null;
@@ -88,6 +97,9 @@ function Markets({ symbol, onSymbol }: { symbol: string; onSymbol(id: string): v
         ['futures', 'Futures'],
       ]}
       testId={(v) => `ticket-${v}`}
+      off={(v) =>
+        v === 'futures' && meta.appOnly && !p.demo && !isTauri() ? 'Only in the desktop app' : null
+      }
       onChange={(v) =>
         onSymbol(makeSymbolId(source, withoutPerp(name) + (v === 'futures' ? PERP : '')))
       }
@@ -254,25 +266,27 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
   const leverage = perp ? Number(t.state.account?.margins[symbol]?.leverage ?? 10) : 1;
 
   // ---------------------------------------------------------------- the same order on the chart
-  const lines = !drawn
-    ? []
-    : draftLines({
-        instrument: ins,
-        side,
-        prices: {
-          ...(limitPrice ? { price: prices.price } : {}),
-          ...(triggered ? { trigger: prices.trigger } : {}),
-          ...(grid ? { from: prices.from, to: prices.to } : {}),
-          ...(tp ? { tp } : {}),
-          ...(sl ? { sl } : {}),
-        },
-        qty: Number(q?.qty ?? 0),
-        entry: Number(many.quote?.average ?? single.quote?.price ?? entry),
-        rungs: many.quote?.rungs ?? [],
-        colors: t.colors,
-      });
-  const latest = useRef({ lines, set, setInPercent, setPrices, inPercent, tp, sl });
-  latest.current = { lines, set, setInPercent, setPrices, inPercent, tp, sl };
+  /** `moved`: a line that is being dragged is somewhere else. */
+  const draw = (moved: DraftPrices = {}) =>
+    draftLines({
+      instrument: ins,
+      side,
+      prices: {
+        ...(limitPrice ? { price: prices.price } : {}),
+        ...(triggered ? { trigger: prices.trigger } : {}),
+        ...(grid ? { from: prices.from, to: prices.to } : {}),
+        ...(tp ? { tp } : {}),
+        ...(sl ? { sl } : {}),
+        ...moved,
+      },
+      qty: Number(q?.qty ?? 0),
+      entry: Number(many.quote?.average ?? single.quote?.price ?? entry),
+      rungs: many.quote?.rungs ?? [],
+      colors: t.colors,
+    });
+  const lines = drawn ? draw() : [];
+  const latest = useRef({ lines, draw, set, setInPercent, setPrices, inPercent, tp, sl });
+  latest.current = { lines, draw, set, setInPercent, setPrices, inPercent, tp, sl };
   const { setDraft } = t;
   const shown = JSON.stringify(lines);
   useEffect(() => {
@@ -280,8 +294,9 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
       market: symbol,
       lines: latest.current.lines,
       move: (id, price) => {
-        const line = latest.current.lines.find((l) => l.id === id);
-        return line ? { ...line, price: Number(onTick(price, ins)) } : null;
+        const key = id.slice('draft:'.length);
+        const moved = latest.current.draw({ [key]: onTick(price, ins) });
+        return moved.find((l) => l.id === id) ?? null;
       },
       drop: (id, price) => {
         const key = id.slice('draft:'.length) as DraftField;
@@ -309,6 +324,7 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
   const changeType = (v: Type, stop = stopType) => {
     setType(v);
     setDrawn(true);
+    if (v === 'grid' && !size) setUnit('quote');
     setStopType(stop);
     const off = (part: number) => onTick(last * (1 + (buy ? part : -part)), ins);
     setPrices((x) => ({
@@ -355,7 +371,7 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
         <SourceTag id={symbol} />
         <span className="num">{priceText(last, ins)}</span>
       </div>
-      <Markets symbol={symbol} onSymbol={onSymbol} />
+      <Markets symbol={symbol} onSymbol={onSymbol} demo={t.demo} />
       {perp && <Leverage t={t} symbol={symbol} />}
       <Segments
         label="Side"

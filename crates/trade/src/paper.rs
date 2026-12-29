@@ -937,6 +937,10 @@ impl Account {
         self.open.insert(k, old);
         let checked = checked?;
         let o = &mut self.open[k];
+        if checked.at_once && o.role == Role::TakeProfit {
+            // Moved across the price by accident: this may not close the position at once.
+            return Err(Refused::TakeProfit(o.side.other()));
+        }
         o.kind = kind;
         o.qty = checked.qty;
         o.updated_ms = now;
