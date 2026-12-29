@@ -5,6 +5,8 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Added
 
 - AI agents in the desktop app: Claude Code, Codex, Claude Desktop, Cursor and other MCP clients can read the market, use
