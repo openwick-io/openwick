@@ -1,7 +1,17 @@
 /* ---------------------------------------------------------------- order ticket */
+/* Heights in one place: slim next to the chart, larger under a thumb. */
 .ticket {
+  --tk-h: 32px;
+  --tk-seg: 26px;
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  font-size: 13px;
+}
+.app-phone .ticket {
+  --tk-h: 40px;
+  --tk-seg: 34px;
   gap: 10px;
   padding: 14px;
 }
@@ -11,33 +21,103 @@
 .ticket .seg button {
   flex: 1;
   justify-content: center;
+  height: var(--tk-seg);
+  padding: 0 8px;
+  font-size: 12px;
 }
 .tk-market {
   display: flex;
-  justify-content: space-between;
   align-items: baseline;
-  font-size: 14px;
+  gap: 7px;
+}
+.tk-market .num {
+  margin-left: auto;
+}
+.tk-top,
+.tk-lev,
+.tk-pair {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.tk-top > .seg {
+  flex: 1 1 126px;
+}
+.ticket .tk-top > .seg button {
+  height: auto;
+}
+.tk-lev {
+  flex: 1 1 134px;
+}
+/* The x behind the number says what it is. */
+.tk-lev .tk-field > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.tk-lev .tk-field {
+  position: relative;
+  flex: 0 1 52px;
+  gap: 2px;
+  padding: 0 7px;
+}
+.tk-lev .tk-select {
+  flex: 1 1 78px;
+  font-size: 12px;
 }
 .tk-side button.active.buy {
+  background: color-mix(in srgb, var(--up) 16%, var(--surface));
   color: var(--up);
 }
 .tk-side button.active.sell {
+  background: color-mix(in srgb, var(--down) 16%, var(--surface));
   color: var(--down);
+}
+.ticket .tk-types {
+  gap: 14px;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+}
+.ticket .tk-types button {
+  flex: none;
+  margin-bottom: -1px;
+  padding: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+.ticket .tk-types button.active {
+  border-bottom-color: var(--accent-text);
+  background: none;
+  box-shadow: none;
+}
+.tk-field,
+.tk-select {
+  height: var(--tk-h);
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background-color: var(--surface-2);
+  color: var(--text);
 }
 .tk-field {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex: 1;
-  min-width: 0;
-  height: 38px;
-  padding: 0 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 6px;
-  background: var(--surface-2);
+  padding: 0 9px;
 }
-.tk-field:focus-within {
+.tk-field:hover,
+.tk-select:hover {
+  border-color: var(--line-2);
+}
+.tk-field:focus-within,
+.tk-select:focus-visible {
   border-color: var(--accent-text);
+  outline: 0;
 }
 .tk-field span,
 .tk-field small {
@@ -55,41 +135,50 @@
   color: var(--text);
   text-align: right;
 }
-.ticket > .tk-field {
-  flex: none;
-}
-.tk-size {
-  display: flex;
-  gap: 6px;
-}
 .tk-select {
   flex: 1;
-  min-width: 0;
-  height: 38px;
-  padding: 0 8px;
-  border: 1px solid var(--line-2);
-  border-radius: 6px;
-  background: var(--surface-2);
-  color: var(--text);
+  padding: 0 20px 0 8px;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='none' stroke='%23888' stroke-width='1.5'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5'/%3E%3C/svg%3E");
+  background-position: right 7px center;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  cursor: pointer;
 }
-.ticket > .tk-select {
+.ticket > :is(.tk-field, .tk-select) {
   flex: none;
 }
+/* Number and unit are one field. */
+.tk-size {
+  display: flex;
+}
+.tk-size .tk-field {
+  border-radius: 6px 0 0 6px;
+}
 .tk-size .tk-select {
-  flex: 0 0 88px;
-}
-.tk-row .tk-check {
-  white-space: nowrap;
-}
-.tk-row .tk-select {
-  flex: 0 1 170px;
-  margin-left: auto;
+  flex: 0 0 74px;
+  border-left-color: var(--line-2);
+  border-radius: 0 6px 6px 0;
+  color: var(--text-2);
+  font-size: 12px;
 }
 .tk-row {
-  gap: 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  min-height: 22px;
+}
+.tk-row .tk-select {
+  flex: 0 1 auto;
+  height: 26px;
+  margin-left: auto;
+  background-color: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.app-phone .tk-row .tk-select {
+  height: var(--tk-h);
 }
 .tk-warn {
   margin: 0;
@@ -98,39 +187,50 @@
 }
 .tk-pct {
   display: flex;
-  gap: 6px;
-  margin-top: -4px;
+  gap: 4px;
+  margin-top: -3px;
 }
 .tk-pct button {
   flex: 1;
-  height: 26px;
+  height: 22px;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 5px;
+  border: 0;
+  border-radius: 4px;
   background: none;
-  color: var(--text-2);
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 11px;
   cursor: pointer;
+}
+.app-phone .tk-pct button {
+  height: 34px;
+  background: var(--surface-2);
+  font-size: 12px;
 }
 .tk-pct button:hover {
   background: var(--surface-2);
+  color: var(--text);
 }
 .tk-check {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
-.tk-pair {
-  display: flex;
-  gap: 6px;
+.tk-check input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 .tk-sum {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 5px 12px;
+  gap: 4px 12px;
   margin: 0;
-  padding-top: 12px;
+  padding-top: 9px;
   border-top: 1px solid var(--line);
   font-size: 12px;
 }
@@ -143,22 +243,41 @@
 }
 .ticket .error-text {
   margin: 0;
+  font-size: 12px;
 }
-.tk-send {
+.ticket .tk-send {
   position: sticky;
-  bottom: 14px;
+  bottom: 12px;
   flex: none;
-  height: 40px;
+  justify-content: center;
+  height: 34px;
+  margin-top: 2px;
+  font-size: 13px;
   font-weight: 600;
+}
+.app-phone .ticket .tk-send {
+  height: 44px;
 }
 .tk-send.buy {
   border-color: var(--up);
-  background: color-mix(in srgb, var(--up) 18%, var(--surface));
-  color: var(--up);
+  background: var(--up);
+  color: var(--bg);
 }
 .tk-send.sell {
   border-color: var(--down);
-  background: color-mix(in srgb, var(--down) 18%, var(--surface));
+  background: var(--down);
+  color: var(--bg);
+}
+/* Nothing to send yet: quiet, but the side can still be seen. */
+.tk-send:is(.buy, .sell):disabled {
+  border-color: transparent;
+  background: var(--surface-2);
+  opacity: 1;
+}
+.tk-send.buy:disabled {
+  color: var(--up);
+}
+.tk-send.sell:disabled {
   color: var(--down);
 }
 .tk-empty {
@@ -172,10 +291,6 @@
 .tk-empty p {
   margin: 0;
   font-size: 12px;
-}
-
-.tk-pair > .tk-select {
-  flex: 1.25;
 }
 
 /* ---------------------------------------------------------------- trade panel */
@@ -393,10 +508,15 @@ body:has(.app-phone .ticket) .toasts {
 }
 .ticket .acc-now {
   width: 100%;
-  height: 34px;
+  padding: 0;
+  border-color: transparent;
+  background: none;
 }
-.ticket .acc-now svg {
+.ticket .acc-now small {
   margin-left: auto;
+}
+.ticket .acc-now b:has(+ svg) {
+  margin-right: auto;
 }
 .acc-list {
   position: absolute;

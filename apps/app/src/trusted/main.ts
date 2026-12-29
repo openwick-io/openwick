@@ -273,7 +273,6 @@ function account(s: State, a: Account) {
 }
 
 function confirm(p: Extract<Page, { page: 'confirm' }>) {
-  const live = p.account.env === 'live';
   const lines = el('dl');
   for (const [k, v] of p.show.lines)
     lines.append(el('dt', { textContent: k }), el('dd', { className: 'num', textContent: v }));
@@ -282,9 +281,7 @@ function confirm(p: Extract<Page, { page: 'confirm' }>) {
     void invoke('trusted_answer', { id: p.id, yes }).catch(close);
   };
   const no = button('Cancel', 'confirm-no', '', () => answer(false));
-  const yes = button(live ? 'Send, real money' : 'Send', 'confirm-yes', 'primary', () =>
-    answer(true),
-  );
+  const yes = button('Confirm', 'confirm-yes', 'primary', () => answer(true));
   // Not by accident: a click or key that was meant for the window before does nothing.
   yes.disabled = true;
   setTimeout(() => (yes.disabled = false), 700);

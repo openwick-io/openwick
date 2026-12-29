@@ -496,7 +496,7 @@ test.describe('the window for keys', () => {
     await expect(page.locator('#page')).toContainText('does not tell Openwick');
   });
 
-  test('confirm: Cancel has the focus, and Send waits a moment', async ({ page }) => {
+  test('confirm: Cancel has the focus, and Confirm waits a moment', async ({ page }) => {
     const show = {
       title: 'Buy 0.1 BTC',
       lines: [['Price', '50,000 USDT']],
@@ -509,7 +509,7 @@ test.describe('the window for keys', () => {
     await expect(page.getByTestId('confirm-title')).toHaveText('Buy 0.1 BTC');
     await expect(page.getByTestId('confirm-no')).toBeFocused();
     await expect(page.getByText('<b>Not HTML</b>')).toBeVisible();
-    await expect(page.getByTestId('confirm-yes')).toHaveText('Send, real money');
+    await expect(page.getByTestId('confirm-yes')).toHaveText('Confirm');
     await page.getByTestId('confirm-yes').click();
     expect((await calls(page, 'trusted_answer'))[0]?.args).toEqual({ id: 'c1', yes: true });
   });
