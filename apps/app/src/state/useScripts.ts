@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { Candle, Marker } from '@openwick/chart';
+import { backtest, type Backtest } from '@openwick/studio/analysis';
 import { buildRunInput, getRuntime, type RunResult, type ScriptRuntime } from '../scripts/runtime';
 import { buildScriptStudies, scriptMarkers, type ComputedStudy } from '../studies/build';
 import type { ScriptStudyConfig } from './workspace';
@@ -12,6 +13,8 @@ export interface ScriptRun {
   /** Number of candles the run saw (replay: results for a longer or shorter history are stale). */
   bars?: number;
   result?: RunResult;
+  /** The test of a strategy on these bars, with stops and targets. */
+  test?: Backtest;
   error?: { message: string; line: number | null };
 }
 
@@ -89,6 +92,9 @@ export function useScripts(opts: {
               key,
               bars: candles.length,
               result,
+              ...(result.stats && !result.error
+                ? { test: backtest(result.signals, input.bars) }
+                : {}),
               error: result.error,
             },
           }));

@@ -135,8 +135,9 @@ mounted underneath so markers survive closing it). No network, no account.
   backtest settings are read and the settings dropped) and `studio/useLocalStudio.ts` (projects, templates,
   autosave 300 ms after the last edit and on page hide). `studio/templates.ts` bundles `openwick-engine/examples`.
 - Running: `studio/engine.ts` + `studio.worker.ts` implement the workspace's `RunHost` (`compile`, `run`) over a
-  module worker around `@openwick/engine` (`compileProject` / `runProject`). The engine's own `stats` (long/flat,
-  no fees) feed the Strategy test panel, as on openwick.io. On the desktop app single-file runs go through the
+  module worker around `@openwick/engine` (`compileProject` / `runProject`). The Strategy test panel and the
+  chart's Strategy tab use `backtest()` of `@openwick/studio` (long/flat, stops and targets, no fees), as on openwick.io;
+  the engine's own `stats` ignore stops and targets. On the desktop app single-file runs go through the
   existing `NativeRuntime`.
 - Test data: the candles on the main chart are passed as `extraData` (listed first); CSV uploads come from the
   package's IndexedDB store. `onRun` hands the last result back so "Show on chart" can draw its signals.

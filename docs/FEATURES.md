@@ -31,8 +31,8 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   renamed, switched and deleted. A run is deliberately simple: pick test data (the candles on the main chart by
   default, or an uploaded CSV, which is kept in this browser) and the last 500 to 20,000 bars, and press Run
   (Ctrl/Cmd+Enter). Preview: candle chart with the plots and buy / sell markers. Strategy test: trades, win
-  rate, net return, max drawdown, an equity curve of the closed trades and the trade list, from the engine's own
-  long/flat model without fees. "Show on chart" draws the signals of the last run on the main chart. Not done:
+  rate, net return, max drawdown, an equity curve of the closed trades and the trade list, from a
+  long/flat model with stops and targets, without fees. "Show on chart" draws the signals of the last run on the main chart. Not done:
   capital, fees, slippage and position sizing, optimisation and walk-forward (removed on purpose: the Studio is
   kept simple and the same on both sites), multi-symbol tests, autocomplete. Publishing is not done in the app: the Studio and My scripts only link to openwick.io, where listings are created.
 - **Marketplace** (the top-bar **Marketplace** button, `/`): the window opens on the Marketplace, the main thing of
