@@ -3654,3 +3654,7 @@ kbd {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.lib-badge.founder {
+  border-color: var(--accent);
+  color: var(--accent);
+}

@@ -2,14 +2,14 @@
 
 # Openwick
 
-**A free, open-source charting app for crypto markets, with scripts, backtests and a marketplace.**<br>
-Runs in your browser, on your desktop and on Android. No account and no API key.
+**The free, open-source crypto charting app that your AI agent can use too.**<br>
+Charts, scripts, backtests and a marketplace, in your browser, on your desktop and on Android. No account and no API key.
 
 [![CI](https://github.com/openwick-io/openwick/actions/workflows/ci.yml/badge.svg)](https://github.com/openwick-io/openwick/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/openwick-io/openwick?display_name=tag&sort=semver)](https://github.com/openwick-io/openwick/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-[**Open the web app**](https://openwick.io/app) · [Download](https://openwick.io/download) · [Marketplace](https://openwick.io) · [Docs](docs/)
+[**Open the web app**](https://openwick.io/app) · [Download](https://openwick.io/download) · [AI agents](docs/MCP.md) · [Marketplace](https://openwick.io/marketplace) · [Docs](docs/)
 
 <img src="docs/img/chart.png" alt="Openwick chart with indicators and drawings" width="900">
 
@@ -21,6 +21,36 @@ Openwick draws its own candlestick chart on Canvas2D, streams live Binance data,
 strategies in a small Python-like language that runs in a sandbox on your own device. Free scripts from the community
 library and the [openwick.io](https://openwick.io) marketplace are one click away, and nothing you do leaves your
 machine unless you choose to sign in.
+
+## Give your AI agent a real chart
+
+Connect Claude Code, Codex, Cursor or any other MCP client to the desktop app. It works on the chart in front of you, and
+it tells you when an idea does not hold up:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/img/agents-light.png">
+    <img src="docs/img/agents-dark.png" alt="A Claude Code session in Openwick: it tries 27 settings, checks for luck, draws a support level, sets an alert and advises against the strategy" width="900">
+  </picture>
+</p>
+
+| Your agent can | How                                                                                 |
+| -------------- | ----------------------------------------------------------------------------------- |
+| **See**        | Candles, indicators, your workspace and screenshots of the chart                    |
+| **Draw**       | The same drawing tools as you, and `Ctrl+Z` takes it back                           |
+| **Build**      | Indicators, strategies and Studio projects with several files, checked for errors   |
+| **Test**       | Backtests with fees and slippage, a settings search, and data the search never saw  |
+| **Doubt**      | A luck check that repeats the search on shuffled markets, where there is no pattern |
+| **Watch**      | Alerts on prices, indicators and drawings                                           |
+
+34 tools, no request limits, free. It runs on your computer, is off until you switch it on, and has no tool that can place
+an order. Open **Settings → AI agents** and copy the setup text, for example:
+
+```sh
+claude mcp add --scope user openwick -- <path of Openwick> mcp
+```
+
+Everything else is in the [guide for AI agents](docs/MCP.md).
 
 ## Features
 
@@ -36,9 +66,6 @@ machine unless you choose to sign in.
   native Rust engine in the desktop app) and read backtest stats and signals.
 - **Marketplace.** Browse the listings of openwick.io without an account, add one to the chart, install it for
   offline use or open it in the Studio. Paid listings open the website.
-- **Made for AI agents.** Claude Code, Codex, Cursor and other MCP clients can use your real chart: read the market, draw,
-  write and backtest strategies, check whether a result is just luck, and set alerts. It runs on your computer, without
-  request limits, and it cannot trade. See [docs/MCP.md](docs/MCP.md).
 - **Studio.** The same workspace as on openwick.io: file tree, editor, run bar and preview chart.
 - **Private by default.** Your workspace is stored locally. An account is only needed for what you buy.
 

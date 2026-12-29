@@ -194,6 +194,11 @@ export function ListingView(p: {
       <div className="mk-by">
         by {l.creator.display_name || l.creator.username} · v{l.version}
         {l.license && <span className="lib-badge">{l.license}</span>}
+        {!!l.creator.founder && (
+          <span className="lib-badge founder" data-testid="founder-badge">
+            Founding creator No. {l.creator.founder}
+          </span>
+        )}
       </div>
       <div className="mk-actions">
         {p.paid && (
