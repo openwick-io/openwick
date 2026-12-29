@@ -5,6 +5,10 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Updated `serde_json` (RUSTSEC-2026-0649, RUSTSEC-2026-0650): crafted JSON could crash the program.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added
