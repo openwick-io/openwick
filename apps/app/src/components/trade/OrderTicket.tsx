@@ -1,54 +1,53 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SourceTag } from '../DataSourceSearch';
-import { displaySymbol } from '../../data';
-import type { Intent, Kind, Side } from '../../trade/types';
-import { amount, priceText, type Trading } from '../../trade/useTrading';
+import {
+  displaySymbol,
+  isPerp,
+  makeSymbolId,
+  parseSymbolId,
+  PERP,
+  SOURCES,
+  withoutPerp,
+} from '../../data';
+import { draftLines, type DraftField, type DraftPrices } from '../../trade/draft';
+import { decimal, onTick } from '../../trade/instrument';
+import { amount, priceText } from '../../trade/lines';
+import type { Grid, Intent, Kind, Side, Tif } from '../../trade/types';
+import type { Trading } from '../../trade/useTrading';
+import { Choice, NumberField, Segments, valid } from './fields';
 import './trade.css';
 
-type Type = Kind['type'];
-const TYPES: [Type, string][] = [
+type Type = 'market' | 'limit' | 'stop' | 'grid';
+type StopType = 'stop' | 'stop_limit' | 'trail';
+type Unit = 'base' | 'quote' | 'margin';
+type Spread = 'even' | 'top' | 'bottom';
+
+const TYPES = [
   ['market', 'Market'],
   ['limit', 'Limit'],
   ['stop', 'Stop'],
-];
-
-/** Digits and one point; a comma counts as a point. */
-const clean = (v: string): string | null => {
-  const t = v.replace(',', '.').trim();
-  return /^\d*\.?\d*$/.test(t) ? t : null;
-};
-const valid = (v: string) => Number(v) > 0;
-
-function NumberField(p: {
-  label: string;
-  value: string;
-  unit?: string;
-  placeholder?: string;
-  testId: string;
-  onChange(v: string): void;
-}) {
-  return (
-    <label className="tk-field">
-      <span>{p.label}</span>
-      <input
-        className="num"
-        inputMode="decimal"
-        autoComplete="off"
-        value={p.value}
-        placeholder={p.placeholder}
-        data-testid={p.testId}
-        onChange={(e) => {
-          const v = clean(e.target.value);
-          if (v !== null) p.onChange(v);
-        }}
-      />
-      {p.unit && <small>{p.unit}</small>}
-    </label>
-  );
-}
+  ['grid', 'Grid'],
+] as const;
+const STOPS = [
+  ['stop', 'Stop market'],
+  ['stop_limit', 'Stop limit'],
+  ['trail', 'Trailing stop'],
+] as const;
+const TIFS = [
+  ['gtc', 'Good till cancelled'],
+  ['post', 'Post only'],
+  ['ioc', 'Immediate or cancel'],
+  ['fok', 'Fill or kill'],
+] as const;
+const SPREADS = [
+  ['even', 'Same size'],
+  ['top', 'Larger at the top'],
+  ['bottom', 'Larger at the bottom'],
+] as const;
 
 /** Buy or sell the market of the focused chart. */
-export function OrderTicket({ t, symbol }: { t: Trading; symbol: string }) {
+export function OrderTicket(p: { t: Trading; symbol: string; onSymbol(id: string): void }) {
+  const { t, symbol } = p;
   const { instrument: ins, state } = t;
   if (state.status === 'off')
     return (
@@ -72,67 +71,283 @@ export function OrderTicket({ t, symbol }: { t: Trading; symbol: string }) {
       </p>
     );
   // Another market: nothing of the last order may stay behind.
-  return <Form key={symbol} t={t} symbol={symbol} />;
+  return <Form key={symbol} {...p} />;
 }
 
-function Form({ t, symbol }: { t: Trading; symbol: string }) {
+/** The same market as spot or as a perpetual future. */
+function Markets({ symbol, onSymbol }: { symbol: string; onSymbol(id: string): void }) {
+  const { source, symbol: name } = parseSymbolId(symbol);
+  const meta = SOURCES[source];
+  if (!meta.perps || meta.perpsOnly) return null;
+  return (
+    <Segments
+      label="Market type"
+      value={isPerp(name) ? 'futures' : 'spot'}
+      options={[
+        ['spot', 'Spot'],
+        ['futures', 'Futures'],
+      ]}
+      testId={(v) => `ticket-${v}`}
+      onChange={(v) =>
+        onSymbol(makeSymbolId(source, withoutPerp(name) + (v === 'futures' ? PERP : '')))
+      }
+    />
+  );
+}
+
+function Leverage({ t, symbol }: { t: Trading; symbol: string }) {
+  const now = t.state.account?.margins[symbol] ?? { leverage: '10', cross: false };
+  const [text, setText] = useState<string | null>(null);
+  const done = () => {
+    if (text !== null && valid(text) && Number(text) !== Number(now.leverage))
+      void t.setMargin(symbol, { ...now, leverage: text });
+    setText(null);
+  };
+  return (
+    <div className="tk-pair">
+      <Choice
+        label="Margin mode"
+        value={now.cross ? 'cross' : 'isolated'}
+        testId="ticket-margin-mode"
+        options={[
+          ['isolated', 'Isolated'],
+          ['cross', 'Cross'],
+        ]}
+        onChange={(v) => void t.setMargin(symbol, { ...now, cross: v === 'cross' })}
+      />
+      <NumberField
+        label="Leverage"
+        value={text ?? String(Number(now.leverage))}
+        unit="x"
+        testId="ticket-leverage"
+        onChange={setText}
+        onDone={done}
+      />
+    </div>
+  );
+}
+
+function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id: string): void }) {
   const ins = t.instrument as NonNullable<Trading['instrument']>;
+  const perp = ins.perp === true;
   const last = t.prices[symbol] ?? 0;
   const [side, setSide] = useState<Side>('buy');
   const [type, setType] = useState<Type>('market');
-  const [price, setPrice] = useState('');
+  const [stopType, setStopType] = useState<StopType>('stop');
+  const [prices, setPrices] = useState<DraftPrices>({});
+  const [trail, setTrail] = useState('1');
   const [size, setSize] = useState('');
-  const [unit, setUnit] = useState<'base' | 'quote'>('base');
+  const [unit, setUnit] = useState<Unit>('base');
   const [protect, setProtect] = useState(false);
-  const [tp, setTp] = useState('');
-  const [sl, setSl] = useState('');
+  const [inPercent, setInPercent] = useState(false);
+  const [tif, setTif] = useState<Tif>('gtc');
+  const [reduce, setReduce] = useState(false);
+  const [count, setCount] = useState('10');
+  const [spread, setSpread] = useState<Spread>('even');
+  const [factor, setFactor] = useState('2');
+  /** The range was typed or dragged: changing the side leaves it alone. */
+  const [ownRange, setOwnRange] = useState(false);
   const [sending, setSending] = useState(false);
+  /** The order is drawn on the chart from the first change until it is sent. */
+  const [drawn, setDrawn] = useState(false);
 
+  const market = decimal(last);
+  const buy = side === 'buy';
+  const set = (key: DraftField, v: string) => {
+    if (key === 'from' || key === 'to') setOwnRange(true);
+    setDrawn(true);
+    setPrices((x) => ({ ...x, [key]: v }));
+  };
+  const resize = (v: string) => {
+    setDrawn(true);
+    setSize(v);
+  };
+  const field = (key: DraftField, label: string) => (
+    <NumberField
+      label={label}
+      value={prices[key] ?? ''}
+      unit={key === 'from' || key === 'to' ? undefined : ins.quote}
+      testId={`ticket-${key}`}
+      onChange={(v) => set(key, v)}
+    />
+  );
+
+  // ---------------------------------------------------------------- the order
+  const grid = type === 'grid';
+  const limitPrice = type === 'limit' || (type === 'stop' && stopType === 'stop_limit');
+  const triggered = type === 'stop' && stopType !== 'trail';
   const kind: Kind =
-    type === 'market'
-      ? { type }
-      : type === 'limit'
-        ? { type, price: price || '0' }
-        : { type, trigger: price || '0' };
-  const protection = protect && side === 'buy';
-  const intent = (value: string, u: Intent['size']['unit']): Intent => ({
+    type === 'limit'
+      ? { type, price: prices.price || '0' }
+      : type !== 'stop'
+        ? { type: 'market' }
+        : stopType === 'stop'
+          ? { type: 'stop', trigger: prices.trigger || '0' }
+          : stopType === 'stop_limit'
+            ? { type: 'stop_limit', trigger: prices.trigger || '0', price: prices.price || '0' }
+            : { type: 'trail', by: trail || '0' };
+  // Spot has nothing to protect when it sells, and an order that only closes has nothing either.
+  const canProtect = (perp || buy) && !(perp && reduce);
+  const from = Number(prices.from);
+  const to = Number(prices.to);
+  const entry = grid
+    ? (from + to) / 2 || last
+    : Number((limitPrice && prices.price) || (triggered && prices.trigger)) || last;
+  /** TP and SL are typed as prices or as a distance in percent. */
+  const level = (key: 'tp' | 'sl'): string | null => {
+    const v = prices[key] ?? '';
+    if (!canProtect || !protect || !valid(v)) return null;
+    if (!inPercent) return v;
+    const up = (key === 'tp') === buy;
+    const at = entry * (1 + ((up ? 1 : -1) * Number(v)) / 100);
+    return at > 0 ? onTick(at, ins) : null;
+  };
+  const tp = level('tp');
+  const sl = level('sl');
+  const common = {
     instrument: ins,
     side,
+    take_profit: tp,
+    stop_loss: sl,
+    reduce_only: perp && reduce,
+  };
+  const intent = (value: string, u: Intent['size']['unit']): Intent => ({
+    ...common,
     kind,
     size: { unit: u, value },
-    take_profit: protection && valid(tp) ? tp : null,
-    stop_loss: protection && valid(sl) ? sl : null,
+    tif: type === 'limit' ? tif : 'gtc',
     // Take profit and stop loss orders make room for a sale by hand.
-    close: side === 'sell',
+    close: !perp && !buy,
   });
-  const complete = valid(size) && (type === 'market' || valid(price));
-  const check = complete ? t.store.preview(intent(size, unit), String(last)) : {};
-  const q = check.quote;
-  const free = t.store.preview(
-    { ...intent('100', 'percent'), kind: { type: 'market' }, take_profit: null, stop_loss: null },
-    String(last),
-  ).quote?.free;
+  const f = Number(factor) || 1;
+  const gridOrder: Grid = {
+    ...common,
+    from: prices.from || '0',
+    to: prices.to || '0',
+    count: Math.min(1000, Math.floor(Number(count)) || 0),
+    total: { unit, value: size || '0' },
+    skew: spread === 'even' ? '1' : decimal(Number((spread === 'top' ? f : 1 / f).toFixed(6))),
+    tif: tif === 'post' ? 'post' : 'gtc',
+  };
+  const complete =
+    valid(size) &&
+    (!grid || (valid(prices.from ?? '') && valid(prices.to ?? ''))) &&
+    (!limitPrice || valid(prices.price ?? '')) &&
+    (!triggered || valid(prices.trigger ?? ''));
+  const single = complete && !grid ? t.store.preview(intent(size, unit), market) : {};
+  const many = complete && grid ? t.store.previewGrid(gridOrder, market) : {};
+  const q = single.quote ?? many.quote;
+  const error = t.blocked ?? single.error ?? many.error;
+  const free = Number(
+    t.store.preview(
+      {
+        ...intent('100', 'percent'),
+        kind: { type: 'market' },
+        take_profit: null,
+        stop_loss: null,
+        reduce_only: false,
+        tif: 'gtc',
+      },
+      market,
+    ).quote?.free ?? 0,
+  );
+  const leverage = perp ? Number(t.state.account?.margins[symbol]?.leverage ?? 10) : 1;
 
-  const choose = (kindOf: Type) => {
-    setType(kindOf);
-    if (kindOf !== 'market' && !price) {
-      const digits = ins.tick.includes('.') ? (ins.tick.split('.')[1] ?? '').length : 0;
-      setPrice(last.toFixed(digits));
-    }
+  // ---------------------------------------------------------------- the same order on the chart
+  const lines = !drawn
+    ? []
+    : draftLines({
+        instrument: ins,
+        side,
+        prices: {
+          ...(limitPrice ? { price: prices.price } : {}),
+          ...(triggered ? { trigger: prices.trigger } : {}),
+          ...(grid ? { from: prices.from, to: prices.to } : {}),
+          ...(tp ? { tp } : {}),
+          ...(sl ? { sl } : {}),
+        },
+        qty: Number(q?.qty ?? 0),
+        entry: Number(many.quote?.average ?? single.quote?.price ?? entry),
+        rungs: many.quote?.rungs ?? [],
+        colors: t.colors,
+      });
+  const latest = useRef({ lines, set, setInPercent, setPrices, inPercent, tp, sl });
+  latest.current = { lines, set, setInPercent, setPrices, inPercent, tp, sl };
+  const { setDraft } = t;
+  const shown = JSON.stringify(lines);
+  useEffect(() => {
+    setDraft({
+      market: symbol,
+      lines: latest.current.lines,
+      move: (id, price) => {
+        const line = latest.current.lines.find((l) => l.id === id);
+        return line ? { ...line, price: Number(onTick(price, ins)) } : null;
+      },
+      drop: (id, price) => {
+        const key = id.slice('draft:'.length) as DraftField;
+        const now = latest.current;
+        const at = onTick(price, ins);
+        if ((key === 'tp' || key === 'sl') && now.inPercent) {
+          // A dragged line is a price: both fields change to prices.
+          now.setInPercent(false);
+          now.setPrices((x) => ({ ...x, tp: now.tp ?? '', sl: now.sl ?? '', [key]: at }));
+        } else now.set(key, at);
+      },
+    });
+  }, [setDraft, symbol, shown, ins]);
+  useEffect(() => () => setDraft(null), [setDraft]);
+
+  // ---------------------------------------------------------------- what the controls do
+  const range = (s: Side) => {
+    const d = s === 'buy' ? -1 : 1;
+    return { from: onTick(last * (1 + d * 0.01), ins), to: onTick(last * (1 + d * 0.05), ins) };
+  };
+  const changeSide = (s: Side) => {
+    setSide(s);
+    if (!ownRange) setPrices((x) => ({ ...x, ...range(s) }));
+  };
+  const changeType = (v: Type, stop = stopType) => {
+    setType(v);
+    setDrawn(true);
+    setStopType(stop);
+    const off = (part: number) => onTick(last * (1 + (buy ? part : -part)), ins);
+    setPrices((x) => ({
+      ...x,
+      ...(v === 'limit' && !x.price ? { price: onTick(last, ins) } : {}),
+      ...(v === 'stop' && !x.trigger ? { trigger: off(0.01) } : {}),
+      ...(v === 'stop' && stop === 'stop_limit' && !x.price ? { price: off(0.011) } : {}),
+      ...(v === 'grid' && !ownRange ? range(side) : {}),
+    }));
   };
   const percent = (p: number) => {
-    const r = t.store.preview(intent(String(p), 'percent'), String(last));
-    setUnit('base');
-    setSize(r.quote ? String(r.quote.qty) : '');
+    if (!grid) {
+      const r = t.store.preview(intent(String(p), 'percent'), market);
+      setUnit('base');
+      resize(r.quote ? String(r.quote.qty) : '');
+      return;
+    }
+    const part = (free * p) / 100;
+    // Room for the fees, which count on the whole position.
+    const v = !perp && !buy ? part : part / (1 + leverage * 0.001);
+    const digits = !perp && !buy ? 8 : /USD|EUR/.test(ins.quote) ? 2 : 6;
+    setUnit(perp ? 'margin' : buy ? 'quote' : 'base');
+    resize(v > 0 ? decimal(Math.floor(v * 10 ** digits) / 10 ** digits) : '');
   };
   const send = async () => {
-    if (!q || sending) return;
+    if (!q || error || sending) return;
     setSending(true);
-    if (await t.place(intent(size, unit))) setSize('');
+    if (await (grid ? t.placeGrid(gridOrder) : t.place(intent(size, unit)))) {
+      setSize('');
+      setDrawn(false);
+    }
     setSending(false);
   };
 
-  const word = side === 'buy' ? 'Buy' : 'Sell';
+  const words = perp ? ({ buy: 'Long', sell: 'Short' } as const) : { buy: 'Buy', sell: 'Sell' };
+  const money = (v: string | number, digits = 2) => `${amount(v, digits)} ${ins.quote}`;
+  const freeUnit = perp || buy ? ins.quote : ins.base;
+  const atOnce = many.quote?.at_once ?? 0;
+  const liquidation = q?.liquidation;
   return (
     <div className="ticket" data-testid="ticket">
       <div className="tk-market">
@@ -140,62 +355,96 @@ function Form({ t, symbol }: { t: Trading; symbol: string }) {
         <SourceTag id={symbol} />
         <span className="num">{priceText(last, ins)}</span>
       </div>
-      <div className="seg tk-side" role="group" aria-label="Side">
-        {(['buy', 'sell'] as const).map((s) => (
-          <button
-            key={s}
-            type="button"
-            className={side === s ? `active ${s}` : ''}
-            aria-pressed={side === s}
-            data-testid={`ticket-${s}`}
-            onClick={() => setSide(s)}
-          >
-            {s === 'buy' ? 'Buy' : 'Sell'}
-          </button>
-        ))}
-      </div>
-      <div className="seg" role="group" aria-label="Order type">
-        {TYPES.map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className={type === id ? 'active' : ''}
-            aria-pressed={type === id}
-            data-testid={`ticket-${id}`}
-            onClick={() => choose(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {type !== 'market' && (
-        <NumberField
-          label={type === 'stop' ? 'Trigger' : 'Price'}
-          value={price}
-          unit={ins.quote}
-          testId="ticket-price"
-          onChange={setPrice}
+      <Markets symbol={symbol} onSymbol={onSymbol} />
+      {perp && <Leverage t={t} symbol={symbol} />}
+      <Segments
+        label="Side"
+        className="tk-side"
+        toned
+        value={side}
+        options={[
+          ['buy', words.buy],
+          ['sell', words.sell],
+        ]}
+        testId={(v) => `ticket-${v}`}
+        onChange={changeSide}
+      />
+      <Segments
+        label="Order type"
+        value={type}
+        options={TYPES}
+        testId={(v) => `ticket-${v}`}
+        onChange={(v) => changeType(v)}
+      />
+      {type === 'stop' && (
+        <Choice
+          label="Kind of stop"
+          value={stopType}
+          options={STOPS}
+          testId="ticket-stop-type"
+          onChange={(v) => changeType('stop', v)}
         />
+      )}
+      {triggered && field('trigger', 'Trigger')}
+      {limitPrice && field('price', 'Price')}
+      {type === 'stop' && stopType === 'trail' && (
+        <NumberField
+          label="Distance"
+          value={trail}
+          unit="%"
+          testId="ticket-trail"
+          onChange={setTrail}
+        />
+      )}
+      {grid && (
+        <>
+          <div className="tk-pair">
+            {field('from', 'From')}
+            {field('to', 'To')}
+          </div>
+          <div className="tk-pair">
+            <NumberField label="Orders" value={count} testId="ticket-count" onChange={setCount} />
+            <Choice
+              label="Sizes"
+              value={spread}
+              options={SPREADS}
+              testId="ticket-spread"
+              onChange={(v: Spread) => setSpread(v)}
+            />
+          </div>
+          {spread !== 'even' && (
+            <NumberField
+              label="Up to"
+              value={factor}
+              unit="x"
+              testId="ticket-factor"
+              onChange={setFactor}
+            />
+          )}
+        </>
       )}
       <div className="tk-size">
         <NumberField
-          label="Size"
+          label={grid ? 'Total' : 'Size'}
           value={size}
           placeholder="0"
           testId="ticket-size"
-          onChange={setSize}
+          onChange={resize}
         />
-        <select
-          aria-label="Size in"
+        <Choice<Unit>
+          label="Size in"
           value={unit}
-          onChange={(e) => {
-            setUnit(e.target.value as 'base' | 'quote');
+          testId="ticket-unit"
+          options={[
+            ['base', ins.base],
+            ['quote', ins.quote],
+            ...(perp ? [['margin', 'Margin'] as const] : []),
+          ]}
+          onChange={(v) => {
+            setUnit(v);
             setSize('');
           }}
-        >
-          <option value="base">{ins.base}</option>
-          <option value="quote">{ins.quote}</option>
-        </select>
+        />
       </div>
       <div className="tk-pct">
         {[25, 50, 75, 100].map((n) => (
@@ -204,36 +453,116 @@ function Form({ t, symbol }: { t: Trading; symbol: string }) {
           </button>
         ))}
       </div>
-      {side === 'buy' && (
-        <label className="tk-check">
-          <input
-            type="checkbox"
-            checked={protect}
-            data-testid="ticket-protect"
-            onChange={(e) => setProtect(e.target.checked)}
-          />
-          Take profit / stop loss
-        </label>
+      {canProtect && (
+        <div className="tk-row">
+          <label className="tk-check">
+            <input
+              type="checkbox"
+              checked={protect}
+              data-testid="ticket-protect"
+              onChange={(e) => setProtect(e.target.checked)}
+            />
+            Take profit / stop loss
+          </label>
+          {protect && (
+            <button
+              type="button"
+              className="link"
+              data-testid="ticket-tpsl-unit"
+              aria-label="Price or percent"
+              onClick={() => {
+                setInPercent(!inPercent);
+                setPrices((x) => ({ ...x, tp: '', sl: '' }));
+              }}
+            >
+              {inPercent ? '%' : 'Price'}
+            </button>
+          )}
+        </div>
       )}
-      {protection && (
+      {canProtect && protect && (
         <div className="tk-pair">
-          <NumberField label="TP" value={tp} testId="ticket-tp" onChange={setTp} />
-          <NumberField label="SL" value={sl} testId="ticket-sl" onChange={setSl} />
+          {(['tp', 'sl'] as const).map((k) => (
+            <NumberField
+              key={k}
+              label={k.toUpperCase()}
+              value={prices[k] ?? ''}
+              unit={inPercent ? '%' : undefined}
+              testId={`ticket-${k}`}
+              onChange={(v) => set(k, v)}
+            />
+          ))}
+        </div>
+      )}
+      {(perp || type === 'limit' || grid) && (
+        <div className="tk-row">
+          {perp && (
+            <label className="tk-check">
+              <input
+                type="checkbox"
+                checked={reduce}
+                data-testid="ticket-reduce"
+                onChange={(e) => setReduce(e.target.checked)}
+              />
+              Reduce only
+            </label>
+          )}
+          {(type === 'limit' || grid) && (
+            <Choice
+              label="Time in force"
+              value={grid && tif !== 'post' ? 'gtc' : tif}
+              options={grid ? TIFS.slice(0, 2) : TIFS}
+              testId="ticket-tif"
+              onChange={(v: Tif) => setTif(v)}
+            />
+          )}
         </div>
       )}
       <dl className="tk-sum">
         <dt>Free</dt>
         <dd className="num">
-          {amount(free ?? 0, side === 'buy' ? 2 : 8)} {side === 'buy' ? ins.quote : ins.base}
+          {amount(free, freeUnit === ins.quote ? 2 : 8)} {freeUnit}
         </dd>
         <dt>Value</dt>
-        <dd className="num">{q ? `${amount(q.value, 2)} ${ins.quote}` : '—'}</dd>
+        <dd className="num" data-testid="ticket-value">
+          {q ? money(q.value) : '—'}
+        </dd>
+        {perp && (
+          <>
+            <dt>Margin incl. fee</dt>
+            <dd className="num" data-testid="ticket-margin">
+              {q?.margin ? money(q.margin) : '—'}
+            </dd>
+          </>
+        )}
+        {grid && (
+          <>
+            <dt>Average entry</dt>
+            <dd className="num" data-testid="ticket-average">
+              {many.quote ? priceText(many.quote.average, ins) : '—'}
+            </dd>
+          </>
+        )}
+        {perp && (
+          <>
+            <dt>Liquidation, est.</dt>
+            <dd className="num" data-testid="ticket-liquidation">
+              {liquidation ? priceText(liquidation, ins) : '—'}
+            </dd>
+          </>
+        )}
         <dt>Fee, est.</dt>
-        <dd className="num">{q ? `${amount(q.fee, 4)} ${ins.quote}` : '—'}</dd>
+        <dd className="num">{q ? money(q.fee, 4) : '—'}</dd>
       </dl>
-      {(t.blocked ?? check.error) && (
+      {atOnce > 0 && !error && (
+        <p className="tk-warn" data-testid="ticket-at-once">
+          {atOnce === 1 ? '1 order fills' : `${atOnce} orders fill`} at once: the price is already
+          there.
+        </p>
+      )}
+      {error && (
         <p className="error-text" role="alert" data-testid="ticket-error">
-          {t.blocked ?? check.error}
+          {error}
         </p>
       )}
       <button
@@ -243,7 +572,11 @@ function Form({ t, symbol }: { t: Trading; symbol: string }) {
         data-testid="ticket-send"
         onClick={() => void send()}
       >
-        {q ? `${word} ${amount(q.qty)} ${ins.base} · Paper` : `${word} · Paper`}
+        {!q
+          ? `${words[side]} · Paper`
+          : grid
+            ? `${words[side]} ${amount(q.qty)} ${ins.base} in ${many.quote?.rungs.length} orders · Paper`
+            : `${words[side]} ${amount(q.qty)} ${ins.base} · Paper`}
       </button>
     </div>
   );

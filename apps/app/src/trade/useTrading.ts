@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { Chart, OverlayLine } from '@openwick/chart';
+import type { Chart, TradeHandlers, TradeLine } from '@openwick/chart';
 import { createStreamingProvider, displaySymbol, sourceOf } from '../data';
 import type { Cell } from '../state/useCell';
 import type { CellConfig } from '../state/workspace';
 import type { useToasts } from '../components/Toasts';
-import { decimal, paperInstrument } from './instrument';
+import { decimal, onTick, paperInstrument } from './instrument';
+import { amount, orderLine, priceText, protectLine, tradeLines, type LineColors } from './lines';
 import { PaperStore } from './paper';
-import { orderPrice, type Instrument, type Intent, type Order } from './types';
+import type { Grid, Instrument, Intent, Margin, Order } from './types';
 
 const stores = {
   live: new PaperStore('openwick.paper'),
@@ -14,28 +15,13 @@ const stores = {
   demo: new PaperStore('openwick.paper.demo'),
 };
 
-/** Shorten for people: `0.0100` to `0.01`, thousands separated. */
-export const amount = (v: string | number, digits = 8): string =>
-  Number(v).toLocaleString('en-US', { maximumFractionDigits: digits });
-
-/** A price with as many digits as the market has. */
-export const priceText = (v: string | number, ins: Instrument): string => {
-  const digits = (ins.tick.split('.')[1] ?? '').length;
-  return Number(v).toLocaleString('en-US', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  });
-};
-
-export const ROLE = { entry: '', takeprofit: 'TP', stoploss: 'SL' } as const;
-export const orderName = (o: Order): string =>
-  o.role !== 'entry'
-    ? ROLE[o.role]
-    : o.kind.type === 'market'
-      ? 'Market'
-      : o.kind.type === 'limit'
-        ? 'Limit'
-        : 'Stop';
+/** An order that is being written, as lines on the chart that can be dragged. */
+export interface Draft {
+  market: string;
+  lines: TradeLine[];
+  move(id: string, price: number): TradeLine | null;
+  drop(id: string, price: number): void;
+}
 
 export interface Trading {
   demo: boolean;
@@ -50,10 +36,19 @@ export interface Trading {
   start(): void;
   /** Resolves to true when the order was accepted. */
   place(intent: Intent): Promise<boolean>;
-  amend(o: Order, price: string): Promise<boolean>;
+  amend(o: Order, price: string, qty?: string): Promise<boolean>;
   cancel(o: Order): void;
   cancelAll(): void;
-  close(market: string): void;
+  /** `percent` of what is held. */
+  close(market: string, percent?: number): void;
+  /** From long to short or back, same size. */
+  reverse(market: string): void;
+  placeGrid(g: Grid): Promise<boolean>;
+  cancelGrid(id: number): void;
+  setMargin(market: string, m: Margin): Promise<boolean>;
+  protect(market: string, tp: string | null, sl: string | null): Promise<boolean>;
+  setDraft(d: Draft | null): void;
+  colors: LineColors;
   reset(): void;
 }
 
@@ -63,7 +58,7 @@ export function useTrading(o: {
   symbol: string;
   cells: Cell[];
   configs: CellConfig[];
-  colors: { up: string; down: string };
+  colors: LineColors;
   /** The user looks at the ticket or the panel, or has an account. */
   active: boolean;
   toast: ReturnType<typeof useToasts>['push'];
@@ -84,9 +79,26 @@ export function useTrading(o: {
     const onStorage = (e: StorageEvent) => store.onStorage(e.key);
     window.addEventListener('storage', onStorage);
     store.onChanged = (orders) => {
+      const fills = orders.filter((x) => x.state === 'filled');
+      if (fills.length > 3) {
+        toast.current({
+          title: `${fills.length} orders filled · ${displaySymbol(fills[0]!.instrument.id)}`,
+          body: 'Paper',
+          testId: 'toast-fill',
+        });
+        return;
+      }
       for (const x of orders) {
         if (x.state !== 'filled' && x.state !== 'rejected') continue;
         const what = `${amount(x.qty)} ${x.instrument.base}`;
+        if (x.role === 'liquidation') {
+          toast.current({
+            tone: 'error',
+            title: `Position liquidated · ${displaySymbol(x.instrument.id)}`,
+            body: 'Paper',
+          });
+          continue;
+        }
         toast.current(
           x.state === 'filled'
             ? {
@@ -111,9 +123,11 @@ export function useTrading(o: {
     (symbol: string, price: number, traded = true) => {
       if (!(price > 0)) return;
       latest.current[symbol] = price;
+      store.mark(symbol, decimal(price));
       timer.current ??= setTimeout(() => {
         timer.current = null;
         setPrices({ ...latest.current });
+        store.refresh();
       }, 250);
       if (traded)
         void store
@@ -140,6 +154,7 @@ export function useTrading(o: {
       ...(o.active ? [o.symbol] : []),
       ...(account?.open.map((x) => x.instrument.id) ?? []),
       ...Object.keys(account?.holdings ?? {}),
+      ...Object.keys(account?.positions ?? {}),
     ]),
   ]
     .filter((s) => !shown.includes(s) && sourceOf(s) !== 'csv')
@@ -195,34 +210,112 @@ export function useTrading(o: {
   const now = (market: string) => decimal(latest.current[market] ?? 0);
   const quote = instrument?.quote ?? 'USDT';
 
+  const protect = (market: string, tp: string | null, sl: string | null) =>
+    attempt(() => store.protect(market, tp, sl, now(market)));
+  const amend = (x: Order, to: string, qty?: string) =>
+    attempt(() => store.amend(x.id, to, now(x.instrument.id), qty));
+  const cancel = (x: Order) => void attempt(() => store.cancel(x.id));
+  const close = (market: string, percent = 100) =>
+    void attempt(() => {
+      const p = account?.positions[market];
+      const h = p ?? account?.holdings[market];
+      if (!h) throw new Error('This position is already closed.');
+      return store.place(
+        {
+          instrument: h.instrument,
+          side: p?.side === 'sell' ? 'buy' : 'sell',
+          size: { unit: 'percent', value: String(percent) },
+          kind: { type: 'market' },
+          close: true,
+          reduce_only: p !== undefined,
+        },
+        now(market),
+      );
+    });
+
   // ---------------------------------------------------------------- lines on the charts
-  const lines = useMemo(() => {
-    const out: Record<string, OverlayLine[]> = {};
-    for (const [id, h] of Object.entries(account?.holdings ?? {}))
-      (out[id] ??= []).push({
-        id: `paper:${id}`,
-        price: Number(h.cost) / Number(h.qty),
-        color: o.colors.up,
-        label: `Paper · ${amount(h.qty)}`,
-        solid: true,
-      });
-    for (const x of account?.open ?? [])
-      (out[x.instrument.id] ??= []).push({
-        id: `paper:${x.id}`,
-        price: Number(orderPrice(x.kind)),
-        color: x.side === 'buy' ? o.colors.up : o.colors.down,
-        label: `Paper · ${x.side === 'buy' ? 'Buy' : 'Sell'} ${orderName(x)} ${amount(x.qty)}`,
-      });
-    return out;
-  }, [account, o.colors.up, o.colors.down]);
+  const lines = useMemo(
+    () => (account ? tradeLines(account, prices, o.colors) : {}),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the colours, not the object
+    [account, prices, o.colors.up, o.colors.down],
+  );
   const charts: (Chart | null)[] = o.cells.map((c) => (c.replay.active ? null : c.chart));
   const symbols = o.configs.map((c) => c.symbol).join();
+  const draft = useRef<Draft | null>(null);
+  const push = () =>
+    cells.forEach((c, i) => {
+      const symbol = (configs[i] as CellConfig).symbol;
+      const own = draft.current?.market === symbol ? draft.current.lines : [];
+      c.chart?.setTradeLines(charts[i] ? [...(lines[symbol] ?? []), ...own] : []);
+    });
+  const pushRef = useRef(push);
+  pushRef.current = push;
   useEffect(() => {
-    cells.forEach((c, i) =>
-      c.chart?.setTradeLines(charts[i] ? (lines[(configs[i] as CellConfig).symbol] ?? []) : []),
-    );
+    pushRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a fixed number of slots
   }, [lines, symbols, ...charts]);
+  const setDraft = useCallback((d: Draft | null) => {
+    draft.current = d;
+    pushRef.current();
+  }, []);
+
+  // `order:7`, `position:<market>`, and `tp:<market>` / `sl:<market>` while they are pulled out of a position.
+  const colors = o.colors;
+  const handlers: TradeHandlers = {
+    move: (id, price) => {
+      const [kind, key] = splitId(id);
+      if (kind === 'draft') return draft.current?.move(id, price) ?? null;
+      if (!account) return null;
+      if (kind === 'order') {
+        const x = account.open.find((v) => String(v.id) === key);
+        return x ? orderLine(x, account, colors, onTick(price, x.instrument)) : null;
+      }
+      return kind === 'tp' || kind === 'sl' ? protectLine(kind, key, price, account, colors) : null;
+    },
+    drop: (id, price) => {
+      const [kind, key] = splitId(id);
+      if (kind === 'draft') return void draft.current?.drop(id, price);
+      const done = (() => {
+        if (kind === 'order') {
+          const x = account?.open.find((v) => String(v.id) === key);
+          return x ? amend(x, onTick(price, x.instrument)) : Promise.resolve(false);
+        }
+        const h = account?.positions[key] ?? account?.holdings[key];
+        if (!h) return Promise.resolve(false);
+        const other = (role: Order['role']) => {
+          const x = account?.open.find((v) => v.instrument.id === key && v.role === role);
+          return x && x.kind.type === 'limit'
+            ? x.kind.price
+            : x?.kind.type === 'stop'
+              ? x.kind.trigger
+              : null;
+        };
+        const to = onTick(price, h.instrument);
+        return kind === 'tp'
+          ? protect(key, to, other('stoploss'))
+          : protect(key, other('takeprofit'), to);
+      })();
+      // Also when it was refused: the line goes back to where it was.
+      void done.then(() => pushRef.current());
+    },
+    action: (id, action) => {
+      const [kind, key] = splitId(id);
+      if (kind === 'position' && action === 'close') close(key);
+      const x = kind === 'order' && account?.open.find((v) => String(v.id) === key);
+      if (x && action === 'cancel') cancel(x);
+    },
+  };
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+  useEffect(() => {
+    const stable: TradeHandlers = {
+      move: (id, price) => handlersRef.current.move(id, price),
+      drop: (id, price) => handlersRef.current.drop(id, price),
+      action: (id, a) => handlersRef.current.action(id, a),
+    };
+    charts.forEach((c) => c?.setTradeHandlers(stable));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a fixed number of slots
+  }, [...charts]);
 
   return {
     demo: o.demo,
@@ -236,31 +329,53 @@ export function useTrading(o: {
       attempt(async () => {
         if (blockedRef.current) throw new Error(blockedRef.current);
         const { changed } = await store.place(intent, now(intent.instrument.id));
-        if (changed[0]?.state === 'open')
+        const first = changed[0];
+        if (first?.state === 'open' || first?.state === 'cancelled')
           toast.current({
-            title: `Order placed · ${displaySymbol(intent.instrument.id)}`,
+            title: `${first.state === 'open' ? 'Order placed' : 'Not filled, cancelled'} · ${displaySymbol(intent.instrument.id)}`,
             body: 'Paper',
           });
       }),
-    amend: (x, to) => attempt(() => store.amend(x.id, to, now(x.instrument.id))),
-    cancel: (x) => void attempt(() => store.cancel(x.id)),
+    amend,
+    cancel,
     cancelAll: () => void attempt(() => store.cancelAll()),
-    close: (market) =>
+    close,
+    reverse: (market) =>
       void attempt(() => {
-        const h = account?.holdings[market];
-        if (!h) throw new Error('This position is already closed.');
+        const p = account?.positions[market];
+        if (!p) throw new Error('This position is already closed.');
         return store.place(
           {
-            instrument: h.instrument,
-            side: 'sell',
-            size: { unit: 'percent', value: '100' },
+            instrument: p.instrument,
+            side: p.side === 'sell' ? 'buy' : 'sell',
+            size: { unit: 'base', value: decimal(Number((Number(p.qty) * 2).toPrecision(12))) },
             kind: { type: 'market' },
-            close: true,
           },
           now(market),
         );
       }),
+    placeGrid: (g) =>
+      attempt(async () => {
+        if (blockedRef.current) throw new Error(blockedRef.current);
+        const { changed } = await store.placeGrid(g, now(g.instrument.id));
+        const open = changed.filter((x) => x.state === 'open').length;
+        if (open)
+          toast.current({
+            title: `${open} orders placed · ${displaySymbol(g.instrument.id)}`,
+            body: 'Paper',
+          });
+      }),
+    cancelGrid: (id) => void attempt(() => store.cancelGrid(id)),
+    setMargin: (market, m) => attempt(() => store.setMargin(market, m)),
+    protect,
+    setDraft,
+    colors: o.colors,
     reset: () => void attempt(() => store.reset(quote)),
     chartTick: onPrice,
   };
 }
+
+const splitId = (id: string): [string, string] => {
+  const i = id.indexOf(':');
+  return [id.slice(0, i), id.slice(i + 1)];
+};

@@ -388,7 +388,9 @@ fn prepare(
     let price = match a.kind {
         Kind::Market => last,
         Kind::Limit { price } => price,
-        Kind::Stop { .. } => return Err("Stop orders are not available here yet.".into()),
+        Kind::Stop { .. } | Kind::StopLimit { .. } | Kind::Trail { .. } => {
+            return Err("Stop orders are not available here yet.".into())
+        }
     };
     let protect = [a.take_profit, a.stop_loss];
     for p in protect.iter().flatten().chain([&price]) {
@@ -454,6 +456,9 @@ fn prepare(
     let qty = match (a.size, held) {
         (Size::Base(v), _) => v,
         (Size::Quote(v), _) => v / price,
+        (Size::Margin(_), _) => {
+            return Err("Enter the size in coins or as a value here.".into());
+        }
         (Size::Percent(p), Some(h)) => h * part(p),
         // Room for the fee.
         (Size::Percent(p), None) if spot => free(&m.quote) * part(p) * Decimal::new(997, 3) / price,

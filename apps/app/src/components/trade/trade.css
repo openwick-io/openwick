@@ -2,7 +2,7 @@
 .ticket {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding: 14px;
 }
 .ticket .seg {
@@ -62,13 +62,39 @@
   display: flex;
   gap: 6px;
 }
-.tk-size select {
-  width: 78px;
-  padding: 0 6px;
+.tk-select {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 8px;
   border: 1px solid var(--line-2);
   border-radius: 6px;
   background: var(--surface-2);
   color: var(--text);
+}
+.ticket > .tk-select {
+  flex: none;
+}
+.tk-size .tk-select {
+  flex: 0 0 88px;
+}
+.tk-row .tk-check {
+  white-space: nowrap;
+}
+.tk-row .tk-select {
+  flex: 0 1 170px;
+  margin-left: auto;
+}
+.tk-row {
+  gap: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tk-warn {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
 }
 .tk-pct {
   display: flex;
@@ -119,17 +145,20 @@
   margin: 0;
 }
 .tk-send {
+  position: sticky;
+  bottom: 14px;
+  flex: none;
   height: 40px;
   font-weight: 600;
 }
 .tk-send.buy {
   border-color: var(--up);
-  background: var(--up-soft);
+  background: color-mix(in srgb, var(--up) 18%, var(--surface));
   color: var(--up);
 }
 .tk-send.sell {
   border-color: var(--down);
-  background: var(--down-soft);
+  background: color-mix(in srgb, var(--down) 18%, var(--surface));
   color: var(--down);
 }
 .tk-empty {
@@ -143,6 +172,10 @@
 .tk-empty p {
   margin: 0;
   font-size: 12px;
+}
+
+.tk-pair > .tk-select {
+  flex: 1.25;
 }
 
 /* ---------------------------------------------------------------- trade panel */
@@ -189,8 +222,14 @@
 .trade .log td.down {
   color: var(--down);
 }
+.trade .log th {
+  padding-inline: 8px;
+}
 .trade .log td {
-  padding-block: 4px;
+  padding: 4px 8px;
+}
+.trade .log :is(th, td):first-child {
+  padding-left: 12px;
 }
 .trade .btn.small {
   height: 24px;
@@ -199,20 +238,78 @@
   width: 26px;
   height: 24px;
 }
-.tp-act {
+.log .tp-act {
+  /* always in reach, also when the table is wider than the panel */
+  position: sticky;
+  right: 0;
   width: 1%;
+  background: var(--surface);
   text-align: right;
 }
 .tp-time {
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
+/* a value that can be changed: looks like text until the pointer is on it */
+.tp-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline: -6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tp-value:hover {
+  background: var(--surface-3, var(--line));
+}
+.tp-value svg {
+  color: var(--muted);
+}
+.tp-value .up {
+  color: var(--up);
+}
+.tp-value .down {
+  color: var(--down);
+}
+.tp-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tp-stats {
+  display: flex;
+  gap: 18px;
+  margin: 0 6px 0 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.tp-stats div {
+  display: flex;
+  gap: 6px;
+}
+.tp-stats dt {
+  color: var(--muted);
+}
+.tp-stats dd {
+  margin: 0;
+}
+.tp-stats dd.up {
+  color: var(--up);
+}
+.tp-stats dd.down {
+  color: var(--down);
+}
 .tp-edit {
   display: inline-flex;
   gap: 6px;
 }
 .tp-edit input {
-  width: 100px;
+  width: 92px;
   height: 24px;
   padding: 0 6px;
   border: 1px solid var(--accent-line);
@@ -228,9 +325,32 @@
   height: auto;
 }
 .app-phone .tk-send,
+.app-phone .tk-select,
 .app-phone .tk-field {
   height: 46px;
 }
 .app-phone .tk-pct button {
   height: 40px;
+}
+.app-phone .tp-stats {
+  order: 1;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  width: 100%;
+}
+.app-phone .tp-body {
+  overflow-x: auto;
+}
+/* Messages stay off the ticket's button and the table's Close: they show at the top of the chart. */
+body:has(.panel .ticket) .toasts {
+  top: 60px;
+  right: 370px;
+  bottom: auto;
+}
+body:has(.app-phone .ticket) .toasts {
+  top: 60px;
+  bottom: auto;
+}
+.app-phone .tk-send {
+  position: static;
 }

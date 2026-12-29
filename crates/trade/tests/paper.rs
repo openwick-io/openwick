@@ -1,5 +1,6 @@
+use openwick_trade::futures::Marks;
 use openwick_trade::paper::{apply, apply_json, Account, Command, Outcome, Role, Status};
-use openwick_trade::types::{Instrument, Intent, Kind, Refused, Side, Size};
+use openwick_trade::types::{Instrument, Intent, Kind, Refused, Side, Size, Tif};
 use rust_decimal::Decimal;
 
 fn d(s: &str) -> Decimal {
@@ -13,6 +14,7 @@ fn btc() -> Instrument {
         tick: d("0.1"),
         step: d("0.001"),
         min_notional: d("5"),
+        perp: false,
     }
 }
 fn order(side: Side, size: Size, kind: Kind) -> Intent {
@@ -24,6 +26,8 @@ fn order(side: Side, size: Size, kind: Kind) -> Intent {
         take_profit: None,
         stop_loss: None,
         close: false,
+        reduce_only: false,
+        tif: Tif::Gtc,
     }
 }
 fn limit(p: &str) -> Kind {
@@ -39,7 +43,7 @@ impl Desk {
     }
     fn run(&mut self, c: Command) -> Result<Outcome, Refused> {
         let before = self.0.clone();
-        let r = apply(&self.0, c);
+        let r = apply(&self.0, c, &Marks::new());
         match &r {
             Ok(o) => self.0 = o.account.clone(),
             Err(_) => assert_eq!(self.0, before),
@@ -333,6 +337,7 @@ fn orders_can_be_moved_and_cancelled() {
         id,
         price: d(p),
         market_price: d("50000"),
+        qty: None,
         now: 9,
     };
     a.run(mv(sl, "49500")).unwrap();
@@ -396,6 +401,7 @@ fn the_books_always_add_up() {
                         id,
                         price: near(rnd(3000)),
                         market_price: Decimal::from(p),
+                        qty: None,
                         now: 1,
                     });
                 }

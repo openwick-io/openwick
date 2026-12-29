@@ -1,5 +1,5 @@
 import { pricePrecision } from '@openwick/chart';
-import { sourceOf, symbolParts } from '../data';
+import { isPerp, parseSymbolId, sourceOf, symbolParts } from '../data';
 import type { Account, Instrument } from './types';
 
 /** 0.01, 1, ... without the noise of floats. */
@@ -20,7 +20,7 @@ export function paperInstrument(
   const { base, quote } = symbolParts(id);
   if (sourceOf(id) === 'csv' || !quote || !(price > 0)) return null;
   // The size step depends on the price. What is held keeps the step it was bought with, so nothing is left over.
-  const known = account?.holdings[id]?.instrument;
+  const known = account?.positions?.[id]?.instrument ?? account?.holdings[id]?.instrument;
   if (known) return known;
   return {
     id,
@@ -30,5 +30,13 @@ export function paperInstrument(
     // One step is worth about 0.01 to 0.1 of the quote currency.
     step: power(Math.min(8, Math.ceil(Math.log10(price / 0.1)))),
     min_notional: ['BTC', 'ETH', 'BNB'].includes(quote) ? '0.0001' : '5',
+    perp: isPerp(parseSymbolId(id).symbol),
   };
+}
+
+/** The nearest price the market allows, as text for the Rust core. */
+export function onTick(price: number, ins: Instrument): string {
+  const tick = Number(ins.tick);
+  const digits = (ins.tick.split('.')[1] ?? '').length;
+  return (Math.round(price / tick) * tick).toFixed(digits);
 }

@@ -1,11 +1,13 @@
-//! The paper account: spot trading with invented money on real prices.
+//! The paper account: trading with invented money on real prices. Spot is here, futures in `futures.rs`.
 //!
 //! `apply` takes the account, one command and the price, and changes the account or refuses. Rules:
 //! - A market order fills at the given price plus slippage. A waiting limit order fills at its price once the market
 //!   trades through it. A stop fills like a market order at the price that triggered it, so gaps cost money.
 //! - Money and holdings reserved for open orders are computed from those orders, never stored, so they cannot drift.
 //! - Fees are paid in the quote currency.
-use crate::types::{Instrument, Intent, Kind, Refused, Side, Size};
+use crate::futures::{Margin, Marks, Position, MAKER, TAKER};
+use crate::grid::{Grid, Rung};
+use crate::types::{Instrument, Intent, Kind, Refused, Side, Size, Tif};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -15,7 +17,7 @@ const FEE: Decimal = Decimal::from_parts(1, 0, 0, false, 3);
 /// 0.02 % worse than the last price for orders that take what is there.
 const SLIPPAGE: Decimal = Decimal::from_parts(2, 0, 0, false, 4);
 const START: Decimal = Decimal::from_parts(10_000, 0, 0, false, 0);
-const MAX_OPEN: usize = 200;
+pub(crate) const MAX_OPEN: usize = 400;
 const MAX_HISTORY: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +26,7 @@ pub enum Role {
     Entry,
     TakeProfit,
     StopLoss,
+    Liquidation,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -52,8 +55,15 @@ pub struct Order {
     pub status: Status,
     pub created_ms: i64,
     pub updated_ms: i64,
-    /// Realised profit of a sale, after both fees.
+    /// Realised profit of what was sold or closed, after all fees.
     pub pnl: Option<Decimal>,
+    #[serde(default)]
+    pub reduce_only: bool,
+    #[serde(default)]
+    pub tif: Tif,
+    /// Orders of one grid share a number.
+    #[serde(default)]
+    pub grid: Option<u64>,
 }
 
 /// What was bought in one market.
@@ -73,6 +83,11 @@ pub struct Account {
     /// Newest first.
     pub history: Vec<Order>,
     pub next_id: u64,
+    #[serde(default)]
+    pub positions: BTreeMap<String, Position>,
+    /// Leverage and margin mode by market, where they were changed.
+    #[serde(default)]
+    pub margins: BTreeMap<String, Margin>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -101,6 +116,35 @@ pub enum Command {
         id: u64,
         price: Decimal,
         market_price: Decimal,
+        #[serde(default)]
+        qty: Option<Decimal>,
+        now: i64,
+    },
+    PreviewGrid {
+        grid: Grid,
+        price: Decimal,
+    },
+    /// All orders or none.
+    PlaceGrid {
+        grid: Grid,
+        price: Decimal,
+        now: i64,
+    },
+    CancelGrid {
+        grid: u64,
+        now: i64,
+    },
+    /// Leverage and margin mode of a futures market.
+    SetMargin {
+        market: String,
+        margin: Margin,
+    },
+    /// Take profit and stop loss for all that is held in a market. They replace the ones it has.
+    Protect {
+        market: String,
+        take_profit: Option<Decimal>,
+        stop_loss: Option<Decimal>,
+        price: Decimal,
         now: i64,
     },
     Cancel {
@@ -123,6 +167,25 @@ pub struct Quote {
     pub fee: Decimal,
     /// Free money (buy) or free holding (sell) before the order.
     pub free: Decimal,
+    /// Futures: what the order holds back, and where the position would be liquidated.
+    pub margin: Option<Decimal>,
+    pub liquidation: Option<Decimal>,
+    /// It would fill now.
+    pub at_once: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GridQuote {
+    pub rungs: Vec<Rung>,
+    pub qty: Decimal,
+    pub value: Decimal,
+    /// Average price if every order fills.
+    pub average: Decimal,
+    pub fee: Decimal,
+    pub margin: Option<Decimal>,
+    pub liquidation: Option<Decimal>,
+    /// How many would fill now.
+    pub at_once: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -134,9 +197,16 @@ pub struct Outcome {
     pub changed: Vec<Order>,
     /// What cannot be spent now, by currency and by market.
     pub reserved: BTreeMap<String, Decimal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid: Option<GridQuote>,
+    /// Money that can be used, by currency.
+    pub free: BTreeMap<String, Decimal>,
+    pub liquidation: BTreeMap<String, Decimal>,
+    /// By market: nothing happens while the price stays between these two.
+    pub quiet: BTreeMap<String, (Option<Decimal>, Option<Decimal>)>,
 }
 
-fn slip(side: Side, price: Decimal) -> Decimal {
+pub(crate) fn slip(side: Side, price: Decimal) -> Decimal {
     match side {
         Side::Buy => price * (Decimal::ONE + SLIPPAGE),
         Side::Sell => price * (Decimal::ONE - SLIPPAGE),
@@ -144,11 +214,39 @@ fn slip(side: Side, price: Decimal) -> Decimal {
 }
 
 impl Order {
+    pub(crate) fn new(
+        id: u64,
+        instrument: Instrument,
+        side: Side,
+        kind: Kind,
+        qty: Decimal,
+        now: i64,
+    ) -> Order {
+        Order {
+            id,
+            instrument,
+            side,
+            kind,
+            qty,
+            role: Role::Entry,
+            group: None,
+            take_profit: None,
+            stop_loss: None,
+            status: Status::Open,
+            created_ms: now,
+            updated_ms: now,
+            pnl: None,
+            reduce_only: false,
+            tif: Tif::Gtc,
+            grid: None,
+        }
+    }
+
     /// The highest amount of quote currency a buy can cost, as far as that is known before it fills.
     fn needs(&self) -> Decimal {
         let p = match self.kind {
-            Kind::Limit { price } => price,
-            Kind::Stop { trigger } => slip(Side::Buy, trigger),
+            Kind::Limit { price } | Kind::StopLimit { price, .. } => price,
+            Kind::Stop { trigger } | Kind::Trail { trigger, .. } => slip(Side::Buy, trigger),
             Kind::Market => Decimal::ZERO,
         };
         self.qty * p * (Decimal::ONE + FEE)
@@ -156,14 +254,14 @@ impl Order {
 }
 
 impl Account {
-    fn cash_of(&self, ccy: &str) -> Decimal {
+    pub(crate) fn cash_of(&self, ccy: &str) -> Decimal {
         self.cash.get(ccy).copied().unwrap_or(START)
     }
 
     fn cash_reserved(&self, ccy: &str) -> Decimal {
         self.open
             .iter()
-            .filter(|o| o.side == Side::Buy && o.instrument.quote == ccy)
+            .filter(|o| o.side == Side::Buy && o.instrument.quote == ccy && !o.instrument.perp)
             .map(Order::needs)
             .sum()
     }
@@ -173,7 +271,7 @@ impl Account {
         let mut groups = BTreeMap::new();
         let mut sum = Decimal::ZERO;
         for o in &self.open {
-            if o.side != Side::Sell || o.instrument.id != market {
+            if o.side != Side::Sell || o.instrument.id != market || o.instrument.perp {
                 continue;
             }
             match o.group {
@@ -192,11 +290,16 @@ impl Account {
         self.holdings.get(market).map_or(Decimal::ZERO, |h| h.qty)
     }
 
-    fn free(&self, i: &Intent) -> Decimal {
+    pub(crate) fn cash_free_signed(&self, ccy: &str, marks: &Marks) -> Decimal {
+        self.cash_of(ccy) - self.cash_reserved(ccy) - self.futures_reserved(ccy, marks)
+    }
+    pub(crate) fn free_cash(&self, ccy: &str, marks: &Marks) -> Decimal {
+        self.cash_free_signed(ccy, marks).max(Decimal::ZERO)
+    }
+
+    fn free(&self, i: &Intent, marks: &Marks) -> Decimal {
         let v = match i.side {
-            Side::Buy => {
-                self.cash_of(&i.instrument.quote) - self.cash_reserved(&i.instrument.quote)
-            }
+            Side::Buy => self.free_cash(&i.instrument.quote, marks),
             Side::Sell => {
                 self.held(&i.instrument.id) - self.held_reserved(&i.instrument.id, !i.close)
             }
@@ -205,13 +308,22 @@ impl Account {
     }
 
     /// Check an order and work out its size. `market` is the current price.
-    fn quote(&self, i: &Intent, market: Decimal) -> Result<Quote, Refused> {
+    fn quote(&self, i: &Intent, market: Decimal, marks: &Marks) -> Result<Quote, Refused> {
         let ins = &i.instrument;
         ins.check()?;
         if market <= Decimal::ZERO {
             return Err(Refused::NoPrice);
         }
-        for p in [i.kind.price(), i.take_profit, i.stop_loss]
+        if let Kind::Trail { by, .. } = i.kind {
+            if by < Decimal::new(1, 1) || by > Decimal::from(50) {
+                return Err(Refused::Distance);
+            }
+        }
+        let second = match i.kind {
+            Kind::StopLimit { price, .. } => Some(price),
+            _ => None,
+        };
+        for p in [i.kind.price(), second, i.take_profit, i.stop_loss]
             .into_iter()
             .flatten()
         {
@@ -219,15 +331,24 @@ impl Account {
                 return Err(Refused::Tick(ins.tick));
             }
         }
+        let mut at_once = false;
         let price = match i.kind {
-            Kind::Market => slip(i.side, market),
+            Kind::Market => {
+                at_once = true;
+                slip(i.side, market)
+            }
+            Kind::Limit { price } if crosses(i.side, price, market) && i.tif == Tif::Post => {
+                return Err(Refused::WouldFill)
+            }
             // A limit on the other side of the market fills at once, at the better price.
-            Kind::Limit { price } if crosses(i.side, price, market) => match i.side {
-                Side::Buy => slip(i.side, market).min(price),
-                Side::Sell => slip(i.side, market).max(price),
-            },
+            Kind::Limit { price } if crosses(i.side, price, market) => {
+                at_once = true;
+                taken(i.side, price, market)
+            }
             Kind::Limit { price } => price,
-            Kind::Stop { trigger } => {
+            Kind::Stop { trigger }
+            | Kind::StopLimit { trigger, .. }
+            | Kind::Trail { trigger, .. } => {
                 let ahead = match i.side {
                     Side::Buy => trigger > market,
                     Side::Sell => trigger < market,
@@ -235,23 +356,39 @@ impl Account {
                 if !ahead {
                     return Err(Refused::StopSide(i.side));
                 }
-                slip(i.side, trigger)
+                match i.kind {
+                    Kind::StopLimit { price, .. } => price,
+                    _ => slip(i.side, trigger),
+                }
             }
         };
         if i.take_profit.is_some() || i.stop_loss.is_some() {
-            if i.side == Side::Sell {
+            if i.side == Side::Sell && !ins.perp {
                 return Err(Refused::ProtectSell);
             }
             // Both have to make sense at the entry and now.
-            let entry = i.kind.price().unwrap_or(market);
-            if i.take_profit.is_some_and(|p| p <= entry) {
-                return Err(Refused::TakeProfit(i.side));
-            }
-            if i.stop_loss.is_some_and(|p| p >= entry) {
-                return Err(Refused::StopLoss(i.side));
-            }
+            let entry = second.or(i.kind.price()).unwrap_or(market);
+            check_protection(i.side, entry, i.take_profit, i.stop_loss)?;
         }
-        let free = self.free(i);
+        if ins.perp {
+            let worst = match i.kind {
+                Kind::Limit { price: limit } if i.side == Side::Buy => limit.max(price),
+                _ => price,
+            };
+            let (qty, margin, free) = self.size_futures(i, price, worst, marks)?;
+            let value = (qty * price).normalize();
+            return Ok(Quote {
+                qty,
+                price,
+                value,
+                fee: (value * if at_once { TAKER } else { MAKER }).normalize(),
+                free,
+                margin: Some(margin.normalize()),
+                liquidation: None,
+                at_once,
+            });
+        }
+        let free = self.free(i, marks);
         let worst = match i.kind {
             // Reserved at the limit price, even if it may fill better.
             Kind::Limit { price: limit } if i.side == Side::Buy => limit.max(price),
@@ -259,7 +396,7 @@ impl Account {
         };
         let raw = match (i.size, i.side) {
             (Size::Base(q), _) => q,
-            (Size::Quote(v), _) => v / price,
+            (Size::Quote(v) | Size::Margin(v), _) => v / price,
             (Size::Percent(p), Side::Buy) => {
                 free * p.min(Decimal::ONE_HUNDRED)
                     / Decimal::ONE_HUNDRED
@@ -301,57 +438,263 @@ impl Account {
             value,
             fee: (value * FEE).normalize(),
             free,
+            margin: None,
+            liquidation: None,
+            at_once,
         })
     }
 
-    fn place(&mut self, i: Intent, market: Decimal, now: i64) -> Result<Vec<Order>, Refused> {
-        let q = self.quote(&i, market)?;
-        if self.open.len() >= MAX_OPEN {
+    fn place(
+        &mut self,
+        mut i: Intent,
+        market: Decimal,
+        marks: &Marks,
+        grid: Option<u64>,
+        now: i64,
+    ) -> Result<Vec<Order>, Refused> {
+        start_trail(&mut i, market);
+        let q = self.quote(&i, market, marks)?;
+        if !self.has_room(1) {
             return Err(Refused::TooMany);
         }
         self.cash.entry(i.instrument.quote.clone()).or_insert(START);
         let id = self.id();
         let order = Order {
-            id,
-            side: i.side,
-            kind: i.kind,
-            qty: q.qty,
-            role: Role::Entry,
-            group: None,
             take_profit: i.take_profit,
             stop_loss: i.stop_loss,
-            status: Status::Open,
-            created_ms: now,
-            updated_ms: now,
-            pnl: None,
-            instrument: i.instrument,
-        };
-        let at_once = match order.kind {
-            Kind::Market => true,
-            Kind::Limit { price } => crosses(order.side, price, market),
-            Kind::Stop { .. } => false,
+            reduce_only: i.reduce_only,
+            tif: i.tif,
+            grid,
+            ..Order::new(id, i.instrument, i.side, i.kind, q.qty, now)
         };
         let mut changed = Vec::new();
-        if at_once {
-            self.fill(order, q.price, now, &mut changed);
+        if q.at_once {
+            self.fill(order, q.price, false, marks, now, &mut changed);
+        } else if matches!(order.kind, Kind::Limit { .. })
+            && matches!(order.tif, Tif::Ioc | Tif::Fok)
+        {
+            self.end(order, Status::Cancelled, now, &mut changed);
         } else {
             changed.push(order.clone());
             self.open.push(order);
         }
-        if i.close {
+        if i.close && !changed[0].instrument.perp {
             let market = changed[0].instrument.id.clone();
             self.trim_protection(&market, now, &mut changed);
         }
         Ok(changed)
     }
 
-    fn id(&mut self) -> u64 {
+    fn place_grid(
+        &mut self,
+        g: &Grid,
+        market: Decimal,
+        marks: &Marks,
+        now: i64,
+    ) -> Result<Vec<Order>, Refused> {
+        if market <= Decimal::ZERO {
+            return Err(Refused::NoPrice);
+        }
+        let rungs = g.rungs(self.margin_of(&g.instrument.id).leverage)?;
+        if !self.has_room(rungs.len()) {
+            return Err(Refused::TooMany);
+        }
+        if !g.reduce_only {
+            // The stop has to make sense for all orders, not only for the first.
+            let (low, high) = (rungs[0].price, rungs[rungs.len() - 1].price);
+            let (near, far) = match g.side {
+                Side::Buy => (high, low),
+                Side::Sell => (low, high),
+            };
+            check_protection(g.side, near, g.take_profit, None)?;
+            check_protection(g.side, far, None, g.stop_loss)?;
+        }
+        let first = |a: &Account| match (g.instrument.perp && !g.reduce_only, g.side) {
+            (true, _) | (false, Side::Buy) => (
+                a.free_cash(&g.instrument.quote, marks).round_dp(2),
+                g.instrument.quote.clone(),
+            ),
+            _ => (
+                a.held(&g.instrument.id) - a.held_reserved(&g.instrument.id, true),
+                g.instrument.base.clone(),
+            ),
+        };
+        let (free, ccy) = first(self);
+        if g.reduce_only {
+            let held = self
+                .positions
+                .get(&g.instrument.id)
+                .filter(|p| p.side != g.side)
+                .map(|p| p.qty)
+                .ok_or(Refused::NothingToReduce)?;
+            if rungs.iter().map(|r| r.qty).sum::<Decimal>() > held {
+                return Err(Refused::Funds(held, g.instrument.base.clone()));
+            }
+        }
+        let id = self.id();
+        let mut changed = Vec::new();
+        for r in rungs {
+            let intent = Intent {
+                instrument: g.instrument.clone(),
+                side: g.side,
+                size: Size::Base(r.qty),
+                kind: Kind::Limit { price: r.price },
+                take_profit: g.take_profit,
+                stop_loss: g.stop_loss,
+                close: false,
+                reduce_only: g.reduce_only,
+                tif: g.tif,
+            };
+            let done = self
+                .place(intent, market, marks, Some(id), now)
+                .map_err(|e| match e {
+                    // What was free before the first order, not what the others left.
+                    Refused::Funds(..) => Refused::Funds(free, ccy.clone()),
+                    e => e,
+                })?;
+            changed.extend(done);
+        }
+        Ok(changed)
+    }
+
+    fn preview_grid(&self, g: &Grid, market: Decimal, marks: &Marks) -> Result<GridQuote, Refused> {
+        let mut a = self.clone();
+        a.history.clear();
+        let before = a.free_cash(&g.instrument.quote, marks);
+        let changed = a.place_grid(g, market, marks, 0)?;
+        let margin = (before - a.free_cash(&g.instrument.quote, marks)).max(Decimal::ZERO);
+        let rungs = g.rungs(self.margin_of(&g.instrument.id).leverage)?;
+        let qty: Decimal = rungs.iter().map(|r| r.qty).sum();
+        let mut value = Decimal::ZERO;
+        let mut fee = Decimal::ZERO;
+        let mut at_once = 0;
+        for r in &rungs {
+            let now = crosses(g.side, r.price, market);
+            at_once += usize::from(now);
+            let price = if now {
+                taken(g.side, r.price, market)
+            } else {
+                r.price
+            };
+            value += r.qty * price;
+            fee += r.qty
+                * price
+                * match (g.instrument.perp, now) {
+                    (false, _) => FEE,
+                    (true, true) => TAKER,
+                    (true, false) => MAKER,
+                };
+        }
+        let mut liquidation = None;
+        if g.instrument.perp {
+            for o in changed.iter().filter(|o| o.status == Status::Open) {
+                if let Some(k) = a.open.iter().position(|x| x.id == o.id) {
+                    let o = a.open.remove(k);
+                    let at = o.kind.price().unwrap_or(market);
+                    a.fill_futures(o, at, true, marks, 0, &mut Vec::new());
+                }
+            }
+            liquidation = a.liquidation(&g.instrument.id, marks);
+        }
+        Ok(GridQuote {
+            average: (value / qty).round_dp(12).normalize(),
+            qty: qty.normalize(),
+            value: value.normalize(),
+            fee: fee.normalize(),
+            margin: g.instrument.perp.then(|| margin.normalize()),
+            liquidation,
+            at_once,
+            rungs,
+        })
+    }
+
+    /// Where the position would be liquidated if this order filled.
+    fn liquidation_after(&self, i: &Intent, q: &Quote, marks: &Marks) -> Option<Decimal> {
+        let mut a = self.clone();
+        a.history.clear();
+        let id = a.id();
+        let mut o = Order::new(id, i.instrument.clone(), i.side, i.kind, q.qty, 0);
+        o.reduce_only = i.reduce_only;
+        a.fill_futures(o, q.price, !q.at_once, marks, 0, &mut Vec::new());
+        a.liquidation(&i.instrument.id, marks)
+    }
+
+    fn protect(
+        &mut self,
+        market: &str,
+        tp: Option<Decimal>,
+        sl: Option<Decimal>,
+        price: Decimal,
+        now: i64,
+    ) -> Result<(), Refused> {
+        if price <= Decimal::ZERO {
+            return Err(Refused::NoPrice);
+        }
+        let (ins, side) = match (self.positions.get(market), self.holdings.get(market)) {
+            (Some(p), _) => (p.instrument.clone(), p.side),
+            (_, Some(h)) => (h.instrument.clone(), Side::Buy),
+            _ => return Err(Refused::NoPosition),
+        };
+        if [tp, sl].into_iter().flatten().any(|p| !ins.on_tick(p)) {
+            return Err(Refused::Tick(ins.tick));
+        }
+        check_protection(side, price, tp, sl)?;
+        if ins.perp {
+            self.set_protection(market, tp, sl, now);
+            return Ok(());
+        }
+        self.open
+            .retain(|o| o.instrument.id != market || o.group.is_none());
+        let qty = self.held(market) - self.held_reserved(market, false);
+        if qty <= Decimal::ZERO {
+            return Err(Refused::Funds(Decimal::ZERO, ins.base));
+        }
+        self.protect_spot(&ins, qty, tp, sl, now);
+        Ok(())
+    }
+
+    /// Take profit and stop loss for coins that are held: when one fills, the other is cancelled.
+    fn protect_spot(
+        &mut self,
+        ins: &Instrument,
+        qty: Decimal,
+        tp: Option<Decimal>,
+        sl: Option<Decimal>,
+        now: i64,
+    ) {
+        let g = self.id();
+        let kinds = [
+            tp.map(|price| (Role::TakeProfit, Kind::Limit { price })),
+            sl.map(|trigger| (Role::StopLoss, Kind::Stop { trigger })),
+        ];
+        for (role, kind) in kinds.into_iter().flatten() {
+            let id = self.id();
+            self.open.push(Order {
+                role,
+                group: Some(g),
+                ..Order::new(id, ins.clone(), Side::Sell, kind, qty, now)
+            });
+        }
+    }
+
+    pub(crate) fn id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
     }
 
     /// Book one order at `price`. It is no longer in `open`.
-    fn fill(&mut self, mut o: Order, price: Decimal, now: i64, changed: &mut Vec<Order>) {
+    fn fill(
+        &mut self,
+        mut o: Order,
+        price: Decimal,
+        maker: bool,
+        marks: &Marks,
+        now: i64,
+        changed: &mut Vec<Order>,
+    ) {
+        if o.instrument.perp {
+            return self.fill_futures(o, price, maker, marks, now, changed);
+        }
         let value = o.qty * price;
         let fee = (value * FEE).normalize();
         let cash = self.cash.entry(o.instrument.quote.clone()).or_insert(START);
@@ -415,33 +758,11 @@ impl Account {
             }
         }
         if tp.is_some() || sl.is_some() {
-            let g = self.id();
-            let kinds = [
-                tp.map(|price| (Role::TakeProfit, Kind::Limit { price })),
-                sl.map(|trigger| (Role::StopLoss, Kind::Stop { trigger })),
-            ];
-            for (role, kind) in kinds.into_iter().flatten() {
-                let order = Order {
-                    id: self.id(),
-                    instrument: ins.clone(),
-                    side: Side::Sell,
-                    kind,
-                    qty,
-                    role,
-                    group: Some(g),
-                    take_profit: None,
-                    stop_loss: None,
-                    status: Status::Open,
-                    created_ms: now,
-                    updated_ms: now,
-                    pnl: None,
-                };
-                self.open.push(order);
-            }
+            self.protect_spot(&ins, qty, tp, sl, now);
         }
     }
 
-    fn end(&mut self, mut o: Order, status: Status, now: i64, changed: &mut Vec<Order>) {
+    pub(crate) fn end(&mut self, mut o: Order, status: Status, now: i64, changed: &mut Vec<Order>) {
         o.status = status;
         o.updated_ms = now;
         changed.push(o.clone());
@@ -480,7 +801,7 @@ impl Account {
     }
 
     /// The market traded at `price`: fill what it reaches, oldest order first.
-    fn on_price(&mut self, market: &str, price: Decimal, now: i64) -> Vec<Order> {
+    fn on_price(&mut self, market: &str, price: Decimal, marks: &Marks, now: i64) -> Vec<Order> {
         let mut changed = Vec::new();
         if price <= Decimal::ZERO {
             return changed;
@@ -497,31 +818,91 @@ impl Account {
             let Some(k) = self.open.iter().position(|o| o.id == id) else {
                 continue;
             };
-            let o = &self.open[k];
-            let at = match (o.kind, o.side) {
-                (Kind::Limit { price: l }, Side::Buy) if price < l => Some(l),
-                (Kind::Limit { price: l }, Side::Sell) if price > l => Some(l),
-                (Kind::Stop { trigger }, Side::Buy) if price >= trigger => {
-                    Some(slip(Side::Buy, price))
+            let o = &mut self.open[k];
+            if let Kind::Trail { by, trigger } = o.kind {
+                let next = trail(&o.instrument, o.side, by, price);
+                let trigger = match o.side {
+                    Side::Buy => trigger.min(next),
+                    Side::Sell => trigger.max(next),
+                };
+                o.kind = Kind::Trail { by, trigger };
+            }
+            let reached = |trigger: Decimal, side: Side| match side {
+                Side::Buy => price >= trigger,
+                Side::Sell => price <= trigger,
+            };
+            let at = match o.kind {
+                Kind::Limit { price: l } => match o.side {
+                    Side::Buy => price < l,
+                    Side::Sell => price > l,
                 }
-                (Kind::Stop { trigger }, Side::Sell) if price <= trigger => {
-                    Some(slip(Side::Sell, price))
+                .then_some((l, true)),
+                Kind::Stop { trigger } | Kind::Trail { trigger, .. }
+                    if reached(trigger, o.side) =>
+                {
+                    Some((slip(o.side, price), false))
+                }
+                Kind::StopLimit { trigger, price: l } if reached(trigger, o.side) => {
+                    o.kind = Kind::Limit { price: l };
+                    o.updated_ms = now;
+                    crosses(o.side, l, price).then(|| (taken(o.side, l, price), false))
                 }
                 _ => None,
             };
-            if let Some(at) = at {
+            if let Some((at, maker)) = at {
                 let o = self.open.remove(k);
-                self.fill(o, at, now, &mut changed);
+                self.fill(o, at, maker, marks, now, &mut changed);
             }
         }
+        self.liquidate(market, price, marks, now, &mut changed);
         changed
+    }
+
+    /// By market: prices at and beyond which something happens. In between, a new price changes nothing.
+    fn quiet(&self, marks: &Marks) -> BTreeMap<String, (Option<Decimal>, Option<Decimal>)> {
+        let mut out: BTreeMap<String, (Option<Decimal>, Option<Decimal>)> = BTreeMap::new();
+        let mut add = |market: &str, below: bool, p: Decimal| {
+            let e = out.entry(market.into()).or_default();
+            if below {
+                e.0 = Some(e.0.map_or(p, |v| v.max(p)));
+            } else {
+                e.1 = Some(e.1.map_or(p, |v| v.min(p)));
+            }
+        };
+        for o in &self.open {
+            let id = &o.instrument.id;
+            match o.kind {
+                Kind::Market => {}
+                Kind::Limit { price } => add(id, o.side == Side::Buy, price),
+                Kind::Stop { trigger } | Kind::StopLimit { trigger, .. } => {
+                    add(id, o.side == Side::Sell, trigger)
+                }
+                Kind::Trail { by, trigger } => {
+                    let by = by / Decimal::ONE_HUNDRED;
+                    let turn = match o.side {
+                        Side::Buy => trigger / (Decimal::ONE + by),
+                        Side::Sell => trigger / (Decimal::ONE - by),
+                    };
+                    add(id, o.side == Side::Sell, trigger);
+                    add(id, o.side == Side::Buy, turn);
+                }
+            }
+        }
+        for (id, p) in &self.positions {
+            if let Some(l) = self.liquidation(id, marks) {
+                add(id, p.side == Side::Buy, l);
+            }
+        }
+        out
     }
 
     fn amend(
         &mut self,
         id: u64,
         to: Decimal,
+        qty: Option<Decimal>,
         market: Decimal,
+        marks: &Marks,
         now: i64,
     ) -> Result<Vec<Order>, Refused> {
         let k = self
@@ -530,32 +911,40 @@ impl Account {
             .position(|o| o.id == id)
             .ok_or(Refused::Gone)?;
         let old = self.open.remove(k);
+        let kind = match old.kind.with_price(to) {
+            // Moving the line of a trailing stop changes its distance.
+            Kind::Trail { .. } if market > Decimal::ZERO => Kind::Trail {
+                by: ((market - to).abs() / market * Decimal::ONE_HUNDRED).round_dp(2),
+                trigger: to,
+            },
+            kind => kind,
+        };
+        // Take profit and stop loss cover what they were made for.
+        let size = qty.filter(|_| old.role == Role::Entry).unwrap_or(old.qty);
         let check = Intent {
             instrument: old.instrument.clone(),
             side: old.side,
-            size: Size::Base(old.qty),
-            kind: old.kind.with_price(to),
+            size: Size::Base(size),
+            kind,
             take_profit: old.take_profit,
             stop_loss: old.stop_loss,
             // The other half of a take profit / stop loss pair holds the same coins.
             close: old.group.is_some(),
+            reduce_only: old.reduce_only,
+            tif: old.tif,
         };
-        let checked = self.quote(&check, market);
+        let checked = self.quote(&check, market, marks);
         self.open.insert(k, old);
-        checked?;
+        let checked = checked?;
         let o = &mut self.open[k];
-        o.kind = o.kind.with_price(to);
+        o.kind = kind;
+        o.qty = checked.qty;
         o.updated_ms = now;
-        let crossed = matches!(o.kind, Kind::Limit { price } if crosses(o.side, price, market));
         let mut changed = vec![o.clone()];
-        if crossed {
+        if checked.at_once {
             changed.clear();
             let o = self.open.remove(k);
-            let at = match o.side {
-                Side::Buy => slip(o.side, market).min(to),
-                Side::Sell => slip(o.side, market).max(to),
-            };
-            self.fill(o, at, now, &mut changed);
+            self.fill(o, checked.price, false, marks, now, &mut changed);
         }
         Ok(changed)
     }
@@ -572,9 +961,22 @@ impl Account {
         Ok(changed)
     }
 
+    fn cancel_where(&mut self, which: impl Fn(&Order) -> bool, now: i64) -> Vec<Order> {
+        let (gone, stay) = std::mem::take(&mut self.open)
+            .into_iter()
+            .partition(|o| which(o));
+        self.open = stay;
+        let mut changed = Vec::new();
+        let gone: Vec<Order> = gone;
+        for o in gone {
+            self.end(o, Status::Cancelled, now, &mut changed);
+        }
+        changed
+    }
+
     fn reserved(&self) -> BTreeMap<String, Decimal> {
         let mut out = BTreeMap::new();
-        for o in &self.open {
+        for o in self.open.iter().filter(|o| !o.instrument.perp) {
             let key = if o.side == Side::Buy {
                 &o.instrument.quote
             } else {
@@ -597,35 +999,126 @@ fn crosses(side: Side, limit: Decimal, market: Decimal) -> bool {
     }
 }
 
-/// Run one command. On `Err` the account is as it was.
-pub fn apply(account: &Account, command: Command) -> Result<Outcome, Refused> {
+/// What a limit order gets that takes from the market at once.
+fn taken(side: Side, limit: Decimal, market: Decimal) -> Decimal {
+    match side {
+        Side::Buy => slip(side, market).min(limit),
+        Side::Sell => slip(side, market).max(limit),
+    }
+}
+
+fn trail(ins: &Instrument, side: Side, by: Decimal, price: Decimal) -> Decimal {
+    let by = by / Decimal::ONE_HUNDRED;
+    ins.round_price(match side {
+        Side::Buy => price * (Decimal::ONE + by),
+        Side::Sell => price * (Decimal::ONE - by),
+    })
+}
+
+/// A trailing stop starts at its distance from the price now.
+fn start_trail(i: &mut Intent, market: Decimal) {
+    if let Kind::Trail { by, .. } = i.kind {
+        i.kind = Kind::Trail {
+            by,
+            trigger: trail(&i.instrument, i.side, by, market),
+        };
+    }
+}
+
+fn check_protection(
+    side: Side,
+    entry: Decimal,
+    tp: Option<Decimal>,
+    sl: Option<Decimal>,
+) -> Result<(), Refused> {
+    let (above, below) = match side {
+        Side::Buy => (tp, sl),
+        Side::Sell => (sl, tp),
+    };
+    let wrong = |is_tp: bool| {
+        if is_tp {
+            Refused::TakeProfit(side)
+        } else {
+            Refused::StopLoss(side)
+        }
+    };
+    if above.is_some_and(|p| p <= entry) {
+        return Err(wrong(side == Side::Buy));
+    }
+    if below.is_some_and(|p| p >= entry || p <= Decimal::ZERO) {
+        return Err(wrong(side == Side::Sell));
+    }
+    Ok(())
+}
+
+/// Run one command. On `Err` the account is as it was. `marks` are the newest prices of the other markets.
+pub fn apply(account: &Account, command: Command, marks: &Marks) -> Result<Outcome, Refused> {
     let mut a = account.clone();
     let mut quote = None;
+    let mut grid = None;
+    let mut marks = marks.clone();
+    match &command {
+        Command::Preview { intent, price } | Command::Place { intent, price, .. } => {
+            marks.insert(intent.instrument.id.clone(), *price);
+        }
+        Command::PreviewGrid { grid, price } | Command::PlaceGrid { grid, price, .. } => {
+            marks.insert(grid.instrument.id.clone(), *price);
+        }
+        Command::Price { market, price, .. } => {
+            marks.insert(market.clone(), *price);
+        }
+        _ => {}
+    }
+    let marks = &marks;
     let changed = match command {
         Command::Open { quote } => {
             a.cash.entry(quote).or_insert(START);
             Vec::new()
         }
-        Command::Preview { intent, price } => {
-            quote = Some(a.quote(&intent, price)?);
+        Command::Preview { mut intent, price } => {
+            start_trail(&mut intent, price);
+            let mut q = a.quote(&intent, price, marks)?;
+            if intent.instrument.perp {
+                q.liquidation = a.liquidation_after(&intent, &q, marks);
+            }
+            quote = Some(q);
             Vec::new()
         }
-        Command::Place { intent, price, now } => a.place(intent, price, now)?,
-        Command::Price { market, price, now } => a.on_price(&market, price, now),
+        Command::PreviewGrid { grid: g, price } => {
+            grid = Some(a.preview_grid(&g, price, marks)?);
+            Vec::new()
+        }
+        Command::Place { intent, price, now } => a.place(intent, price, marks, None, now)?,
+        Command::PlaceGrid {
+            grid: g,
+            price,
+            now,
+        } => a.place_grid(&g, price, marks, now)?,
+        Command::Price { market, price, now } => a.on_price(&market, price, marks, now),
         Command::Amend {
             id,
             price,
             market_price,
+            qty,
             now,
-        } => a.amend(id, price, market_price, now)?,
-        Command::Cancel { id, now } => a.cancel(id, now)?,
-        Command::CancelAll { now } => {
-            let mut changed = Vec::new();
-            for o in std::mem::take(&mut a.open) {
-                a.end(o, Status::Cancelled, now, &mut changed);
-            }
-            changed
+        } => a.amend(id, price, qty, market_price, marks, now)?,
+        Command::SetMargin { market, margin } => {
+            a.set_margin(&market, margin, marks)?;
+            Vec::new()
         }
+        Command::Protect {
+            market,
+            take_profit,
+            stop_loss,
+            price,
+            now,
+        } => {
+            a.protect(&market, take_profit, stop_loss, price, now)?;
+            Vec::new()
+        }
+        Command::Cancel { id, now } => a.cancel(id, now)?,
+        Command::CancelGrid { grid, now } => a.cancel_where(|o| o.grid == Some(grid), now),
+        Command::CancelAll { now } => a.cancel_where(|_| true, now),
         Command::Reset => {
             a = Account {
                 next_id: a.next_id,
@@ -636,10 +1129,30 @@ pub fn apply(account: &Account, command: Command) -> Result<Outcome, Refused> {
     };
     Ok(Outcome {
         reserved: a.reserved(),
+        free: a
+            .cash
+            .keys()
+            .map(|c| (c.clone(), a.free_cash(c, marks).normalize()))
+            .collect(),
+        liquidation: a
+            .positions
+            .keys()
+            .filter_map(|m| Some((m.clone(), a.liquidation(m, marks)?)))
+            .collect(),
+        quiet: a.quiet(marks),
         account: a,
         quote,
+        grid,
         changed,
     })
+}
+
+#[derive(Deserialize)]
+struct Request {
+    #[serde(default)]
+    marks: Marks,
+    #[serde(flatten)]
+    command: Command,
 }
 
 pub fn apply_json(state: &str, command: &str) -> String {
@@ -649,8 +1162,8 @@ pub fn apply_json(state: &str, command: &str) -> String {
         } else {
             serde_json::from_str(state).map_err(|_| "The paper account could not be read.")?
         };
-        let command = serde_json::from_str(command).map_err(|e| format!("Bad command: {e}"))?;
-        apply(&account, command).map_err(|r| r.to_string())
+        let r: Request = serde_json::from_str(command).map_err(|e| format!("Bad command: {e}"))?;
+        apply(&account, r.command, &r.marks).map_err(|r| r.to_string())
     };
     match run() {
         Ok(o) => serde_json::json!({ "ok": o }),

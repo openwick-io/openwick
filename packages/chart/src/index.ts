@@ -64,3 +64,4 @@ export { timeTicks, formatCrosshairTime } from './math/time-ticks';
 export { formatCompact, formatValue, pricePrecision, formatCountdown } from './math/format';
 export { heikinAshi } from './math/heikin-ashi';
 export { fibLevels, measure, formatDuration } from './math/geometry';
+export type { TradeChip, TradeHandlers, TradeLine } from './trade-lines';
