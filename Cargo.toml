@@ -8,7 +8,7 @@ exclude = ["openwick-engine", "vendor"]
 default-members = ["crates/core", "crates/mcp"]
 
 [workspace.package]
-version = "0.5.1"
+version = "0.6.0"
 license = "Apache-2.0"
 edition = "2021"
 rust-version = "1.77"
