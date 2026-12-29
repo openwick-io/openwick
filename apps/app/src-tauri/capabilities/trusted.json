@@ -4,9 +4,5 @@
   "description": "The window for confirmations (src/exchange.rs). Only this window has these commands, and it has no others.",
   "windows": ["trusted"],
   "platforms": ["linux", "macOS", "windows"],
-  "permissions": [
-    "allow-trusted-state",
-    "allow-trusted-answer",
-    "allow-trusted-close"
-  ]
+  "permissions": ["allow-trusted-state", "allow-trusted-answer", "allow-trusted-close"]
 }
