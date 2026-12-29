@@ -7,6 +7,8 @@ All notable changes to Openwick are documented here. The format follows
 
 ### Added
 
+- Paper trading: a Trade tab, an order ticket and your positions and orders on the chart. Market, limit and stop orders
+  with take profit and stop loss, on real prices with invented money. No account needed.
 - Build your own chart layout: split any chart to the right or below, drag the dividers to resize, drag a chart next to
   another one or onto it to swap, and close the ones you do not need. Up to 8 charts, saved with your layouts. Agents can
   add and close charts through `set_chart`.

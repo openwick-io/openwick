@@ -15,6 +15,7 @@ export default tseslint.config(
       'openwick-engine/**',
       'e2e/trader-scratch/**',
       'apps/app/src/generated/**',
+      'apps/app/src/trade/wasm/**',
     ],
   },
   js.configs.recommended,

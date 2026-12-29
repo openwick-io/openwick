@@ -381,7 +381,8 @@ or image.
   Business and Telegram platform policies (no unsolicited messages), keep transactional signal mail separate from marketing.
 - **Creators:** marketplace terms (IP ownership, takedown, no front-running, KYC via Stripe Connect), independent-contractor status.
 - **Data licensing** (§7.2) and **GDPR** (account data minimal, delete-account endpoint, DPA with processors).
-- **No trading, no custody, no brokerage** stays a product rule.
+- **No custody, no brokerage, no advice** stays a product rule. The app only sends the user's own orders from their
+  device to their own broker.
 
 ## 10. Phases and exit criteria
 

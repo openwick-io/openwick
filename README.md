@@ -110,6 +110,7 @@ URL parameters for the web app: `?symbol=ETHUSDT&tf=15m` picks a symbol and time
 | `packages/studio`  | Studio workspace, shared with openwick.io                                                                                    |
 | `apps/app`         | React + Vite UI for the browser and the Tauri 2 desktop shell                                                                |
 | `crates/mcp`       | The MCP server for AI agents: tools, connection to the app, backtests (Rust)                                                 |
+| `crates/trade`     | Order rules and the paper account, also as WebAssembly (Rust)                                                                |
 | `crates/core`      | Candle types and the Binance klines client (Rust)                                                                            |
 | `openwick-engine`  | Starlark script engine with sandbox and backtester, native and wasm ([repo](https://github.com/openwick-io/openwick-engine)) |
 | `openwick-library` | Free community scripts, verified by SHA-256 ([repo](https://github.com/openwick-io/openwick-library))                        |

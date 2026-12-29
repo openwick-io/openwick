@@ -13,6 +13,8 @@ packages/chart        TypeScript chart engine (no React, no app code)
 apps/app              React 19 + Vite UI; thin wrapper around the chart
 apps/app/src-tauri    Tauri 2 shell crate (commands, config, capabilities)
 crates/core           Rust: Candle/Interval types, Binance klines client, CoreError
+crates/trade          Rust: order rules, sizes and the paper account (no network, no files, exact decimals)
+crates/trade-wasm     The same as WebAssembly for the app, built by scripts/ensure-trade-wasm.mjs
 crates/mcp            Rust: MCP server for AI agents (`openwick mcp`), its connection to the app, backtest tools
 openwick-engine/       Script engine (git submodule): Starlark language, sandbox, backtester, wasm bindings (own Cargo workspace)
 e2e/                  Playwright tests and helpers for the agent loop (docs/agents)
@@ -166,6 +168,13 @@ mounted underneath so markers survive closing it). No network, no account.
 - No publishing in the app, on purpose: listings are created and updated on openwick.io only (creator hub, with
   two-step verification). The app has no write calls to the marketplace; the Studio and My scripts only show a
   "Publish on openwick.io" link (`/creator/listings/new`). The app never asks for the `publish` scope.
+
+## Trading
+
+`crates/trade` decides everything about a paper order: `apply(account, command) -> outcome`. It has no clock, network or
+storage. `apps/app/src/trade/paper.ts` loads it as WebAssembly on every platform, saves the account in `localStorage`
+under a lock shared by all tabs, and `useTrading.ts` feeds it prices. Amounts are decimal strings in TypeScript; floats
+are only for display. AI agents get no trading state, and chart screenshots leave the lines out.
 
 ## crates/core
 

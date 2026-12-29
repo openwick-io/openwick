@@ -38,7 +38,14 @@ import { useDrawingPrefs } from './state/drawingPrefs';
 import { LayoutMenu } from './components/Layouts';
 import { ChartTools, LayoutGrid, canSplit } from './components/LayoutGrid';
 import { ReplayBar, ReplayButton } from './components/Replay';
-import { DataWindow, ObjectTree, SidebarTabs, SignalsPanel, Watchlist } from './components/Sidebar';
+import {
+  DataWindow,
+  ObjectTree,
+  Panel,
+  SidebarTabs,
+  SignalsPanel,
+  Watchlist,
+} from './components/Sidebar';
 import { Toasts, useToasts } from './components/Toasts';
 import { TooltipLayer } from './components/Tooltip';
 import { TopBar } from './components/TopBar';
@@ -93,6 +100,9 @@ import {
 } from './state/layouts';
 import { MAX_CELLS, sameTree } from './state/layoutTree';
 import { timeSync } from './state/timeSync';
+import { OrderTicket } from './components/trade/OrderTicket';
+import { TradePanel } from './components/trade/TradePanel';
+import { useTrading } from './trade/useTrading';
 import { History } from './state/history';
 import { useCells, type Cell, type UseCellOpts } from './state/useCell';
 import { useMarketplace } from './state/useMarketplace';
@@ -272,7 +282,21 @@ export function App() {
     panelOpen: ws.sidebarTab === 'alerts',
     onOpenPanel: () => update({ sidebarTab: 'alerts' }),
   });
-  tickRef.current = alerts.chartTick;
+  const [tradeSeen, setTradeSeen] = useState(false);
+  const chartColors = getTheme(ws.theme).chart;
+  const trading = useTrading({
+    demo: forceDemo,
+    symbol: ws.symbol,
+    cells,
+    configs: ws.cells,
+    colors: { up: chartColors.up, down: chartColors.down },
+    active: tradeSeen || ws.sidebarTab === 'order' || (ws.bottomOpen && ws.bottomTab === 'trade'),
+    toast,
+  });
+  tickRef.current = (symbol, tf, c, closed, candles) => {
+    alerts.chartTick(symbol, tf, c, closed, candles);
+    trading.chartTick(symbol, c.close);
+  };
 
   // re-applied when the active theme is updated or removed, not only when another is chosen
   const themeRevision = useThemeRevision();
@@ -876,6 +900,12 @@ export function App() {
             onSymbol={setSymbol}
           />
         );
+      case 'order':
+        return (
+          <Panel title="Order">
+            <OrderTicket t={trading} symbol={ws.symbol} />
+          </Panel>
+        );
       case 'objects':
         return (
           <ObjectTree
@@ -923,6 +953,7 @@ export function App() {
         return null;
     }
   };
+  const tradePanel = <TradePanel t={trading} onSymbol={setSymbol} />;
   const sidebar = phone ? null : panelView(ws.sidebarTab);
 
   const DrawingBar = phone ? PhoneDrawingBar : DrawingSettings;
@@ -1104,13 +1135,25 @@ export function App() {
               onSymbol={setSymbol}
             />
           }
+          tradeView={
+            <>
+              <OrderTicket t={trading} symbol={ws.symbol} />
+              {trading.state.status === 'ready' && tradePanel}
+            </>
+          }
           strategyView={strategyView}
           editorView={editorView}
           objectsView={panelView('objects')}
           dataView={panelView('data')}
           alertBadge={alerts.unseen}
           signalBadge={unseen}
-          onSeen={(what) => (what === 'alerts' ? alerts.clearUnseen() : setUnseen(0))}
+          onSeen={(what) =>
+            what === 'alerts'
+              ? alerts.clearUnseen()
+              : what === 'trade'
+                ? setTradeSeen(true)
+                : setUnseen(0)
+          }
           scaleMode={ws.scaleMode}
           autoScale={autoScale}
           onScaleMode={(scaleMode) => update({ scaleMode })}
@@ -1188,13 +1231,17 @@ export function App() {
                 open={ws.bottomOpen}
                 tab={ws.bottomTab}
                 strategyCount={strategyEntries.length}
+                tradeView={tradePanel}
                 strategyView={strategyView}
                 editorView={editorView}
                 signals={market.recent}
                 connected={market.state.status === 'ready'}
                 scaleMode={ws.scaleMode}
                 autoScale={autoScale}
-                onTab={(bottomTab) => update({ bottomTab })}
+                onTab={(bottomTab) =>
+                  // The ticket belongs to the Trade tab.
+                  update(bottomTab === 'trade' ? { bottomTab, sidebarTab: 'order' } : { bottomTab })
+                }
                 onToggle={() => update({ bottomOpen: !ws.bottomOpen })}
                 onScaleMode={(scaleMode) => update({ scaleMode })}
                 onAuto={() => chart?.setAutoScale(true)}

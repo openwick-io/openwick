@@ -28,8 +28,8 @@ import {
 const narrowScreen = () =>
   typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 820px)').matches;
 
-export type SidebarTab = 'watchlist' | 'signals' | 'objects' | 'data' | 'alerts';
-export type BottomTab = 'signals' | 'strategy' | 'editor';
+export type SidebarTab = 'watchlist' | 'order' | 'signals' | 'objects' | 'data' | 'alerts';
+export type BottomTab = 'trade' | 'signals' | 'strategy' | 'editor';
 /** A theme id: a built-in theme (`dark`, `light`) or an installed one (see ../theme). */
 export type ThemeName = string;
 
@@ -384,6 +384,7 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
       tab === null
         ? null
         : tab === 'watchlist' ||
+            tab === 'order' ||
             tab === 'signals' ||
             tab === 'objects' ||
             tab === 'data' ||
@@ -392,7 +393,9 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
           : d.sidebarTab,
     bottomOpen: bool('bottomOpen'),
     bottomTab:
-      raw.bottomTab === 'strategy' || raw.bottomTab === 'editor' ? raw.bottomTab : 'signals',
+      raw.bottomTab === 'trade' || raw.bottomTab === 'strategy' || raw.bottomTab === 'editor'
+        ? raw.bottomTab
+        : 'signals',
     magnet: bool('magnet'),
     stayInDrawing: bool('stayInDrawing'),
     drawingsLocked: bool('drawingsLocked'),

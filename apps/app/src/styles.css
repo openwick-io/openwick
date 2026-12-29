@@ -2085,7 +2085,7 @@ code {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 320px;
+  width: 284px;
 }
 .toast {
   display: flex;

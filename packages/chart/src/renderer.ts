@@ -32,6 +32,9 @@ export interface OverlayLine {
   price: number;
   color: string;
   icon?: 'bell';
+  /** Text on the line, next to the price axis. */
+  label?: string;
+  solid?: boolean;
 }
 
 export interface PaneScene {
@@ -83,7 +86,7 @@ export interface Scene {
   panes: PaneScene[];
   lastPriceLine: { y: number; color: string } | null;
   /** Host price lines (main pane), y in CSS px. */
-  overlayLines?: { y: number; color: string }[];
+  overlayLines?: { y: number; color: string; label?: string; solid?: boolean }[];
   crosshair: { x: number; y: number | null; timeLabel: string; lines: boolean } | null;
   drawings: DrawingGeom[];
   /** Drawing being created / transient measure, drawn on top. */
