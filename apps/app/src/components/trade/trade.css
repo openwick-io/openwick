@@ -79,6 +79,53 @@
 .tk-lev .tk-field input {
   color: var(--accent-text);
 }
+.tk-lev {
+  position: relative;
+}
+.tk-x {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.tk-x .tk-field {
+  background: none;
+}
+.tk-xs {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 5px);
+  right: 0;
+  left: 0;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.tk-xs button {
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.app-phone .tk-xs button {
+  height: 38px;
+}
+.tk-xs button:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.tk-xs button.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
 .tk-types {
   display: flex;
   gap: 16px;
