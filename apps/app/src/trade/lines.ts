@@ -178,9 +178,9 @@ export function tradeLines(
   a: Account,
   prices: Readonly<Record<string, number>>,
   c: LineColors,
-  /** `Paper`, or the name of the broker account. */
+  /** `Paper`, or the name of the exchange account. */
   name = 'Paper',
-  /** The broker lets a position have a take profit and stop loss. */
+  /** The exchange lets a position have a take profit and stop loss. */
   canProtect = true,
 ): Record<string, TradeLine[]> {
   const out: Record<string, TradeLine[]> = {};

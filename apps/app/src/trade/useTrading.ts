@@ -15,10 +15,10 @@ import {
   tradeLines,
   type LineColors,
 } from './lines';
-import { accountWord, toMarket } from './broker';
+import { accountWord, toMarket } from './exchange';
 import { PaperStore } from './paper';
 import type { Grid, GridQuote, Instrument, Intent, Margin, Order, Quote } from './types';
-import { useBroker, type Broker } from './useBroker';
+import { useExchange, type Exchange } from './useExchange';
 
 const stores = {
   live: new PaperStore('openwick.paper'),
@@ -58,13 +58,13 @@ const PAPER: Can = {
 export interface Trading {
   demo: boolean;
   /** `account` is null in it for paper trading. */
-  broker: Broker;
+  exchange: Exchange;
   can: Can;
   /** The account may only be looked at. */
   locked: boolean;
-  /** Where an order goes: `Paper`, `Broker demo` or `Real money`. */
+  /** Where an order goes: `Paper`, `Exchange demo` or `Real money`. */
   word: string;
-  /** The same market at the chosen broker, when the chart shows another exchange. */
+  /** The same market at the chosen exchange, when the chart shows another exchange. */
   elsewhere: string | null;
   preview(intent: Intent): { quote?: Quote; error?: string };
   previewGrid(grid: Grid): { quote?: GridQuote; error?: string };
@@ -107,10 +107,10 @@ export function useTrading(o: {
 }): Trading & { chartTick(symbol: string, price: number): void } {
   const store = o.demo ? stores.demo : stores.live;
   const paper = useSyncExternalStore(store.subscribe, store.get);
-  const broker = useBroker({ active: o.active && !o.demo, symbol: o.symbol, toast: o.toast });
-  /** The chosen broker account, or null: paper trading. */
-  const live = o.demo ? null : broker.account;
-  const state = live ? broker.state : paper;
+  const exchange = useExchange({ active: o.active && !o.demo, symbol: o.symbol, toast: o.toast });
+  /** The chosen exchange account, or null: paper trading. */
+  const live = o.demo ? null : exchange.account;
+  const state = live ? exchange.state : paper;
   const locked = !!live && !live.trading;
   const [seen, setPrices] = useState<Record<string, number>>({});
   const latest = useRef<Record<string, number>>({});
@@ -200,7 +200,7 @@ export function useTrading(o: {
   const watch = [
     ...new Set([
       ...(o.active ? [o.symbol] : []),
-      // The paper account goes on while a broker is chosen.
+      // The paper account goes on while an exchange is chosen.
       ...[account, paper.account].flatMap((a) => [
         ...(a?.open.map((x) => x.instrument.id) ?? []),
         ...Object.keys(a?.holdings ?? {}),
@@ -231,7 +231,7 @@ export function useTrading(o: {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when a chart gets its data, and when trading starts after that
   }, [first, onPrice, wanted]);
 
-  const marks = live && 'marks' in broker.state ? broker.state.marks : null;
+  const marks = live && 'marks' in exchange.state ? exchange.state.marks : null;
   /** A demo market has prices of its own, which are not those on the chart. */
   const own = live?.env === 'demo';
   const prices = useMemo(
@@ -245,24 +245,24 @@ export function useTrading(o: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [o.symbol, paper.account, price > 0 && Math.ceil(Math.log10(price))],
   );
-  const instrument = live ? (price > 0 ? broker.instrument(o.symbol) : null) : paperMarket;
+  const instrument = live ? (price > 0 ? exchange.instrument(o.symbol) : null) : paperMarket;
   const parts = symbolParts(o.symbol);
   const perp = isPerp(parseSymbolId(o.symbol).symbol);
-  const elsewhere = live ? broker.elsewhere(o.symbol, parts.base, parts.quote, perp) : null;
+  const elsewhere = live ? exchange.elsewhere(o.symbol, parts.base, parts.quote, perp) : null;
 
   const replaying = o.cells.some((c) => c.chart && (c.replay.active || c.replay.picking));
   const blocked = replaying
     ? 'Replay is on.'
     : sourceOf(o.symbol) === 'csv'
       ? 'Imported data cannot be traded.'
-      : !o.demo && broker.waiting
+      : !o.demo && exchange.waiting
         ? 'Loading…'
-        : live && broker.info && !toMarket(broker.info, o.symbol)
-          ? `This account trades at ${broker.info.name}.`
+        : live && exchange.info && !toMarket(exchange.info, o.symbol)
+          ? `This account trades at ${exchange.info.name}.`
           : live && !live.trading
             ? 'This account is view only.'
-            : live && broker.state.status !== 'ready'
-              ? (broker.problem ?? 'Loading…')
+            : live && exchange.state.status !== 'ready'
+              ? (exchange.problem ?? 'Loading…')
               : null;
   const blockedRef = useRef(blocked);
   blockedRef.current = blocked;
@@ -286,9 +286,9 @@ export function useTrading(o: {
     live
       ? (() => {
           const p = account?.positions[market];
-          const m = p && broker.info && toMarket(broker.info, p.instrument.id);
+          const m = p && exchange.info && toMarket(exchange.info, p.instrument.id);
           if (!m) return Promise.resolve(false);
-          return broker.run(
+          return exchange.run(
             {
               do: 'protect',
               symbol: m.symbol,
@@ -302,10 +302,10 @@ export function useTrading(o: {
       : attempt(() => store.protect(market, tp, sl, now(market)));
   const amend = (x: Order, to: string, qty?: string) =>
     live
-      ? broker.amend(x, to, qty)
+      ? exchange.amend(x, to, qty)
       : attempt(() => store.amend(Number(x.id), to, now(x.instrument.id), qty));
   const cancel = (x: Order) =>
-    live ? broker.cancel(x) : void attempt(() => store.cancel(Number(x.id)));
+    live ? exchange.cancel(x) : void attempt(() => store.cancel(Number(x.id)));
   const close = (market: string, percent = 100) =>
     void attempt(() => {
       const p = account?.positions[market];
@@ -319,7 +319,7 @@ export function useTrading(o: {
         close: true,
         reduce_only: p !== undefined,
       };
-      return live ? broker.place(order) : store.place(order, now(market));
+      return live ? exchange.place(order) : store.place(order, now(market));
     });
 
   // ---------------------------------------------------------------- lines on the charts
@@ -332,12 +332,12 @@ export function useTrading(o: {
               prices,
               o.colors,
               live?.name,
-              !live || broker.info?.guard !== 'none',
+              !live || exchange.info?.guard !== 'none',
             ),
           )
         : {},
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the colours, not the object
-    [account, prices, o.colors.up, o.colors.down, live?.name, broker.info, locked],
+    [account, prices, o.colors.up, o.colors.down, live?.name, exchange.info, locked],
   );
   const charts: (Chart | null)[] = o.cells.map((c) => (c.replay.active ? null : c.chart));
   const symbols = o.configs.map((c) => c.symbol).join();
@@ -427,16 +427,16 @@ export function useTrading(o: {
 
   return {
     demo: o.demo,
-    broker,
+    exchange,
     locked,
     can:
-      live && broker.info
+      live && exchange.info
         ? {
             stops: false,
-            protect: broker.info.protect && perp,
-            guard: broker.info.guard !== 'none',
-            leverage: broker.info.leverage && !locked,
-            marginMode: broker.info.margin_mode,
+            protect: exchange.info.protect && perp,
+            guard: exchange.info.guard !== 'none',
+            leverage: exchange.info.leverage && !locked,
+            marginMode: exchange.info.margin_mode,
             estimates: false,
           }
         : PAPER,
@@ -445,7 +445,7 @@ export function useTrading(o: {
     preview: (intent) =>
       live
         ? answer(
-            broker.engine(
+            exchange.engine(
               { do: 'preview', intent, price: now(intent.instrument.id) },
               intent.instrument,
             ),
@@ -455,7 +455,7 @@ export function useTrading(o: {
     previewGrid: (grid) =>
       live
         ? answer(
-            broker.engine(
+            exchange.engine(
               { do: 'preview_grid', grid, price: now(grid.instrument.id) },
               grid.instrument,
             ),
@@ -470,7 +470,7 @@ export function useTrading(o: {
     place: (intent) =>
       attempt(async () => {
         if (blockedRef.current) throw new Error(blockedRef.current);
-        if (live) return sent(await broker.place(intent));
+        if (live) return sent(await exchange.place(intent));
         const { changed } = await store.place(intent, now(intent.instrument.id));
         const first = changed[0];
         if (first?.state === 'open' || first?.state === 'cancelled')
@@ -483,16 +483,16 @@ export function useTrading(o: {
     cancel,
     cancelAll: () =>
       void (live
-        ? broker.run({ do: 'cancel_all' }, 'Orders cancelled')
+        ? exchange.run({ do: 'cancel_all' }, 'Orders cancelled')
         : attempt(() => store.cancelAll())),
     close,
     reverse: (market) =>
       void attempt(() => {
         const p = account?.positions[market];
         if (!p) throw new Error('This position is already closed.');
-        const m = live && broker.info && toMarket(broker.info, p.instrument.id);
+        const m = live && exchange.info && toMarket(exchange.info, p.instrument.id);
         if (m)
-          return broker.run(
+          return exchange.run(
             { do: 'reverse', symbol: m.symbol, dir: p.side === 'buy' ? 'long' : 'short' },
             'Position reversed',
           );
@@ -509,7 +509,7 @@ export function useTrading(o: {
     placeGrid: (g) =>
       attempt(async () => {
         if (blockedRef.current) throw new Error(blockedRef.current);
-        if (live) return sent(await broker.placeGrid(g));
+        if (live) return sent(await exchange.placeGrid(g));
         const { changed } = await store.placeGrid(g, now(g.instrument.id));
         const open = changed.filter((x) => x.state === 'open').length;
         if (open)
@@ -520,14 +520,14 @@ export function useTrading(o: {
       }),
     cancelGrid: (id) =>
       void (live
-        ? broker.run({ do: 'cancel_grid', grid: String(id) }, 'Grid cancelled')
+        ? exchange.run({ do: 'cancel_grid', grid: String(id) }, 'Grid cancelled')
         : attempt(() => store.cancelGrid(Number(id)))),
     setMargin: (market, m) => {
       const { leverage, cross } = m;
       if (leverage === null || cross === null) return Promise.resolve(false);
-      const key = live && broker.info && toMarket(broker.info, market);
+      const key = live && exchange.info && toMarket(exchange.info, market);
       return key
-        ? broker.run(
+        ? exchange.run(
             {
               do: 'leverage',
               symbol: key.symbol,

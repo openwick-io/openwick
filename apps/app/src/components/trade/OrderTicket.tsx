@@ -97,7 +97,7 @@ function Elsewhere({ t, onSymbol }: { t: Trading; onSymbol(id: string): void }) 
       data-testid="ticket-elsewhere"
       onClick={() => onSymbol(to)}
     >
-      Open {displaySymbol(to)} at {t.broker.info?.name}
+      Open {displaySymbol(to)} at {t.exchange.info?.name}
     </button>
   );
 }
@@ -127,10 +127,10 @@ function Markets(p: { symbol: string; demo: boolean; onSymbol(id: string): void 
   );
 }
 
-/** Both are sent together. What the broker does not say has to be chosen first, never guessed. */
+/** Both are sent together. What the exchange does not say has to be chosen first, never guessed. */
 function Leverage({ t, symbol }: { t: Trading; symbol: string }) {
   const set = t.state.account?.margins[symbol];
-  const now: Margin = set ?? (t.broker.account ? UNKNOWN : { leverage: '10', cross: false });
+  const now: Margin = set ?? (t.exchange.account ? UNKNOWN : { leverage: '10', cross: false });
   const [text, setText] = useState<string | null>(null);
   const [mode, setMode] = useState<boolean | null>(null);
   const cross = now.cross ?? mode;
@@ -305,7 +305,7 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
   );
   const ownLeverage = t.state.account?.margins[symbol]?.leverage;
   const leverage = perp ? Number(ownLeverage ?? 10) : 1;
-  /** A broker may not say which leverage is on. */
+  /** An exchange may not say which leverage is on. */
   const known = !!ownLeverage || t.can.estimates;
 
   // ---------------------------------------------------------------- the same order on the chart

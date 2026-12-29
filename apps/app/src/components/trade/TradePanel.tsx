@@ -6,7 +6,7 @@ import { orderPrice, type Instrument, type Order } from '../../trade/types';
 import type { Trading } from '../../trade/useTrading';
 import { Icon } from '../icons';
 import { Modal } from '../ui';
-import { AccountMenu, BrokerNotes } from './AccountMenu';
+import { AccountMenu, ExchangeNotes } from './AccountMenu';
 import './trade.css';
 
 type Tab = 'positions' | 'orders' | 'history' | 'balances';
@@ -116,7 +116,7 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
                 ]
                   .filter(Boolean)
                   .join(' ')
-              : t.broker.account
+              : t.exchange.account
                 ? ''
                 : '10x isolated'}
           </span>
@@ -188,7 +188,7 @@ function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: str
           <button
             type="button"
             className="btn small"
-            disabled={price === undefined && !t.broker.account}
+            disabled={price === undefined && !t.exchange.account}
             data-testid={`close-${h.key}`}
             onClick={act(() => t.close(h.key))}
           >
@@ -378,9 +378,9 @@ const OUTCOME = {
   dismissed: 'Given up',
 } as const;
 
-/** The orders that went out from here. What the broker did with them later is at the broker. */
+/** The orders that went out from here. What the exchange did with them later is at the exchange. */
 function Sent({ t, onSymbol }: { t: Trading; onSymbol(id: string): void }) {
-  const { history, symbolOf } = t.broker;
+  const { history, symbolOf } = t.exchange;
   if (history.length === 0) return <p className="empty">No orders sent yet.</p>;
   return (
     <Table head={['Time (UTC)', 'Market', 'Order', 'Status']}>
@@ -408,10 +408,10 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
   const [resetting, setResetting] = useState(false);
   const { status, account, reserved, free } = t.state;
 
-  const { broker } = t;
-  const at = broker.account;
-  const { loadHistory } = broker;
-  const seen = broker.state;
+  const { exchange } = t;
+  const at = exchange.account;
+  const { loadHistory } = exchange;
+  const seen = exchange.state;
   useEffect(() => {
     if (at && tab === 'history') loadHistory();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- again after every look at the account
@@ -423,7 +423,7 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
         <div className="tp-bar">
           <AccountMenu t={t} />
         </div>
-        <p className="empty">{broker.problem ?? 'Loading…'}</p>
+        <p className="empty">{exchange.problem ?? 'Loading…'}</p>
       </div>
     );
   if (status === 'loading') return <p className="empty">Loading…</p>;
@@ -515,7 +515,7 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
           </button>
         )}
       </div>
-      <BrokerNotes t={t} />
+      <ExchangeNotes t={t} />
       {'partial' in t.state && t.state.partial === true && (
         <div className="acc-note" role="status">
           <span>There is more in this account than Openwick can show.</span>

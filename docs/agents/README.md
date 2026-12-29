@@ -42,7 +42,7 @@ that tests the app like real traders, files issues, fixes them and reviews the f
 ## Rules that apply to every agent
 
 - **Product scope** is in [../FEATURES.md](../FEATURES.md). Do not add accounts, telemetry, paid tiers,
-  broker/trading connections or anything that sends user data to a server. Everything runs locally.
+  exchange/trading connections or anything that sends user data to a server. Everything runs locally.
 - Traders **never edit code**. Fixers **never file feature requests**. Reviewers **never push**.
 - One problem per issue, one issue per PR. Keep PRs small.
 - Tests must not use the live network (see .github/CONTRIBUTING.md).
