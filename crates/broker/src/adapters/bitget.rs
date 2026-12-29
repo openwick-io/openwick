@@ -238,7 +238,7 @@ impl Adapter for Bitget {
         }
     }
 
-    fn account(&self) -> Vec<Call> {
+    fn account(&self, _: Option<&Market>) -> Vec<Call> {
         let get = |p: &str, c: &[(&'static str, &str)]| Call::get(p, c).private();
         vec![
             get("/api/v3/account/settings", &[]),
@@ -293,6 +293,7 @@ impl Adapter for Bitget {
                 continue;
             }
             out.positions.push(Position {
+                venue_id: None,
                 symbol: text(&v["symbol"]),
                 dir: match v["posSide"].as_str() {
                     Some("long") => Dir::Long,

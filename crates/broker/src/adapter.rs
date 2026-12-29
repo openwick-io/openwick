@@ -102,10 +102,11 @@ pub struct Request {
     pub body: String,
 }
 
-/// Leaves the headers out: they hold the key and the signature.
+/// Leaves out the headers, body and query: they can hold the key and the signature.
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} {}", self.method.name(), self.url)
+        let url = self.url.split('?').next().unwrap_or_default();
+        write!(f, "{} {url}", self.method.name())
     }
 }
 
@@ -133,7 +134,8 @@ pub trait Adapter: Send + Sync {
 
     fn rights(&self) -> Option<Call>;
     fn read_rights(&self, v: &Value) -> Rights;
-    fn account(&self) -> Vec<Call>;
+    /// `m`: the market an order is meant for, where the broker keeps settings per market.
+    fn account(&self, m: Option<&Market>) -> Vec<Call>;
     /// Must fail when an answer does not look as expected: an empty account would be a lie.
     fn read_account(&self, answers: &[Value], markets: &[Market]) -> Result<Snapshot, String>;
 
@@ -143,6 +145,10 @@ pub trait Adapter: Send + Sync {
     fn find(&self, id: &str, m: &Market) -> Vec<Call>;
     fn read_found(&self, v: &Value, id: &str) -> Option<Found>;
     fn cancel(&self, o: &OpenOrder) -> Call;
+    /// For brokers that answer "success" and then list what failed.
+    fn read_cancelled(&self, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// A number that may arrive as text or as a JSON number.

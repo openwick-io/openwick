@@ -122,6 +122,8 @@ pub struct Order {
     pub last: Decimal,
     pub hedge: bool,
     pub margin: Option<Margin>,
+    /// The broker's number of the position this order belongs to.
+    pub position: Option<String>,
 }
 
 impl Order {
@@ -165,6 +167,8 @@ pub struct Balance {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Position {
+    /// Needed by some brokers to close it.
+    pub venue_id: Option<String>,
     pub symbol: String,
     pub dir: Dir,
     /// In the base currency, always positive.

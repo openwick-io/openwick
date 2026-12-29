@@ -153,17 +153,24 @@ impl Connection {
     }
 
     pub async fn rights(&self) -> Result<Rights, String> {
-        match self.adapter.rights() {
-            Some(c) => Ok(self
-                .adapter
-                .read_rights(&self.call(&c).await.map_err(Sent::text)?)),
-            None => Ok(Rights::default()),
+        let Some(c) = self.adapter.rights() else {
+            return Ok(Rights::default());
+        };
+        match self.call(&c).await {
+            Ok(v) => Ok(self.adapter.read_rights(&v)),
+            // Demo accounts often lack this one request.
+            Err(_) if self.opts.env == Env::Demo => Ok(Rights::default()),
+            Err(e) => Err(e.text()),
         }
     }
 
     pub async fn snapshot(&self) -> Result<Snapshot, String> {
+        self.account(None).await
+    }
+
+    async fn account(&self, m: Option<&Market>) -> Result<Snapshot, String> {
         let markets = self.markets().await?;
-        let answers = self.read(self.adapter.account()).await?;
+        let answers = self.read(self.adapter.account(m)).await?;
         self.adapter.read_account(&answers, &markets)
     }
 
@@ -195,7 +202,7 @@ impl Connection {
     pub async fn check(&self, ask: &Ask) -> Result<(Market, Order), String> {
         let m = self.market(&ask.market).await?;
         let last = self.price_of(&m).await?;
-        let acc = self.snapshot().await?;
+        let acc = self.account(Some(&m)).await?;
         let order = prepare(self.adapter.info(), &m, ask, last, &acc)?;
         let price = ask.kind.price().unwrap_or(last).max(last);
         if let Some(max) = self.opts.max_value {
@@ -315,14 +322,17 @@ impl Connection {
 
     pub async fn cancel(&self, venue_id: &str) -> Result<(), String> {
         let orders = self.snapshot().await?.orders;
-        let o = orders
-            .iter()
-            .find(|o| o.venue_id == venue_id)
-            .ok_or("This order is no longer open.")?;
-        self.call(&self.adapter.cancel(o))
+        let o = orders.iter().find(|o| o.venue_id == venue_id);
+        self.cancel_one(o.ok_or("This order is no longer open.")?)
             .await
-            .map(|_| ())
-            .map_err(Sent::text)
+    }
+
+    async fn cancel_one(&self, o: &OpenOrder) -> Result<(), String> {
+        let v = self
+            .call(&self.adapter.cancel(o))
+            .await
+            .map_err(Sent::text)?;
+        self.adapter.read_cancelled(&v)
     }
 
     /// One by one: the brokers' own "cancel all" also takes stop losses, or orders of other markets. Returns how many
@@ -334,9 +344,7 @@ impl Connection {
             .iter()
             .filter(|o| o.market == *key && !o.trigger && !o.reduce)
         {
-            self.call(&self.adapter.cancel(o))
-                .await
-                .map_err(Sent::text)?;
+            self.cancel_one(o).await?;
             n += 1;
         }
         Ok(n)
@@ -488,6 +496,7 @@ fn prepare(
         stop_loss: a.stop_loss,
         last,
         hedge: acc.hedge,
+        position: position.and_then(|p| p.venue_id.clone()),
         margin: position.and_then(|p| p.margin).or_else(|| {
             let set = acc.margins.iter().find(|(s, _)| *s == m.symbol);
             set.map(|(_, mode)| *mode)

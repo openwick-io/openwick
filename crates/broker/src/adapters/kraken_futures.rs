@@ -178,7 +178,7 @@ impl Adapter for KrakenFutures {
         Rights::default()
     }
 
-    fn account(&self) -> Vec<Call> {
+    fn account(&self, _: Option<&Market>) -> Vec<Call> {
         ["/accounts", "/openpositions", "/openorders"]
             .map(|p| Call::get(p, &[]).private())
             .into()
@@ -211,6 +211,7 @@ impl Adapter for KrakenFutures {
                 continue;
             };
             out.positions.push(Position {
+                venue_id: None,
                 symbol,
                 dir: match v["side"].as_str() {
                     Some("long") => Dir::Long,
@@ -313,5 +314,12 @@ impl Adapter for KrakenFutures {
 
     fn cancel(&self, o: &OpenOrder) -> Call {
         Call::post("/cancelorder", &[("order_id", &o.venue_id)]).private()
+    }
+
+    fn read_cancelled(&self, v: &Value) -> Result<(), String> {
+        match v["cancelStatus"]["status"].as_str() {
+            Some("cancelled") => Ok(()),
+            _ => Err("This order is no longer open.".into()),
+        }
     }
 }
