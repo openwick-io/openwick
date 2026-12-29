@@ -104,15 +104,20 @@ impl Connection {
 
     pub(crate) fn stamp(&self) -> Stamp {
         let ms = self.clock.now();
-        let next = |last: u64| Some((last + 1).max(ms.max(0) as u64));
-        let last = self
-            .nonce
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, next)
-            .unwrap_or(0);
-        Stamp {
-            ms,
-            nonce: next(last).unwrap_or(0),
-        }
+        // Always higher than the one before, also when two ask at once. A loop, because `fetch_update` has another name
+        // in newer versions of Rust.
+        let mut last = self.nonce.load(Ordering::SeqCst);
+        let nonce = loop {
+            let next = (last + 1).max(ms.max(0) as u64);
+            match self
+                .nonce
+                .compare_exchange(last, next, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => break next,
+                Err(now) => last = now,
+            }
+        };
+        Stamp { ms, nonce }
     }
 
     /// Sends once. An error says whether it can have arrived.
