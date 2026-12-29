@@ -2,7 +2,7 @@
 mod common;
 use common::*;
 use openwick_broker::{adapters::Bitget, *};
-use openwick_trade::{Kind, Size};
+use openwick_trade::{Kind, Size, Tif};
 use rust_decimal::Decimal;
 use std::{path::Path, sync::Arc};
 
@@ -44,6 +44,7 @@ fn buy() -> Ask {
         action: Action::Open,
         size: Size::Base(d("0.1")),
         kind: Kind::Market,
+        tif: Tif::Gtc,
         take_profit: None,
         stop_loss: None,
     }
@@ -100,6 +101,7 @@ async fn a_crash_while_sending_is_an_open_question_after_the_restart() {
         env: Env::Demo,
         market: buy().market,
         what: "Buy 0.1 BTC".into(),
+        grid: None,
         state: State::Sending,
     };
     Journal::open(&path).unwrap().write(entry.clone()).unwrap();

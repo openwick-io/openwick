@@ -1,10 +1,11 @@
-use crate::*;
-use openwick_trade::{Kind, Side, Size};
+use crate::{rules::prepare, *};
+use openwick_trade::Side;
 use rust_decimal::Decimal;
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     },
     time::Duration,
@@ -37,20 +38,24 @@ pub struct Options {
 }
 
 /// Times to look for an order whose answer got lost.
-const LOOKUPS: [u64; 4] = [300, 1000, 2500, 5000];
+pub(crate) const LOOKUPS: [u64; 4] = [300, 1000, 2500, 5000];
 
 /// One account at one exchange. Orders go through one at a time.
 pub struct Connection {
-    adapter: Box<dyn Adapter>,
+    pub(crate) adapter: Box<dyn Adapter>,
     keys: Keys,
-    opts: Options,
+    pub(crate) opts: Options,
     net: Arc<dyn Transport>,
-    clock: Arc<dyn Clock>,
+    pub(crate) clock: Arc<dyn Clock>,
     nonce: AtomicU64,
     markets: Mutex<Vec<Market>>,
     /// Kept for the whole time of a private request: Kraken wants its nonces to arrive in order.
     private: Mutex<()>,
-    journal: Mutex<Journal>,
+    pub(crate) journal: Mutex<Journal>,
+    /// Our order id to its grid. A copy, readable while orders are being sent.
+    grids: std::sync::Mutex<HashMap<String, String>>,
+    /// Set by a cancellation: a grid that is being placed ends early.
+    pub(crate) stop: AtomicBool,
 }
 
 impl Connection {
@@ -75,6 +80,13 @@ impl Connection {
             nonce: AtomicU64::new(0),
             markets: Mutex::new(Vec::new()),
             private: Mutex::new(()),
+            grids: std::sync::Mutex::new(
+                journal
+                    .grids()
+                    .map(|(id, g)| (id.into(), g.into()))
+                    .collect(),
+            ),
+            stop: AtomicBool::new(false),
             journal: Mutex::new(journal),
         })
     }
@@ -83,7 +95,7 @@ impl Connection {
         self.adapter.info()
     }
 
-    fn stamp(&self) -> Stamp {
+    pub(crate) fn stamp(&self) -> Stamp {
         let ms = self.clock.now();
         let next = |last: u64| Some((last + 1).max(ms.max(0) as u64));
         let last = self
@@ -97,7 +109,7 @@ impl Connection {
     }
 
     /// Sends once. An error says whether it can have arrived.
-    async fn call(&self, call: &Call) -> Result<Value, Sent> {
+    pub(crate) async fn call(&self, call: &Call) -> Result<Value, Sent> {
         let _turn = if call.private {
             Some(self.private.lock().await)
         } else {
@@ -164,21 +176,40 @@ impl Connection {
         }
     }
 
-    pub async fn snapshot(&self) -> Result<Snapshot, String> {
-        self.account(None).await
+    /// `focus`: also read the settings of this market, where the broker keeps them apart.
+    pub async fn snapshot(&self, focus: Option<&MarketKey>) -> Result<Snapshot, String> {
+        let m = match focus {
+            Some(k) => self.market(k).await.ok(),
+            None => None,
+        };
+        self.account(m.as_ref()).await
     }
 
-    async fn account(&self, m: Option<&Market>) -> Result<Snapshot, String> {
+    pub(crate) async fn account(&self, m: Option<&Market>) -> Result<Snapshot, String> {
         let markets = self.markets().await?;
         let answers = self.read(self.adapter.account(m)).await?;
-        self.adapter.read_account(&answers, &markets)
+        let mut s = self.adapter.read_account(&answers, &markets)?;
+        for p in &mut s.positions {
+            let (mut tp, mut sl) = (None, None);
+            for o in s.orders.iter().filter(|o| o.guards(p)) {
+                tp = tp.or(o.take_profit);
+                sl = sl.or(o.stop_loss);
+            }
+            (p.take_profit, p.stop_loss) = (tp, sl);
+        }
+        if let Ok(grids) = self.grids.lock() {
+            for o in &mut s.orders {
+                o.grid = o.client_id.as_ref().and_then(|id| grids.get(id).cloned());
+            }
+        }
+        Ok(s)
     }
 
     pub async fn price(&self, key: &MarketKey) -> Result<Decimal, String> {
         self.price_of(&self.market(key).await?).await
     }
 
-    async fn price_of(&self, m: &Market) -> Result<Decimal, String> {
+    pub(crate) async fn price_of(&self, m: &Market) -> Result<Decimal, String> {
         let v = self
             .call(&self.adapter.price(m))
             .await
@@ -189,7 +220,7 @@ impl Connection {
             .ok_or_else(|| "Waiting for a price.".into())
     }
 
-    async fn market(&self, key: &MarketKey) -> Result<Market, String> {
+    pub(crate) async fn market(&self, key: &MarketKey) -> Result<Market, String> {
         self.markets()
             .await?
             .into_iter()
@@ -198,27 +229,8 @@ impl Connection {
             .ok_or_else(|| "This market cannot be traded.".into())
     }
 
-    /// Checks an order against the broker's rules, the account and the user's own limit. Sends nothing.
-    pub async fn check(&self, ask: &Ask) -> Result<(Market, Order), String> {
-        let m = self.market(&ask.market).await?;
-        let last = self.price_of(&m).await?;
-        let acc = self.account(Some(&m)).await?;
-        let order = prepare(self.adapter.info(), &m, ask, last, &acc)?;
-        let price = ask.kind.price().unwrap_or(last).max(last);
-        if let Some(max) = self.opts.max_value {
-            if ask.action == Action::Open && order.qty * price > max {
-                return Err(format!(
-                    "Your limit per order is {} {}",
-                    max.normalize(),
-                    m.quote
-                ));
-            }
-        }
-        Ok((m, order))
-    }
-
-    /// Places an order: checked, written down, sent once. An unclear answer is looked up, never sent again.
-    pub async fn place(&self, ask: &Ask) -> Result<Submit, String> {
+    /// Whether this account may be changed at all.
+    pub(crate) fn may_send(&self) -> Result<(), String> {
         if self.opts.env == Env::Live {
             if !self.opts.live_orders {
                 return Err("Orders with real money are switched off.".into());
@@ -227,24 +239,89 @@ impl Connection {
                 return Err("Set a limit per order first.".into());
             }
         }
+        Ok(())
+    }
+
+    /// The user's own limit. A grid counts as one order.
+    pub(crate) fn within_limit(&self, value: Decimal, m: &Market) -> Result<(), String> {
+        match self.opts.max_value {
+            Some(max) if value > max => Err(format!(
+                "Your limit per order is {} {}",
+                max.normalize(),
+                m.quote
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Market, last price and account, for checking an order.
+    pub(crate) async fn around(
+        &self,
+        key: &MarketKey,
+    ) -> Result<(Market, Decimal, Snapshot), String> {
+        let m = self.market(key).await?;
+        let last = self.price_of(&m).await?;
+        let acc = self.account(Some(&m)).await?;
+        Ok((m, last, acc))
+    }
+
+    /// Checks an order against the broker's rules, the account and the user's own limit. Sends nothing.
+    pub async fn check(&self, ask: &Ask) -> Result<(Market, Order), String> {
+        let (m, last, acc) = self.around(&ask.market).await?;
+        let order = prepare(self.adapter.info(), &m, ask, last, &acc)?;
+        if order.action == Action::Open {
+            self.within_limit(worth(&order), &m)?;
+        }
+        Ok((m, order))
+    }
+
+    /// Places an order: checked, written down, sent once. An unclear answer is looked up, never sent again.
+    pub async fn place(&self, ask: &Ask) -> Result<Submit, String> {
+        self.may_send()?;
         // Held until the end, so there is never a second order while the first one is open.
         let mut journal = self.journal.lock().await;
+        self.no_questions(&mut journal, &ask.market).await?;
+        let (m, order) = self.check(ask).await?;
+        self.send(&mut journal, &m, &order, None).await
+    }
+
+    /// An order with an unknown outcome blocks its market.
+    pub(crate) async fn no_questions(
+        &self,
+        journal: &mut Journal,
+        market: &MarketKey,
+    ) -> Result<(), String> {
         for q in journal.open_questions() {
-            if q.market == ask.market && !self.settle_one(&mut journal, &q, &[0]).await? {
+            if q.market == *market && !self.settle_one(journal, &q, &[0]).await? {
                 return Err(format!("Not clear yet if this went through: {}", q.what));
             }
         }
-        let (m, order) = self.check(ask).await?;
-        let call = self.adapter.place(&order, &m, self.stamp())?;
+        Ok(())
+    }
+
+    /// The only place where an order leaves.
+    pub(crate) async fn send(
+        &self,
+        journal: &mut Journal,
+        m: &Market,
+        order: &Order,
+        grid: Option<&str>,
+    ) -> Result<Submit, String> {
+        self.may_send()?;
+        let call = self.adapter.place(order, m, self.stamp())?;
         let entry = |state| Entry {
             id: order.id.clone(),
             at: self.clock.now(),
             env: self.opts.env,
-            market: ask.market.clone(),
-            what: describe(&order, &m),
+            market: m.key(),
+            what: describe(order, m),
+            grid: grid.map(Into::into),
             state,
         };
         journal.write(entry(State::Sending))?;
+        if let (Some(g), Ok(mut all)) = (grid, self.grids.lock()) {
+            all.insert(order.id.clone(), g.into());
+        }
 
         let result = match self.call(&call).await {
             Ok(v) => self.adapter.read_placed(&v),
@@ -263,7 +340,7 @@ impl Connection {
         if !matches!(result, Submit::Unknown { .. }) {
             return Ok(result);
         }
-        self.settle_one(&mut journal, &entry(State::Sending), &LOOKUPS)
+        self.settle_one(journal, &entry(State::Sending), &LOOKUPS)
             .await?;
         Ok(match journal.get(&order.id).map(|e| &e.state) {
             Some(State::Accepted { venue_id }) => Submit::Accepted {
@@ -319,52 +396,22 @@ impl Connection {
             ..e
         })
     }
-
-    pub async fn cancel(&self, venue_id: &str) -> Result<(), String> {
-        let orders = self.snapshot().await?.orders;
-        let o = orders.iter().find(|o| o.venue_id == venue_id);
-        self.cancel_one(o.ok_or("This order is no longer open.")?)
-            .await
-    }
-
-    async fn cancel_one(&self, o: &OpenOrder) -> Result<(), String> {
-        let v = self
-            .call(&self.adapter.cancel(o))
-            .await
-            .map_err(Sent::text)?;
-        self.adapter.read_cancelled(&v)
-    }
-
-    /// One by one: the brokers' own "cancel all" also takes stop losses, or orders of other markets. Returns how many
-    /// are gone; stop losses and take profits stay.
-    pub async fn cancel_all(&self, key: &MarketKey) -> Result<usize, String> {
-        let orders = self.snapshot().await?.orders;
-        let mut n = 0;
-        for o in orders
-            .iter()
-            .filter(|o| o.market == *key && !o.trigger && !o.reduce)
-        {
-            self.cancel_one(o).await?;
-            n += 1;
-        }
-        Ok(n)
-    }
 }
 
-enum Sent {
+pub(crate) enum Sent {
     /// Certainly without effect.
     No(String),
     Maybe(String),
 }
 impl Sent {
-    fn text(self) -> String {
+    pub(crate) fn text(self) -> String {
         match self {
             Sent::No(s) | Sent::Maybe(s) => s,
         }
     }
 }
 
-fn describe(o: &Order, m: &Market) -> String {
+pub(crate) fn describe(o: &Order, m: &Market) -> String {
     let side = match o.side() {
         Side::Buy => "Buy",
         Side::Sell => "Sell",
@@ -372,139 +419,7 @@ fn describe(o: &Order, m: &Market) -> String {
     format!("{side} {} {}", o.qty.normalize(), m.base)
 }
 
-/// The rules that hold at every broker.
-fn prepare(
-    info: Info,
-    m: &Market,
-    a: &Ask,
-    last: Decimal,
-    acc: &Snapshot,
-) -> Result<Order, String> {
-    let zero = Decimal::ZERO;
-    let spot = m.product == Product::Spot;
-    if spot && a.dir == Dir::Short {
-        return Err("Spot can only be bought and sold.".into());
-    }
-    let price = match a.kind {
-        Kind::Market => last,
-        Kind::Limit { price } => price,
-        Kind::Stop { .. } | Kind::StopLimit { .. } | Kind::Trail { .. } => {
-            return Err("Stop orders are not available here yet.".into())
-        }
-    };
-    let protect = [a.take_profit, a.stop_loss];
-    for p in protect.iter().flatten().chain([&price]) {
-        if *p <= zero || m.tick <= zero {
-            return Err("Enter a price.".into());
-        }
-    }
-    let prices = a
-        .kind
-        .price()
-        .into_iter()
-        .chain(protect.into_iter().flatten());
-    for p in prices {
-        if !(p % m.tick).is_zero() {
-            return Err(format!("Price step is {}", m.tick.normalize()));
-        }
-    }
-    if protect.iter().any(Option::is_some) {
-        if !info.protect {
-            return Err(format!(
-                "Take profit and stop loss are not available for {} yet.",
-                info.name
-            ));
-        }
-        if a.action == Action::Reduce {
-            return Err("Take profit and stop loss need an opening order.".into());
-        }
-        let long = a.dir == Dir::Long;
-        if a.take_profit
-            .is_some_and(|t| (t > price) != long || t == price)
-        {
-            let w = if long { "above" } else { "below" };
-            return Err(format!("Take profit must be {w} the price"));
-        }
-        if a.stop_loss
-            .is_some_and(|s| (s < price) != long || s == price)
-        {
-            let w = if long { "below" } else { "above" };
-            return Err(format!("Stop loss must be {w} the price"));
-        }
-    }
-
-    let position = acc
-        .positions
-        .iter()
-        .find(|p| p.symbol == m.symbol && p.dir == a.dir);
-    let free = |asset: &str| {
-        acc.balances
-            .iter()
-            .filter(|b| b.asset == asset)
-            .map(|b| b.free)
-            .sum::<Decimal>()
-    };
-    let held = match (a.action, spot) {
-        (Action::Open, _) => None,
-        (Action::Reduce, true) => Some(free(&m.base)),
-        (Action::Reduce, false) => Some(position.map_or(zero, |p| p.qty)),
-    };
-    if held.is_some_and(|h| h <= zero) {
-        return Err("There is nothing to close.".into());
-    }
-    let part = |p: Decimal| (p.max(zero).min(Decimal::ONE_HUNDRED)) / Decimal::ONE_HUNDRED;
-    let qty = match (a.size, held) {
-        (Size::Base(v), _) => v,
-        (Size::Quote(v), _) => v / price,
-        (Size::Margin(_), _) => {
-            return Err("Enter the size in coins or as a value here.".into());
-        }
-        (Size::Percent(p), Some(h)) => h * part(p),
-        // Room for the fee.
-        (Size::Percent(p), None) if spot => free(&m.quote) * part(p) * Decimal::new(997, 3) / price,
-        (Size::Percent(_), None) => return Err("Enter a size.".into()),
-    };
-    if held.is_some_and(|h| qty > h) {
-        return Err(format!(
-            "You hold {} {}",
-            held.unwrap_or(zero).normalize(),
-            m.base
-        ));
-    }
-    let units = m.to_units(qty);
-    let qty = m.to_base(units);
-    if units <= zero {
-        return Err("Enter a size.".into());
-    }
-    if units < m.min_qty {
-        return Err(format!("Minimum {} {}", m.to_base(m.min_qty), m.base));
-    }
-    // A small rest of a position may be closed at most brokers; the broker decides.
-    if a.action == Action::Open && qty * price < m.min_value {
-        return Err(format!("Minimum {} {}", m.min_value.normalize(), m.quote));
-    }
-    let max = match a.kind {
-        Kind::Market => m.max_market_qty.or(m.max_qty),
-        _ => m.max_qty,
-    };
-    if let Some(x) = max.filter(|x| units > *x) {
-        return Err(format!("Maximum {} {}", m.to_base(x), m.base));
-    }
-    Ok(Order {
-        id: sign::random_id()?,
-        dir: a.dir,
-        action: a.action,
-        qty,
-        units,
-        kind: a.kind,
-        take_profit: a.take_profit,
-        stop_loss: a.stop_loss,
-        last,
-        hedge: acc.hedge,
-        position: position.and_then(|p| p.venue_id.clone()),
-        margin: position.and_then(|p| p.margin).or_else(|| {
-            let set = acc.margins.iter().find(|(s, _)| *s == m.symbol);
-            set.map(|(_, mode)| *mode)
-        }),
-    })
+/// In the quote currency.
+pub(crate) fn worth(o: &Order) -> Decimal {
+    o.qty * o.kind.price().unwrap_or(o.last).max(o.last)
 }

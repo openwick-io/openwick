@@ -1,7 +1,7 @@
 //! Kraken spot. Kraken Futures has other keys and another API: see `kraken_futures`.
 
 use crate::*;
-use openwick_trade::{Kind, Side};
+use openwick_trade::{Kind, Side, Tif};
 use rust_decimal::Decimal;
 use serde_json::Value;
 
@@ -69,6 +69,11 @@ impl Adapter for Kraken {
             spot: true,
             futures: false,
             protect: false,
+            guard: Guard::None,
+            replace: false,
+            leverage: false,
+            margin_mode: false,
+            pace: 400,
             tested: Tested::Docs,
         }
     }
@@ -152,6 +157,7 @@ impl Adapter for Kraken {
                 max_qty: None,
                 max_market_qty: None,
                 min_value: some(&v["costmin"]).unwrap_or_default(),
+                max_leverage: None,
                 open: v["status"] == "online",
             })
         };
@@ -242,6 +248,10 @@ impl Adapter for Kraken {
                 trigger: kind.starts_with("take-profit")
                     || kind.starts_with("stop-loss")
                     || kind.starts_with("trailing"),
+                plain: kind == "limit",
+                post: text(&v["oflags"]).split(',').any(|f| f == "post"),
+                whole: false,
+                grid: None,
             });
         }
         Ok(out)
@@ -255,9 +265,17 @@ impl Adapter for Kraken {
             .with("cl_ord_id", &o.id)
             .with("deadline", sign::iso(at.ms + 10_000));
         Ok(match o.kind {
-            Kind::Limit { price } => c
-                .with("ordertype", "limit")
-                .with("price", price.normalize().to_string()),
+            Kind::Limit { price } => {
+                let c = c
+                    .with("ordertype", "limit")
+                    .with("price", price.normalize().to_string());
+                match o.tif {
+                    Tif::Gtc => c,
+                    Tif::Ioc => c.with("timeinforce", "IOC"),
+                    Tif::Fok => c.with("timeinforce", "FOK"),
+                    Tif::Post => c.with("oflags", "post"),
+                }
+            }
             _ => c.with("ordertype", "market"),
         }
         .private())
@@ -290,5 +308,24 @@ impl Adapter for Kraken {
 
     fn cancel(&self, o: &OpenOrder) -> Call {
         Call::post("/0/private/CancelOrder", &[("txid", &o.venue_id)]).private()
+    }
+
+    fn amend(
+        &self,
+        o: &OpenOrder,
+        units: Decimal,
+        price: Decimal,
+        _: &Market,
+        at: Stamp,
+    ) -> Result<Call, String> {
+        Ok(
+            Call::post("/0/private/AmendOrder", &[("txid", &o.venue_id)])
+                .with("order_qty", units.normalize().to_string())
+                .with("limit_price", price.normalize().to_string())
+                // Counts for this change only, so it is said again.
+                .with("post_only", o.post.to_string())
+                .with("deadline", sign::iso(at.ms + 10_000))
+                .private(),
+        )
     }
 }

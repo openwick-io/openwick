@@ -45,6 +45,7 @@ impl Transport for Https {
             let method = match r.method {
                 Method::Get => reqwest::Method::GET,
                 Method::Post => reqwest::Method::POST,
+                Method::Put => reqwest::Method::PUT,
                 Method::Delete => reqwest::Method::DELETE,
             };
             let mut b = self.0.request(method, &r.url);

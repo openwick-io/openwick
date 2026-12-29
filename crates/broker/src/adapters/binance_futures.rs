@@ -1,8 +1,8 @@
-//! Binance USD-M perpetuals. Take profit and stop loss moved to a separate "algo order" list, which is read and
-//! cancelled here but not yet written.
+//! Binance USD-M perpetuals. Take profit and stop loss are in a separate "algo order" list.
 
 use super::binance::{self as shared, side};
 use crate::*;
+use openwick_trade::Side;
 use rust_decimal::Decimal;
 use serde_json::Value;
 
@@ -23,6 +23,11 @@ impl Adapter for BinanceFutures {
             spot: false,
             futures: true,
             protect: false,
+            guard: Guard::Replace,
+            replace: false,
+            leverage: true,
+            margin_mode: true,
+            pace: 60,
             tested: Tested::Docs,
         }
     }
@@ -86,14 +91,16 @@ impl Adapter for BinanceFutures {
                 .ok_or_else(|| bad("settings"))?,
             ..Snapshot::default()
         };
-        let config = list(config, "settings")?;
-        for v in &config {
-            let m = match v["marginType"].as_str() {
-                Some("CROSSED") => Margin::Cross,
-                Some("ISOLATED") => Margin::Isolated,
-                _ => continue,
-            };
-            out.margins.push((text(&v["symbol"]), m));
+        for v in list(config, "settings")? {
+            out.settings.push(Setting {
+                symbol: text(&v["symbol"]),
+                leverage: some(&v["leverage"]),
+                margin: match v["marginType"].as_str() {
+                    Some("CROSSED") => Some(Margin::Cross),
+                    Some("ISOLATED") => Some(Margin::Isolated),
+                    _ => None,
+                },
+            });
         }
         for v in list(&account["assets"], "balances")? {
             let b = Balance {
@@ -112,7 +119,8 @@ impl Adapter for BinanceFutures {
                 continue;
             }
             let symbol = text(&v["symbol"]);
-            let conf = config.iter().find(|c| c["symbol"] == symbol.as_str());
+            let conf = out.settings.iter().find(|s| s.symbol == symbol);
+            let (leverage, margin) = conf.map_or((None, None), |s| (s.leverage, s.margin));
             out.positions.push(Position {
                 venue_id: None,
                 dir: match v["positionSide"].as_str() {
@@ -126,13 +134,11 @@ impl Adapter for BinanceFutures {
                 entry: dec(&v["entryPrice"]).ok_or_else(|| bad("positions"))?,
                 mark: some(&v["markPrice"]),
                 pnl: dec(&v["unRealizedProfit"]),
-                leverage: conf.and_then(|c| some(&c["leverage"])),
-                margin: out
-                    .margins
-                    .iter()
-                    .find(|(s, _)| *s == symbol)
-                    .map(|(_, m)| *m),
+                leverage,
+                margin,
                 liquidation: some(&v["liquidationPrice"]),
+                take_profit: None,
+                stop_loss: None,
                 symbol,
             });
         }
@@ -142,7 +148,8 @@ impl Adapter for BinanceFutures {
         }
         for v in list(algo, "orders")? {
             let trigger = some(&v["triggerPrice"]);
-            let tp = text(&v["orderType"]).starts_with("TAKE_PROFIT");
+            let kind = text(&v["orderType"]);
+            let tp = kind.starts_with("TAKE_PROFIT");
             out.orders.push(OpenOrder {
                 venue_id: text(&v["algoId"]),
                 client_id: v["clientAlgoId"].as_str().map(Into::into),
@@ -155,9 +162,13 @@ impl Adapter for BinanceFutures {
                 filled: Decimal::ZERO,
                 price: trigger,
                 take_profit: trigger.filter(|_| tp),
-                stop_loss: trigger.filter(|_| !tp),
+                stop_loss: trigger.filter(|_| kind.starts_with("STOP")),
                 reduce: v["reduceOnly"] == true || v["closePosition"] == true,
                 trigger: true,
+                plain: false,
+                post: false,
+                whole: v["closePosition"] == true,
+                grid: None,
             });
         }
         Ok(out)
@@ -191,5 +202,80 @@ impl Adapter for BinanceFutures {
         } else {
             shared::delete("/fapi/v1/order", o, "orderId")
         }
+    }
+
+    fn amend(
+        &self,
+        o: &OpenOrder,
+        units: Decimal,
+        price: Decimal,
+        m: &Market,
+        _: Stamp,
+    ) -> Result<Call, String> {
+        let c = Call {
+            method: Method::Put,
+            ..Call::get("/fapi/v1/order", &[("symbol", &m.symbol)]).private()
+        }
+        .with("orderId", &o.venue_id)
+        .with("side", if o.side == Side::Buy { "BUY" } else { "SELL" })
+        .with("quantity", units.normalize().to_string())
+        .with("price", price.normalize().to_string());
+        // Left out, the order would lose it.
+        Ok(if o.reduce {
+            c.with("reduceOnly", "true")
+        } else {
+            c
+        })
+    }
+
+    fn set_leverage(
+        &self,
+        m: &Market,
+        (leverage, margin): (Decimal, Margin),
+        now: Option<&Setting>,
+        _: bool,
+    ) -> Result<Vec<Call>, String> {
+        let mut out = vec![];
+        // "No need to change" is an error at Binance.
+        if now.and_then(|n| n.margin) != Some(margin) {
+            let mode = match margin {
+                Margin::Cross => "CROSSED",
+                Margin::Isolated => "ISOLATED",
+            };
+            out.push(
+                Call::post("/fapi/v1/marginType", &[("symbol", &m.symbol)])
+                    .with("marginType", mode)
+                    .private(),
+            );
+        }
+        if now.and_then(|n| n.leverage) != Some(leverage) {
+            out.push(
+                Call::post("/fapi/v1/leverage", &[("symbol", &m.symbol)])
+                    .with("leverage", leverage.normalize().to_string())
+                    .private(),
+            );
+        }
+        Ok(out)
+    }
+
+    fn protect(&self, p: &Protect) -> Result<Vec<Call>, String> {
+        let long = p.position.dir == Dir::Long;
+        let one = |kind: &str, price: Decimal| {
+            let c = Call::post("/fapi/v1/algoOrder", &[("algoType", "CONDITIONAL")])
+                .with("symbol", &p.market.symbol)
+                .with("side", if long { "SELL" } else { "BUY" })
+                .with("type", kind)
+                .with("triggerPrice", price.normalize().to_string())
+                .with("closePosition", "true")
+                .private();
+            match (p.hedge, long) {
+                (false, _) => c,
+                (true, true) => c.with("positionSide", "LONG"),
+                (true, false) => c.with("positionSide", "SHORT"),
+            }
+        };
+        let tp = p.take_profit.map(|x| one("TAKE_PROFIT_MARKET", x));
+        let sl = p.stop_loss.map(|x| one("STOP_MARKET", x));
+        Ok(tp.into_iter().chain(sl).collect())
     }
 }

@@ -1,7 +1,7 @@
 //! Kraken Futures, the perpetuals that count in the base currency (`PF_…`). One position per market, no hedge mode.
 
 use crate::*;
-use openwick_trade::{Kind, Side};
+use openwick_trade::{Kind, Side, Tif};
 use rust_decimal::Decimal;
 use serde_json::Value;
 
@@ -75,6 +75,11 @@ impl Adapter for KrakenFutures {
             spot: false,
             futures: true,
             protect: false,
+            guard: Guard::None,
+            replace: false,
+            leverage: true,
+            margin_mode: true,
+            pace: 250,
             tested: Tested::Docs,
         }
     }
@@ -154,6 +159,7 @@ impl Adapter for KrakenFutures {
                 max_qty: some(&v["maxPositionSize"]),
                 max_market_qty: None,
                 min_value: Decimal::ZERO,
+                max_leverage: None,
                 open: v["tradeable"] == true && v["suspended"] != true && v["postOnly"] != true,
             })
         };
@@ -179,13 +185,18 @@ impl Adapter for KrakenFutures {
     }
 
     fn account(&self, _: Option<&Market>) -> Vec<Call> {
-        ["/accounts", "/openpositions", "/openorders"]
-            .map(|p| Call::get(p, &[]).private())
-            .into()
+        [
+            "/accounts",
+            "/openpositions",
+            "/openorders",
+            "/leveragepreferences",
+        ]
+        .map(|p| Call::get(p, &[]).private())
+        .into()
     }
     fn read_account(&self, a: &[Value], markets: &[Market]) -> Result<Snapshot, String> {
         let bad = |what: &str| format!("Kraken Futures sent unreadable {what}.");
-        let [accounts, positions, orders] = a else {
+        let [accounts, positions, orders, leverage] = a else {
             return Err(bad("answers"));
         };
         let base = |symbol: &str, units: Decimal| {
@@ -203,6 +214,17 @@ impl Adapter for KrakenFutures {
             free: dec(&flex["availableMargin"]).ok_or_else(|| bad("balances"))?,
         });
         let list = |v: &Value, k: &str| v[k].as_array().cloned().ok_or_else(|| bad("answers"));
+        for v in list(leverage, "leveragePreferences")? {
+            out.settings.push(Setting {
+                symbol: text(&v["symbol"]),
+                leverage: some(&v["maxLeverage"]),
+                margin: match v["marginMode"].as_str() {
+                    Some("isolated") => Some(Margin::Isolated),
+                    Some("cross") => Some(Margin::Cross),
+                    _ => return Err(bad("settings")),
+                },
+            });
+        }
         for v in list(positions, "openPositions")? {
             let symbol = text(&v["symbol"]);
             // Other contract types are not shown rather than shown with a wrong size.
@@ -210,6 +232,10 @@ impl Adapter for KrakenFutures {
                 out.partial = true;
                 continue;
             };
+            let set = out.settings.iter().find(|s| s.symbol == symbol);
+            // Without an entry of its own a market is in cross margin.
+            let (leverage, margin) =
+                set.map_or((None, Some(Margin::Cross)), |s| (s.leverage, s.margin));
             out.positions.push(Position {
                 venue_id: None,
                 symbol,
@@ -222,9 +248,11 @@ impl Adapter for KrakenFutures {
                 entry: dec(&v["price"]).ok_or_else(|| bad("positions"))?,
                 mark: None,
                 pnl: None,
-                leverage: None,
-                margin: None,
+                leverage,
+                margin,
                 liquidation: None,
+                take_profit: None,
+                stop_loss: None,
             });
         }
         for v in list(orders, "openOrders")? {
@@ -256,7 +284,11 @@ impl Adapter for KrakenFutures {
                 take_profit: stop.filter(|_| tp),
                 stop_loss: stop.filter(|_| !tp),
                 reduce: v["reduceOnly"] == true,
-                trigger: kind != "lmt",
+                trigger: kind != "lmt" && kind != "post",
+                plain: kind == "lmt" || kind == "post",
+                post: kind == "post",
+                whole: false,
+                grid: None,
             });
         }
         Ok(out)
@@ -272,7 +304,15 @@ impl Adapter for KrakenFutures {
             .with("reduceOnly", (o.action == Action::Reduce).to_string());
         Ok(match o.kind {
             Kind::Limit { price } => c
-                .with("orderType", "lmt")
+                .with(
+                    "orderType",
+                    match o.tif {
+                        Tif::Gtc => "lmt",
+                        Tif::Ioc => "ioc",
+                        Tif::Fok => "fok",
+                        Tif::Post => "post",
+                    },
+                )
                 .with("limitPrice", price.normalize().to_string()),
             _ => c.with("orderType", "mkt"),
         }
@@ -321,5 +361,48 @@ impl Adapter for KrakenFutures {
             Some("cancelled") => Ok(()),
             _ => Err("This order is no longer open.".into()),
         }
+    }
+
+    fn amend(
+        &self,
+        o: &OpenOrder,
+        units: Decimal,
+        price: Decimal,
+        _: &Market,
+        at: Stamp,
+    ) -> Result<Call, String> {
+        Ok(Call::post("/editorder", &[("orderId", &o.venue_id)])
+            .with("processBefore", sign::iso(at.ms + 10_000))
+            .with("size", units.normalize().to_string())
+            // Left out, the size would mean what is still open.
+            .with("qtyMode", "ABSOLUTE")
+            .with("limitPrice", price.normalize().to_string())
+            .private())
+    }
+    fn read_amended(&self, v: &Value) -> Result<(), String> {
+        match text(&v["editStatus"]["status"]).as_str() {
+            "edited" | "filled" => Ok(()),
+            s => Err(why(s).unwrap_or_else(|| format!("Kraken Futures: {s}"))),
+        }
+    }
+
+    fn set_leverage(
+        &self,
+        m: &Market,
+        (leverage, margin): (Decimal, Margin),
+        _: Option<&Setting>,
+        _: bool,
+    ) -> Result<Vec<Call>, String> {
+        let mode = match margin {
+            Margin::Cross => "cross",
+            Margin::Isolated => "isolated",
+        };
+        Ok(vec![Call {
+            method: Method::Put,
+            ..Call::get("/leveragepreferences", &[("symbol", &m.symbol)]).private()
+        }
+        .with("maxLeverage", leverage.normalize().to_string())
+        // Left out, Kraken would use isolated.
+        .with("marginMode", mode)])
     }
 }
