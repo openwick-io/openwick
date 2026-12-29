@@ -43,7 +43,8 @@ export interface Entered {
 export interface Overview {
   exchanges: ExchangeInfo[];
   accounts: Account[];
-  live_orders: boolean;
+  /** Exchanges where orders with real money are possible. */
+  live_orders: string[];
 }
 export interface MarketKey {
   symbol: string;

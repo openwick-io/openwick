@@ -13,6 +13,8 @@ use std::{sync::atomic::Ordering, time::Duration};
 
 /// How long a plan may wait for the user, in milliseconds.
 const PLAN_AGE: i64 = 60_000;
+/// How long after the start the second half of a reversal may still open something, in milliseconds.
+const TURN_AGE: i64 = 30_000;
 
 /// How careful the app has to be with a plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -68,6 +70,14 @@ impl Show {
     pub fn question(title: &str) -> Self {
         Self::new(title.into(), Weight::Order)
     }
+    /// Which one exactly: spot and futures of one coin have the same name in the title.
+    fn market(&mut self, m: &Market) {
+        let kind = match m.product {
+            Product::Spot => "Spot",
+            Product::Linear => "Futures",
+        };
+        self.line("Market", format!("{} {kind}", m.symbol));
+    }
     fn line(&mut self, name: &'static str, value: impl Into<String>) {
         self.lines.push((name, value.into()));
     }
@@ -101,7 +111,61 @@ enum Step {
         close: Order,
         open: Order,
     },
-    Cancel(Vec<OpenOrder>),
+    Cancel(Vec<OpenOrder>, Pick),
+}
+
+/// What a cancellation is about.
+#[derive(Clone)]
+enum Pick {
+    /// Only the orders of the plan.
+    These,
+    Grid(String),
+    All,
+}
+
+impl Pick {
+    fn takes(&self, o: &OpenOrder) -> bool {
+        match self {
+            Pick::These => false,
+            Pick::Grid(g) => o.grid.as_ref() == Some(g),
+            // The exchanges' own "cancel all" also takes stop losses.
+            Pick::All => o.waits(),
+        }
+    }
+}
+
+impl Step {
+    /// Opening at the market price: that price is part of what the user agreed to.
+    fn at_market(&self) -> Option<(&Market, Decimal)> {
+        match self {
+            Step::Place(m, o) if o.action == Action::Open && o.kind == Kind::Market => {
+                Some((m, o.last))
+            }
+            Step::Reverse { market, open, .. } => Some((market, open.last)),
+            _ => None,
+        }
+    }
+    /// What it adds at most, and where.
+    fn opens(&self) -> Option<(Decimal, &Market)> {
+        match self {
+            Step::Place(m, o) if o.action == Action::Open => Some((worth(o), m)),
+            Step::Grid(m, all) if all.iter().all(|o| o.action == Action::Open) => {
+                Some((all.iter().map(worth).sum(), m))
+            }
+            Step::Amend {
+                market,
+                order,
+                units,
+                price,
+            } if !order.reduce
+                && (market.product == Product::Linear || order.side == Side::Buy) =>
+            {
+                Some((market.to_base(*units) * price, market))
+            }
+            Step::Reverse { market, open, .. } => Some((worth(open), market)),
+            _ => None,
+        }
+    }
 }
 
 /// How it ended.
@@ -151,7 +215,8 @@ fn name(o: &Order, m: &Market) -> &'static str {
         (Product::Spot, Action::Reduce, _) => "Sell",
         (_, Action::Open, Dir::Long) => "Long",
         (_, Action::Open, Dir::Short) => "Short",
-        (_, Action::Reduce, _) => "Close",
+        (_, Action::Reduce, Dir::Long) => "Close long",
+        (_, Action::Reduce, Dir::Short) => "Close short",
     }
 }
 
@@ -178,21 +243,29 @@ fn guards_line(s: &mut Show, tp: Option<Decimal>, sl: Option<Decimal>) {
 }
 
 /// Opening orders: what they cost, and what is unusual about them.
-fn opening(s: &mut Show, m: &Market, acc: &Snapshot, value: Decimal, sl: Option<Decimal>) {
+fn opening(
+    s: &mut Show,
+    m: &Market,
+    acc: &Snapshot,
+    value: Decimal,
+    (sl, margin): (Option<Decimal>, Option<Margin>),
+) {
     s.value = Some(value);
     s.line("Value", format!("{} {}", value.round_dp(2), m.quote));
     let have = free(acc, &m.quote);
     let mut cost = value;
     if m.product == Product::Linear {
-        let set = acc.settings.iter().find(|s| s.symbol == m.symbol);
         if let Some(x) = leverage(acc, &m.symbol) {
             cost = value / x;
             s.margin = Some(cost);
-            let kind = set.and_then(|s| s.margin).map_or("", mode);
+            let kind = margin.map_or("", mode);
             s.line(
                 "Margin",
                 format!("{} {} ({}x {kind})", cost.round_dp(2), m.quote, num(x)),
             );
+        } else {
+            s.warnings
+                .push("The leverage of this market is not known.".into());
         }
         if sl.is_none() {
             s.warnings.push("No stop loss.".into());
@@ -234,16 +307,16 @@ impl Connection {
             } => self.plan_leverage(symbol, *leverage, *margin).await?,
             Command::Reverse { symbol, dir } => self.plan_reverse(symbol, *dir).await?,
             Command::Cancel { id } => {
-                self.plan_cancel("Cancel order", |o| o.venue_id == *id)
+                self.plan_cancel("Cancel order", Pick::These, |o| o.venue_id == *id)
                     .await?
             }
             Command::CancelGrid { grid } => {
-                self.plan_cancel("Cancel grid", |o| o.grid.as_ref() == Some(grid))
+                let p = Pick::Grid(grid.clone());
+                self.plan_cancel("Cancel grid", p.clone(), |o| p.takes(o))
                     .await?
             }
             Command::CancelAll => {
-                // The exchanges' own "cancel all" also takes stop losses.
-                self.plan_cancel("Cancel all orders", |o| !o.trigger && !o.reduce)
+                self.plan_cancel("Cancel all orders", Pick::All, |o| Pick::All.takes(o))
                     .await?
             }
         };
@@ -260,11 +333,31 @@ impl Connection {
         if self.clock.now() - plan.at > PLAN_AGE {
             return Err("This took too long. Try again.".into());
         }
-        if matches!(plan.step, Step::Cancel(_)) {
+        if matches!(plan.step, Step::Cancel(..)) {
             self.stop.store(true, Ordering::SeqCst);
         }
         let mut j = self.journal.lock().await;
         self.stop.store(false, Ordering::SeqCst);
+        // Another order may have been in front, for example a long grid. What was true before may not be now.
+        self.may_send()?;
+        // Cancelling is never too late.
+        let cancels = matches!(plan.step, Step::Cancel(..));
+        if !cancels && self.clock.now() - plan.at > PLAN_AGE {
+            return Err("This took too long. Try again.".into());
+        }
+        if let Some((value, m)) = plan.step.opens() {
+            self.within_limit(value, m)?;
+        }
+        if let Some((m, last)) = plan.step.at_market() {
+            let now = self.price_of(m).await?;
+            if (now - last).abs() * Decimal::ONE_HUNDRED > last {
+                return Err(format!(
+                    "The price moved from {} to {}. Try again.",
+                    num(last),
+                    num(now)
+                ));
+            }
+        }
         match plan.step {
             Step::Place(m, o) => {
                 self.no_questions(&mut j, &m.key()).await?;
@@ -302,7 +395,8 @@ impl Connection {
                 self.no_questions(&mut j, &market.key()).await?;
                 self.turn(&mut j, &market, &close, &open).await
             }
-            Step::Cancel(orders) => self.cancel(&orders).await,
+            Step::Cancel(orders, Pick::These) => self.cancel(&orders).await,
+            Step::Cancel(orders, pick) => self.clear(&orders, &pick).await,
         }
     }
 
@@ -317,6 +411,7 @@ impl Connection {
             format!("{} {} {}", name(&o, &m), num(o.qty), m.base),
             Weight::Order,
         );
+        s.market(&m);
         s.qty = Some(o.qty);
         s.price = o.kind.price().or(Some(last));
         s.line(
@@ -334,12 +429,29 @@ impl Connection {
         }
         let value = o.qty * o.kind.price().unwrap_or(last);
         if open {
-            opening(&mut s, &m, &acc, value, o.stop_loss);
+            opening(&mut s, &m, &acc, value, (o.stop_loss, o.margin));
         } else {
             s.value = Some(value);
             s.line("Value", format!("{} {}", value.round_dp(2), m.quote));
         }
         guards_line(&mut s, o.take_profit, o.stop_loss);
+        if open && m.product == Product::Linear {
+            let held = |d| position(&acc, &m.symbol, d).ok().map(|p| num(p.qty));
+            let (same, other) = match o.dir {
+                Dir::Long => (held(Dir::Long), held(Dir::Short).map(|q| ("short", q))),
+                Dir::Short => (held(Dir::Short), held(Dir::Long).map(|q| ("long", q))),
+            };
+            if let (Some((word, q)), false) = (other, acc.hedge) {
+                s.warnings.push(format!(
+                    "You are {word} {q} {}. This closes that first.",
+                    m.base
+                ));
+            }
+            if same.is_some() && (o.take_profit.is_some() || o.stop_loss.is_some()) {
+                s.warnings
+                    .push("This can replace the take profit and stop loss you have.".into());
+            }
+        }
         if let Some(p) = o.kind.price() {
             far(&mut s, p, last);
         }
@@ -367,13 +479,14 @@ impl Connection {
             ),
             Weight::Order,
         );
+        s.market(&m);
         let ends = (g.from.min(g.to), g.from.max(g.to));
         s.line("Prices", format!("{} to {}", num(ends.0), num(ends.1)));
         s.qty = Some(qty);
         s.price = (!qty.is_zero()).then(|| value / qty);
         s.rungs = orders.iter().map(|o| (price(o), o.qty)).collect();
         if open {
-            opening(&mut s, &m, &acc, value, g.stop_loss);
+            opening(&mut s, &m, &acc, value, (g.stop_loss, first.margin));
             let (cost, have) = (s.margin.unwrap_or(value), free(&acc, &m.quote));
             let known = m.product == Product::Spot || s.margin.is_some();
             if known && cost > have {
@@ -433,7 +546,10 @@ impl Connection {
             return Err(format!("Maximum {} {}", num(m.to_base(x)), m.base));
         }
         if !o.reduce {
-            self.within_limit(qty * price.max(last), &m)?;
+            // Selling coins on spot is an exit.
+            if m.product == Product::Linear || o.side == Side::Buy {
+                self.within_limit(qty * price.max(last), &m)?;
+            }
             // Moving an order may not leave its own protection on the wrong side.
             let dir = if o.side == Side::Buy {
                 Dir::Long
@@ -450,6 +566,7 @@ impl Connection {
             ),
             Weight::Move,
         );
+        s.market(&m);
         let change = |a: Decimal, b: Decimal| {
             if a == b {
                 num(b)
@@ -462,6 +579,10 @@ impl Connection {
         s.qty = Some(qty);
         s.price = Some(price);
         s.value = Some(qty * price);
+        s.line(
+            "Value",
+            format!("{} {}", (qty * price).round_dp(2), m.quote),
+        );
         far(&mut s, price, last);
         let crosses = if o.side == Side::Buy {
             price >= last
@@ -474,6 +595,10 @@ impl Connection {
             } else {
                 "This fills at once.".into()
             });
+        }
+        // Bigger, filled at once or far away: that is as good as a new order.
+        if qty > o.qty || !s.warnings.is_empty() {
+            s.weight = Weight::Order;
         }
         if acc.partial {
             s.warnings
@@ -519,6 +644,7 @@ impl Connection {
             ),
             Weight::Move,
         );
+        s.market(&m);
         for (n, old, new) in [
             ("Take profit", p.take_profit, tp),
             ("Stop loss", p.stop_loss, sl),
@@ -527,13 +653,26 @@ impl Connection {
                 (None, None) => {}
                 (Some(o), None) => {
                     s.line(n, format!("{} removed", num(o)));
+                    s.weight = Weight::Order;
                     if n == "Stop loss" {
-                        s.weight = Weight::Order;
                         s.warnings.push("No stop loss.".into());
                     }
                 }
                 (Some(o), Some(x)) if o != x => s.line(n, format!("{} to {}", num(o), num(x))),
                 (_, Some(x)) => s.line(n, num(x)),
+            }
+            let Some(x) = new.filter(|_| new != old) else {
+                continue;
+            };
+            if (x - last).abs() * Decimal::from(200) < last {
+                s.weight = Weight::Order;
+                s.warnings
+                    .push(format!("{n} is very close to {}.", num(last)));
+            }
+            let weaker = old.is_some_and(|o| if dir == Dir::Long { x < o } else { x > o });
+            if n == "Stop loss" && weaker {
+                s.weight = Weight::Order;
+                s.warnings.push("This allows a bigger loss.".into());
             }
         }
         Ok((
@@ -620,7 +759,7 @@ impl Connection {
         s.line("Price", format!("Market, now {}", num(last)));
         s.qty = Some(open.qty);
         s.price = Some(last);
-        opening(&mut s, &m, &acc, open.qty * last, None);
+        opening(&mut s, &m, &acc, open.qty * last, (None, open.margin));
         Ok((
             s,
             Step::Reverse {
@@ -634,20 +773,42 @@ impl Connection {
     async fn plan_cancel(
         &self,
         title: &str,
+        all: Pick,
         pick: impl Fn(&OpenOrder) -> bool,
     ) -> Result<(Show, Step), String> {
         let acc = self.snapshot(None).await?;
         let orders: Vec<_> = acc.orders.into_iter().filter(pick).collect();
-        if orders.is_empty() {
+        // While a grid is being placed there may be nothing to see yet, and stopping it is the point.
+        let placing = !matches!(all, Pick::These) && self.journal.try_lock().is_err();
+        if orders.is_empty() && !placing {
             return Err("This order is no longer open.".into());
         }
         let mut s = Show::new(title.into(), Weight::Cancel);
         s.line("Orders", orders.len().to_string());
-        if orders.iter().any(|o| o.trigger && o.stop_loss.is_some()) {
+        let markets: std::collections::BTreeSet<_> =
+            orders.iter().map(|o| o.market.symbol.as_str()).collect();
+        s.line(
+            if markets.len() == 1 {
+                "Market"
+            } else {
+                "Markets"
+            },
+            markets.into_iter().collect::<Vec<_>>().join(", "),
+        );
+        // Everything that is not surely a waiting order may protect a position. Exchanges have more kinds of those than
+        // are known here.
+        if orders.iter().any(|o| !o.waits()) {
             s.weight = Weight::Order;
-            s.warnings.push("This removes a stop loss.".into());
+            let what = if orders.iter().any(|o| !o.plain && o.stop_loss.is_some()) {
+                "This removes a stop loss."
+            } else if orders.iter().any(|o| !o.plain && o.take_profit.is_some()) {
+                "This removes a take profit."
+            } else {
+                "This removes an order that can close a position."
+            };
+            s.warnings.push(what.into());
         }
-        Ok((s, Step::Cancel(orders)))
+        Ok((s, Step::Cancel(orders, all)))
     }
 
     /// One after another. The first one that is not accepted ends it.
@@ -971,6 +1132,11 @@ impl Connection {
         close: &Order,
         open: &Order,
     ) -> Result<Done, String> {
+        let start = self.clock.now();
+        // Read before closing: afterwards nothing shows any more that they belonged to the position.
+        let before = self.account(Some(m)).await?;
+        let p = position(&before, &m.symbol, close.dir)?;
+        let guards: Vec<_> = before.orders.iter().filter(|o| o.guards(p)).collect();
         match self.send(j, m, close, None).await? {
             Submit::Accepted { .. } => {}
             other => return Ok(other.into()),
@@ -994,11 +1160,17 @@ impl Connection {
         let left = acc
             .orders
             .iter()
-            .filter(|o| o.trigger && o.whole && o.market == m.key() && o.side == close.side());
+            .filter(|o| o.trigger && guards.iter().any(|g| g.venue_id == o.venue_id));
+        let closed = |why: String| format!("The position is closed. {why}");
         for o in left {
             let _ = self.call(&self.adapter.cancel(o)).await;
         }
-        let closed = |why: String| format!("The position is closed. {why}");
+        // For example when the computer slept in between.
+        if self.clock.now() - start > TURN_AGE {
+            return Ok(Done::no(closed(
+                "That took too long, so no new one was opened.".into(),
+            )));
+        }
         Ok(match self.send(j, m, open, None).await? {
             Submit::Accepted { .. } => Done::ok(),
             Submit::Rejected { reason } => {
@@ -1008,6 +1180,62 @@ impl Connection {
                 note: closed(format!("The new one is not clear: {note}")),
             },
         })
+    }
+
+    /// Cancels until the exchange shows none of them any more: more may have come since the plan, and some exchanges only
+    /// show a part of a long list.
+    async fn clear(&self, planned: &[OpenOrder], pick: &Pick) -> Result<Done, String> {
+        // What protects a position is only cancelled when the user was told.
+        let told = |o: &OpenOrder| planned.iter().any(|p| p.venue_id == o.venue_id);
+        let who = self.info().name;
+        let (mut why, mut left, mut stuck) = (String::new(), 0, 0);
+        for round in 0..40 {
+            if round > 0 {
+                let ms = LOOKUPS[stuck.min(LOOKUPS.len() - 1)];
+                self.clock.wait(Duration::from_millis(ms)).await;
+            }
+            let s = self.snapshot(None).await.map_err(|e| {
+                format!("{who} did not confirm this. Look at your open orders there. {e}")
+            })?;
+            let (all, kept): (Vec<_>, Vec<_>) = s
+                .orders
+                .into_iter()
+                .filter(|o| pick.takes(o))
+                // Our own number says that a waiting order is part of the grid, also when it closes something.
+                .partition(|o| o.plain && !o.trigger || told(o));
+            if all.is_empty() {
+                return Ok(if s.partial || !kept.is_empty() {
+                    Done::Unknown {
+                        note: format!("Not all orders could be checked. Look at {who}."),
+                    }
+                } else {
+                    Done::ok()
+                });
+            }
+            left = all.len();
+            let mut gone = 0;
+            for (n, o) in all.iter().enumerate() {
+                if n > 0 {
+                    self.clock
+                        .wait(Duration::from_millis(self.info().pace))
+                        .await;
+                }
+                let sent = match self.call(&self.adapter.cancel(o)).await {
+                    Ok(v) => self.adapter.read_cancelled(&v).map_err(Sent::No),
+                    Err(e) => Err(e),
+                };
+                match sent {
+                    Ok(()) => gone += 1,
+                    Err(e) => why = e.text(),
+                }
+            }
+            // One that is already gone can stay in the list for a moment.
+            stuck = if gone > 0 { 0 } else { stuck + 1 };
+            if stuck == LOOKUPS.len() {
+                break;
+            }
+        }
+        Ok(Done::no(format!("{left} orders are still open. {why}")))
     }
 
     async fn cancel(&self, orders: &[OpenOrder]) -> Result<Done, String> {

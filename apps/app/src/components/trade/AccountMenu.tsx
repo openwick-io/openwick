@@ -182,7 +182,12 @@ export function ExchangeNotes({ t }: { t: Trading }) {
 /** An account that may only be looked at. A real one needs a limit first, so it leads to the settings. */
 export function ViewOnly({ t }: { t: Trading }) {
   const a = t.exchange.account;
-  if (!a || a.trading || (a.env === 'live' && !t.exchange.overview?.live_orders)) return null;
+  if (
+    !a ||
+    a.trading ||
+    (a.env === 'live' && !t.exchange.overview?.live_orders.includes(a.exchange))
+  )
+    return null;
   return (
     <button
       type="button"

@@ -192,9 +192,7 @@ impl Adapter for BinanceFutures {
         vec![Call::get("/fapi/v1/order", &p).private()]
     }
     fn read_found(&self, v: &Value, id: &str) -> Option<Found> {
-        (v["clientOrderId"] == id).then(|| Found {
-            venue_id: text(&v["orderId"]),
-        })
+        shared::found(v, id)
     }
     fn cancel(&self, o: &OpenOrder) -> Call {
         if o.trigger {

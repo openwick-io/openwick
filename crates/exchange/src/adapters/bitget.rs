@@ -190,6 +190,13 @@ impl Adapter for Bitget {
         };
         let one = |v: &Value| {
             let product = product(&v["category"])?;
+            // Tokens of stocks: Bitget ignores "only as maker" and the like for them.
+            if v["isReality"]
+                .as_str()
+                .is_some_and(|r| r.eq_ignore_ascii_case("yes"))
+            {
+                return None;
+            }
             // Only perpetuals: dated contracts end.
             if product == Product::Linear && v["type"] != "perpetual" {
                 return None;
@@ -337,7 +344,14 @@ impl Adapter for Bitget {
                 let qty = dec(&v["qty"]).unwrap_or_default();
                 let (tp, sl) = (some(&v["takeProfit"]), some(&v["stopLoss"]));
                 // Bitget does not say whether one belongs to the whole position, so the size decides.
-                let held = |p: &Position| p.symbol == symbol && (qty.is_zero() || qty >= p.qty);
+                let closes = match side(&v["side"]) {
+                    Some(Side::Sell) => Some(Dir::Long),
+                    Some(Side::Buy) => Some(Dir::Short),
+                    None => None,
+                };
+                let held = |p: &Position| {
+                    p.symbol == symbol && Some(p.dir) == closes && (qty.is_zero() || qty >= p.qty)
+                };
                 let whole = trigger
                     && product == Product::Linear
                     && some(&v["triggerPrice"]).is_none()
@@ -373,7 +387,13 @@ impl Adapter for Bitget {
         let buy = o.side() == Side::Buy;
         // A market buy on spot is counted in the quote currency.
         let qty = if spot && buy && o.kind == Kind::Market {
-            (o.qty * o.last).round_dp_with_strategy(2, RoundingStrategy::ToZero)
+            let all = o.qty * o.last;
+            let sent = all.round_dp_with_strategy(2, RoundingStrategy::ToZero);
+            // Priced in BTC, two digits are far too few.
+            if (all - sent) * Decimal::ONE_HUNDRED > all {
+                return Err("Use a limit order in this market.".into());
+            }
+            sent
         } else {
             o.units
         };
@@ -444,8 +464,10 @@ impl Adapter for Bitget {
         vec![Call::get("/api/v3/trade/order-info", &[("clientOid", id)]).private()]
     }
     fn read_found(&self, v: &Value, id: &str) -> Option<Found> {
-        (v["clientOid"] == id).then(|| Found {
-            venue_id: text(&v["orderId"]),
+        (v["clientOid"] == id).then(|| {
+            let status = text(&v["orderStatus"]);
+            let ends = ["cancelled", "canceled", "rejected"];
+            Found::new(text(&v["orderId"]), &status, &ends, dec(&v["cumExecQty"]))
         })
     }
 
@@ -468,6 +490,10 @@ impl Adapter for Bitget {
         m: &Market,
         _: Stamp,
     ) -> Result<Call, String> {
+        // The documentation does not say if the size is the whole order or what is left of it.
+        if o.filled > Decimal::ZERO {
+            return Err("A part of this order is filled. Cancel it and place a new one.".into());
+        }
         Ok(Call::post("/api/v3/trade/modify-order", &[])
             .json(json!({
                 "category": category(m.product),

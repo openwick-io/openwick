@@ -20,3 +20,9 @@ pub use http::{Https, Reply, SendError, Sending, Transport};
 pub use journal::{Entry, Journal, State};
 pub use runtime::{Clock, Connection, Options, SystemClock};
 pub use types::*;
+
+#[cfg(test)]
+extern crate self as openwick_exchange;
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;

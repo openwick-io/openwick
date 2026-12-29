@@ -4,7 +4,10 @@ use common::*;
 use openwick_exchange::{adapters::Bitget, *};
 use openwick_trade::{Kind, Size, Tif};
 use rust_decimal::Decimal;
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{atomic::Ordering, Arc},
+};
 
 fn d(s: &str) -> Decimal {
     s.parse().unwrap()
@@ -17,6 +20,16 @@ fn connect(
     live: bool,
     max: Option<&str>,
 ) -> Connection {
+    at(net, path, env, live, max, Arc::new(Now))
+}
+fn at(
+    net: &Arc<FakeBitget>,
+    path: &Path,
+    env: Env,
+    live: bool,
+    max: Option<&str>,
+    clock: Arc<dyn Clock>,
+) -> Connection {
     Connection::new(
         Box::new(Bitget),
         Keys::new("key", "secret", "words"),
@@ -24,9 +37,10 @@ fn connect(
             env,
             max_value: max.map(d),
             live_orders: live,
+            trading: true,
         },
         net.clone(),
-        Arc::new(Now),
+        clock,
         Journal::open(path).unwrap(),
     )
     .unwrap()
@@ -72,7 +86,8 @@ async fn a_lost_answer_is_looked_up_and_the_order_is_not_sent_again() {
 #[tokio::test]
 async fn an_order_that_cannot_be_found_blocks_its_market_until_the_user_decides() {
     let net = FakeBitget::new(Mood::Loses);
-    let c = demo(&net, &journal_path());
+    let clock = Arc::new(Later::default());
+    let c = at(&net, &journal_path(), Env::Demo, false, None, clock.clone());
     assert!(matches!(
         c.place(&buy()).await.unwrap(),
         Submit::Unknown { .. }
@@ -88,6 +103,9 @@ async fn an_order_that_cannot_be_found_blocks_its_market_until_the_user_decides(
 
     let q = c.questions().await.unwrap();
     assert_eq!(q.len(), 1);
+    // It may still arrive.
+    assert!(c.dismiss(&q[0].id).await.is_err());
+    clock.0.fetch_add(75_000, Ordering::SeqCst);
     c.dismiss(&q[0].id).await.unwrap();
     assert!(accepted(&c.place(&buy()).await.unwrap()));
 }
@@ -181,6 +199,7 @@ async fn demo_and_real_requests_never_mix() {
                 env: Env::Demo,
                 max_value: None,
                 live_orders: false,
+                trading: true,
             },
             FakeBitget::new(Mood::Ok),
             Arc::new(Now),

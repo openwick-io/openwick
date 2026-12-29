@@ -5,6 +5,21 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Exchange accounts, after an internal review: moving an order asks when it gets bigger or would fill at once, a stop loss
+  cannot be weakened or cancelled without a question, and an order with an unknown outcome is not forgotten when the account is
+  removed. Each exchange is switched on for real money on its own; all of them are still view only.
+- The windows of the desktop app only show pages of the app.
+
+### Fixed
+
+- "Cancel all" also stops a grid that is being placed, and goes on until nothing is left. Before, it could say it was done
+  while orders were still open.
+- Bitunix contracts in USD and USDC are left out: they count in another unit, so orders would have had a wrong size.
+- Kraken Futures: an order that was filled while the answer got lost is found again.
+- Bybit: money that futures positions use no longer counts as free.
+
 ## [0.7.0] - 2026-12-29
 
 ### Added

@@ -44,14 +44,25 @@ const FINAL: &[(&str, &str)] = &[
         "Too many orders. Wait a moment.",
     ),
     ("EOrder:Orders limit exceeded", "Too many open orders."),
+    ("EOrder:Invalid price", "The price is not allowed."),
+    (
+        "EService:Market in cancel_only mode",
+        "Kraken only accepts cancellations in this market right now.",
+    ),
+    (
+        "EAccount:Invalid permissions",
+        "Kraken does not offer this market to this account.",
+    ),
 ];
 
 /// `XXBT` and `XBT` are BTC, `ZUSD` is USD. Endings such as `.F` (earning) stay, that money is not free to trade.
 fn asset(s: &str) -> String {
-    let plain = match s.as_bytes() {
-        [b'X' | b'Z', rest @ ..] if rest.len() == 3 => &s[1..],
-        _ => s,
-    };
+    // Only the old names: ZETA is a coin of its own, and ZCHF is not CHF.
+    const OLD: [&str; 18] = [
+        "XXBT", "XETH", "XLTC", "XXRP", "XXLM", "XXMR", "XZEC", "XETC", "XREP", "XMLN", "XXDG",
+        "XICN", "ZUSD", "ZEUR", "ZGBP", "ZCAD", "ZJPY", "ZAUD",
+    ];
+    let plain = if OLD.contains(&s) { &s[1..] } else { s };
     match plain {
         "XBT" => "BTC".into(),
         "XDG" => "DOGE".into(),
@@ -301,8 +312,14 @@ impl Adapter for Kraken {
         let l = v["open"].as_object().or_else(|| v["closed"].as_object())?;
         l.iter()
             .find(|(_, o)| o["cl_ord_id"] == id)
-            .map(|(venue_id, _)| Found {
-                venue_id: venue_id.clone(),
+            .map(|(venue_id, o)| {
+                let ends = ["canceled", "expired"];
+                Found::new(
+                    venue_id.clone(),
+                    &text(&o["status"]),
+                    &ends,
+                    dec(&o["vol_exec"]),
+                )
             })
     }
 

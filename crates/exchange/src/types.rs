@@ -230,6 +230,19 @@ pub enum Submit {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub venue_id: String,
+    /// It is over and nothing of it was filled: rejected or cancelled by the exchange.
+    pub dead: bool,
+}
+
+impl Found {
+    /// `status` is compared with the words for an order that ended. Only with a filled size of exactly zero it is dead:
+    /// some exchanges also say "rejected" after a part was filled.
+    pub fn new(venue_id: String, status: &str, ends: &[&str], filled: Option<Decimal>) -> Self {
+        Self {
+            venue_id,
+            dead: ends.contains(&status) && filled == Some(Decimal::ZERO),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -291,6 +304,10 @@ pub struct OpenOrder {
 }
 
 impl OpenOrder {
+    /// Surely a waiting order and nothing that protects a position.
+    pub fn waits(&self) -> bool {
+        self.plain && !self.trigger && !self.reduce
+    }
     /// Whether this is the take profit or stop loss of that position.
     pub fn guards(&self, p: &Position) -> bool {
         let closing = if p.dir == Dir::Long {

@@ -59,6 +59,15 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_opener::init());
+    // Keys are typed in the main window: it must never become a page from the internet that looks the same.
+    #[cfg(desktop)]
+    let builder = builder.plugin(
+        tauri::plugin::Builder::<_, ()>::new("own-pages")
+            .on_navigation(|_, url| {
+                exchange::own_page(url) || exchange::own_file(url) || url.as_str() == "about:blank"
+            })
+            .build(),
+    );
     builder
         .manage(auth::AuthState::default())
         .manage(agent::Agent::default())
@@ -139,6 +148,27 @@ mod tests {
         assert!(csp.contains("script-src 'self' 'wasm-unsafe-eval';"));
     }
 
+    #[cfg(desktop)]
+    #[test]
+    fn windows_only_show_pages_of_the_app() {
+        let own = |u: &str| super::exchange::own_page(&u.parse().unwrap());
+        assert!(own("tauri://localhost/index.html") && own("http://tauri.localhost/trusted.html"));
+        for u in [
+            "https://evil.example/trusted.html",
+            "https://tauri.localhost.evil.example/",
+            "http://tauri.localhost:8080/",
+            "tauri://evil/",
+            "data:text/html,hi",
+            "file:///etc/passwd",
+        ] {
+            assert!(!own(u), "{u}");
+        }
+        // Saving a chart or a table still works.
+        let file = |u: &str| super::exchange::own_file(&u.parse().unwrap());
+        assert!(file("blob:tauri://localhost/1-2-3") && file("blob:http://tauri.localhost/1"));
+        assert!(!file("blob:https://evil.example/1") && !file("tauri://localhost/"));
+    }
+
     /// The most important rule of the exchange windows: a page that got into the main window cannot confirm anything.
     /// It can hand in a key, but there is no command that gives one back.
     #[test]
@@ -194,6 +224,13 @@ mod tests {
         for cmd in [
             "plugin:webview|create_webview_window",
             "plugin:webview|create_webview",
+            // Nor draw a menu over it, or move, hide or close windows.
+            "plugin:menu|new",
+            "plugin:menu|popup",
+            "plugin:menu|set_as_window_menu",
+            "plugin:window|close",
+            "plugin:event|emit",
+            "plugin:event|emit_to",
         ] {
             assert!(!allowed("main", cmd), "{cmd}");
         }

@@ -230,13 +230,21 @@ impl Adapter for Bybit {
         for w in list(wallet, "balances")? {
             for v in w["coin"].as_array().into_iter().flatten() {
                 let total = dec(&v["walletBalance"]).ok_or_else(|| bad("balances"))?;
-                let locked = dec(&v["locked"]).unwrap_or_default();
+                let asset = text(&v["coin"]);
+                // `locked` is only for spot orders. What futures use is listed apart.
+                let used: Decimal = ["locked", "totalPositionIM", "totalOrderIM", "bonus"]
+                    .iter()
+                    .filter_map(|k| dec(&v[*k]))
+                    .sum();
+                let mut free = (total - used).max(Decimal::ZERO);
+                // In cross margin losses of open positions count too. Bybit says that in dollars, for the whole account.
+                if let Some(all) = dec(&w["totalAvailableBalance"]) {
+                    if margin == Some(Margin::Cross) && (asset == "USDT" || asset == "USDC") {
+                        free = free.min(all.max(Decimal::ZERO));
+                    }
+                }
                 if !total.is_zero() {
-                    out.balances.push(Balance {
-                        asset: text(&v["coin"]),
-                        total,
-                        free: (total - locked).max(Decimal::ZERO),
-                    });
+                    out.balances.push(Balance { asset, total, free });
                 }
             }
         }
@@ -362,6 +370,8 @@ impl Adapter for Bybit {
         for (field, p) in [("takeProfit", o.take_profit), ("stopLoss", o.stop_loss)] {
             if let Some(p) = p {
                 b[field] = p.normalize().to_string().into();
+                // For the whole position. Bybit does not say what it does without this.
+                b["tpslMode"] = "Full".into();
             }
         }
         Ok(Call::post("/v5/order/create", &[]).json(b).private())
@@ -388,8 +398,10 @@ impl Adapter for Bybit {
     }
     fn read_found(&self, v: &Value, id: &str) -> Option<Found> {
         let l = v["list"].as_array()?;
-        l.iter().find(|o| o["orderLinkId"] == id).map(|o| Found {
-            venue_id: text(&o["orderId"]),
+        l.iter().find(|o| o["orderLinkId"] == id).map(|o| {
+            let status = text(&o["orderStatus"]);
+            let ends = ["Rejected", "Cancelled"];
+            Found::new(text(&o["orderId"]), &status, &ends, dec(&o["cumExecQty"]))
         })
     }
     fn cancel(&self, o: &OpenOrder) -> Call {

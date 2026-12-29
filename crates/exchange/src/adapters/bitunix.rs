@@ -116,6 +116,11 @@ impl Adapter for Bitunix {
         let digits = |v: &Value| v.as_u64().and_then(|d| u32::try_from(d).ok()).map(step);
         let one = |v: &Value| {
             let (symbol, quote) = (v["symbol"].as_str()?, v["quote"].as_str()?);
+            // Contracts in USD are paid in coins and count in dollars, whatever the documentation says: "1000 DOGE" would
+            // become 1000 dollars. Those in USDC use a balance that is not read here.
+            if quote != "USDT" {
+                return None;
+            }
             Some(Market {
                 symbol: symbol.into(),
                 product: Product::Linear,
@@ -158,8 +163,8 @@ impl Adapter for Bitunix {
         let mut calls = vec![
             Call::get("/account", &[("marginCoin", "USDT")]).private(),
             Call::get("/position/get_pending_positions", &[]).private(),
-            Call::get("/trade/get_pending_orders", &[]).private(),
-            Call::get("/tpsl/get_pending_orders", &[]).private(),
+            Call::get("/trade/get_pending_orders", &[("limit", "100")]).private(),
+            Call::get("/tpsl/get_pending_orders", &[("limit", "100")]).private(),
         ];
         if let Some(m) = m {
             let p = [("symbol", m.symbol.as_str()), ("marginCoin", &m.quote)];
@@ -167,7 +172,7 @@ impl Adapter for Bitunix {
         }
         calls
     }
-    fn read_account(&self, a: &[Value], _: &[Market]) -> Result<Snapshot, String> {
+    fn read_account(&self, a: &[Value], markets: &[Market]) -> Result<Snapshot, String> {
         let bad = |what: &str| format!("Bitunix sent unreadable {what}.");
         let [account, positions, orders, protect, focus @ ..] = a else {
             return Err(bad("answers"));
@@ -198,7 +203,14 @@ impl Adapter for Bitunix {
             Value::Null => Ok(vec![]),
             _ => Err(bad(what)),
         };
+        let known = |v: &Value| markets.iter().any(|m| v["symbol"] == m.symbol.as_str());
+        let mut unknown = false;
         for v in list(positions, "positions")? {
+            // Not shown rather than shown with a wrong size.
+            if !known(&v) {
+                unknown = true;
+                continue;
+            }
             out.positions.push(Position {
                 venue_id: Some(text(&v["positionId"])),
                 symbol: text(&v["symbol"]),
@@ -220,8 +232,12 @@ impl Adapter for Bitunix {
         };
         let normal = list(&orders["orderList"], "orders")?;
         let total = orders["total"].as_u64().unwrap_or(0);
-        out.partial = total > normal.len() as u64;
+        out.partial = unknown || total > normal.len() as u64;
         for v in normal {
+            if !known(&v) {
+                out.partial = true;
+                continue;
+            }
             out.orders.push(OpenOrder {
                 venue_id: text(&v["orderId"]),
                 client_id: v["clientId"].as_str().map(Into::into),
@@ -244,7 +260,10 @@ impl Adapter for Bitunix {
                 grid: None,
             });
         }
-        for v in list(protect, "orders")? {
+        let protect = list(protect, "orders")?;
+        // This list does not say how many there are.
+        out.partial |= protect.len() >= 100;
+        for v in protect {
             let id = text(&v["positionId"]);
             let long = out
                 .positions
@@ -350,6 +369,7 @@ impl Adapter for Bitunix {
     fn read_found(&self, v: &Value, id: &str) -> Option<Found> {
         (v["clientId"] == id).then(|| Found {
             venue_id: text(&v["orderId"]),
+            dead: false,
         })
     }
     fn cancel(&self, o: &OpenOrder) -> Call {

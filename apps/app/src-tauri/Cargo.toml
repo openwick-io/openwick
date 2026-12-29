@@ -13,10 +13,6 @@ publish = false
 name = "openwick_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
-[features]
-# Orders with real money. Off until the security review is done.
-live-orders = []
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

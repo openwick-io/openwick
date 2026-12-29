@@ -1,6 +1,6 @@
 //! Changing what is already there: orders, protection, leverage, grids. With exchanges that remember.
 mod common;
-use common::{journal_path, params, Now};
+use common::{journal_path, params, Later, Now};
 use openwick_exchange::{adapters::*, *};
 use openwick_trade::{Kind, Size, Tif, Total};
 use rust_decimal::Decimal;
@@ -32,6 +32,10 @@ struct Books {
     fail: HashMap<&'static str, (usize, Fail)>,
     /// Fills just before a cancellation arrives.
     fill: Option<&'static str>,
+    /// Other than 50,000.
+    price: Option<&'static str>,
+    /// The clock jumps when a position is closed.
+    sleep: Option<Arc<Later>>,
     sent: Vec<(String, Value)>,
 }
 
@@ -103,7 +107,7 @@ fn bitget() -> Arc<Exchange> {
         let spot = v["category"] == "SPOT";
         Ok(match path.trim_start_matches("/api/v3/") {
             "market/instruments" => all[usize::from(!spot)].clone(),
-            "market/tickers" => json!([{ "lastPrice": "50000" }]),
+            "market/tickers" => json!([{ "lastPrice": b.price.unwrap_or("50000") }]),
             "account/settings" => json!({ "holdMode": "one_way_mode", "symbolConfigList": [{
                 "category": "USDT-FUTURES", "symbol": "BTCUSDT",
                 "marginMode": b.leverage.1, "leverage": b.leverage.0,
@@ -121,7 +125,10 @@ fn bitget() -> Arc<Exchange> {
                 json!({ "list": b.position.clone().into_iter().collect::<Vec<_>>() })
             }
             "trade/unfilled-orders" if spot => json!({ "list": [] }),
-            "trade/unfilled-orders" => json!({ "list": b.orders }),
+            // Never more than one page.
+            "trade/unfilled-orders" => {
+                json!({ "list": b.orders.iter().take(100).collect::<Vec<_>>() })
+            }
             "trade/unfilled-strategy-orders" if spot => json!([]),
             "trade/unfilled-strategy-orders" => json!(b.guards),
             "trade/order-info" => {
@@ -135,6 +142,9 @@ fn bitget() -> Arc<Exchange> {
                     b.orders.push(o.clone());
                 } else if o["reduceOnly"] == "yes" {
                     b.position = None;
+                    if let Some(c) = &b.sleep {
+                        c.0.fetch_add(3_600_000, std::sync::atomic::Ordering::SeqCst);
+                    }
                     b.guards.clear();
                 } else {
                     let long = o["side"] == "buy";
@@ -204,7 +214,13 @@ fn binance() -> Arc<Exchange> {
     fn answer(b: &mut Books, method: &str, path: &str, v: Value) -> Result<Value, String> {
         Ok(match (method, path) {
             (_, "/api/v3/exchangeInfo") => {
-                serde_json::from_str(include_str!("fixtures/binance_markets.json")).unwrap()
+                let mut v: Value =
+                    serde_json::from_str(include_str!("fixtures/binance_markets.json")).unwrap();
+                let mut m = v["symbols"][0].clone();
+                m["symbol"] = "BTCETH".into();
+                m["quoteAsset"] = "ETH".into();
+                v["symbols"].as_array_mut().unwrap().push(m);
+                v
             }
             (_, "/api/v3/ticker/price") => json!({ "price": "50000" }),
             (_, "/api/v3/account") => json!({ "balances": [
@@ -295,6 +311,15 @@ fn binance_futures() -> Arc<Exchange> {
 }
 
 fn open(a: Box<dyn Adapter>, net: &Arc<Exchange>, path: &Path, max: Option<&str>) -> Connection {
+    open_at(a, net, path, max, Arc::new(Now))
+}
+fn open_at(
+    a: Box<dyn Adapter>,
+    net: &Arc<Exchange>,
+    path: &Path,
+    max: Option<&str>,
+    clock: Arc<dyn Clock>,
+) -> Connection {
     Connection::new(
         a,
         Keys::new("key", "secret", "words"),
@@ -302,9 +327,10 @@ fn open(a: Box<dyn Adapter>, net: &Arc<Exchange>, path: &Path, max: Option<&str>
             env: Env::Demo,
             max_value: max.map(d),
             live_orders: false,
+            trading: true,
         },
         net.clone(),
-        Arc::new(Now),
+        clock,
         Journal::open(path).unwrap(),
     )
     .unwrap()
@@ -858,4 +884,294 @@ fn only_as_maker_is_said_the_way_each_exchange_wants_it() {
         (&b["type"], &b["timeInForce"]),
         (&json!("LIMIT_MAKER"), &Value::Null)
     );
+}
+
+// ---------------------------------------------------------------- found in the security review, 2026-12
+
+#[tokio::test]
+async fn a_move_that_is_as_good_as_a_new_order_asks_like_one() {
+    let net = bitget();
+    let c = open(Box::new(Bitget), &net, &journal_path(), None);
+    act(&c, limit(Product::Linear, "49000", "0.1"))
+        .await
+        .unwrap();
+    let id = net.books.lock().unwrap().orders[0]["orderId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (price, qty, want) in [
+        ("49100", "0.1", Weight::Move),
+        ("49100", "0.05", Weight::Move),
+        // Bigger, at once, far away.
+        ("49000", "0.2", Weight::Order),
+        ("50000", "0.1", Weight::Order),
+        ("40000", "0.1", Weight::Order),
+    ] {
+        let cmd = Command::Amend {
+            id: id.clone(),
+            price: Some(d(price)),
+            qty: Some(d(qty)),
+        };
+        assert_eq!(
+            c.plan(&cmd).await.unwrap().show.weight,
+            want,
+            "{price} {qty}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn protection_only_gets_weaker_after_a_question() {
+    let net = bitget();
+    net.books.lock().unwrap().position = Some(position("long"));
+    let c = open(Box::new(Bitget), &net, &journal_path(), None);
+    let weight = |tp, sl| {
+        let c = &c;
+        async move { c.plan(&protect(tp, sl)).await.unwrap().show.weight }
+    };
+    assert_eq!(weight(None, Some("45000")).await, Weight::Move);
+    act(&c, protect(Some("60000"), Some("45000")))
+        .await
+        .unwrap();
+    assert_eq!(weight(Some("60000"), Some("46000")).await, Weight::Move);
+    assert_eq!(weight(Some("61000"), Some("45000")).await, Weight::Move);
+    // Useless, gone, or so close that it closes the position now.
+    assert_eq!(weight(Some("60000"), Some("0.1")).await, Weight::Order);
+    assert_eq!(weight(Some("60000"), None).await, Weight::Order);
+    assert_eq!(weight(None, Some("45000")).await, Weight::Order);
+    assert_eq!(weight(Some("60000"), Some("49900")).await, Weight::Order);
+    assert_eq!(weight(Some("50100"), Some("45000")).await, Weight::Order);
+}
+
+#[tokio::test]
+async fn a_stop_loss_on_spot_is_not_just_an_order() {
+    let net = binance();
+    let c = open(Box::new(Binance), &net, &journal_path(), None);
+    act(&c, limit(Product::Spot, "45000", "0.1")).await.unwrap();
+    net.books.lock().unwrap().orders.push(json!({
+        "orderId": 99, "clientOrderId": "x", "symbol": "BTCUSDT", "side": "SELL", "type": "STOP_LOSS_LIMIT",
+        "origQty": "1", "executedQty": "0", "price": "44000", "stopPrice": "44500",
+    }));
+    assert_eq!(note(act(&c, Command::CancelAll).await.unwrap()), "ok");
+    let s = c.snapshot(None).await.unwrap();
+    assert_eq!((s.orders.len(), s.orders[0].venue_id.as_str()), (1, "99"));
+    let p = c.plan(&Command::Cancel { id: "99".into() }).await.unwrap();
+    assert_eq!(p.show.weight, Weight::Order);
+    assert_eq!(p.show.warnings, ["This removes a stop loss."]);
+}
+
+#[tokio::test]
+async fn cancel_all_also_catches_a_grid_that_is_being_placed() {
+    // Before the first order, in the middle, and at the end.
+    for after in [0, 1, 7, 38] {
+        let net = bitget();
+        let clock = Arc::new(Later::default());
+        let c = open_at(Box::new(Bitget), &net, &journal_path(), None, clock);
+        let plan = c.plan(&grid(40)).await.unwrap();
+        let placing = c.run(plan);
+        let cancel = async {
+            while net.books.lock().unwrap().orders.len() < after {
+                tokio::task::yield_now().await;
+            }
+            act(&c, Command::CancelAll).await
+        };
+        let (_, done) = tokio::join!(placing, cancel);
+        assert_eq!(note(done.unwrap()), "ok", "{after}");
+        assert!(net.books.lock().unwrap().orders.is_empty(), "{after}");
+    }
+}
+
+#[tokio::test]
+async fn cancel_all_goes_on_until_nothing_is_left() {
+    let net = bitget();
+    let c = open(Box::new(Bitget), &net, &journal_path(), None);
+    act(&c, grid(100)).await.unwrap();
+    act(&c, grid(60)).await.unwrap();
+    // The exchange only shows a hundred of them.
+    assert_eq!(c.snapshot(None).await.unwrap().orders.len(), 100);
+    assert_eq!(note(act(&c, Command::CancelAll).await.unwrap()), "ok");
+    assert!(net.books.lock().unwrap().orders.is_empty());
+
+    // And never says it is done when it is not.
+    act(&c, grid(3)).await.unwrap();
+    net.books
+        .lock()
+        .unwrap()
+        .fail
+        .insert("cancel-order", (1, Fail::No));
+    let n = note(act(&c, Command::CancelAll).await.unwrap());
+    assert!(n.starts_with("NO 2 orders are still open."), "{n}");
+}
+
+#[tokio::test]
+async fn nothing_leaves_late_or_under_old_settings() {
+    let net = bitget();
+    let clock = Arc::new(Later::default());
+    let c = open_at(
+        Box::new(Bitget),
+        &net,
+        &journal_path(),
+        Some("100000"),
+        clock.clone(),
+    );
+    // Waits behind something that takes longer than a plan may be old.
+    let (first, second) = (
+        c.plan(&grid(100)).await.unwrap(),
+        c.plan(&limit(Product::Linear, "49000", "0.1"))
+            .await
+            .unwrap(),
+    );
+    let slow = async {
+        while net.books.lock().unwrap().orders.is_empty() {
+            tokio::task::yield_now().await;
+        }
+        clock.wait(std::time::Duration::from_secs(61)).await;
+    };
+    let (a, b, ()) = tokio::join!(c.run(first), c.run(second), slow);
+    assert!(a.is_ok());
+    assert_eq!(b.unwrap_err(), "This took too long. Try again.");
+
+    // The limit was lowered, then trading switched off.
+    let p = c
+        .plan(&limit(Product::Linear, "49000", "0.1"))
+        .await
+        .unwrap();
+    c.set_options(Some(d("10")), true);
+    assert!(c
+        .run(p)
+        .await
+        .unwrap_err()
+        .starts_with("Your limit per order"));
+    c.set_options(Some(d("100000")), true);
+    let p = c.plan(&grid(50)).await.unwrap();
+    let before = net.books.lock().unwrap().orders.len();
+    let off = async {
+        while net.books.lock().unwrap().orders.len() < before + 5 {
+            tokio::task::yield_now().await;
+        }
+        c.set_options(Some(d("100000")), false);
+    };
+    let (a, ()) = tokio::join!(c.run(p), off);
+    assert!(note(a.unwrap()).contains("Turn on trading"));
+    assert!(net.books.lock().unwrap().orders.len() < before + 8);
+}
+
+#[tokio::test]
+async fn a_limit_is_an_amount_of_money() {
+    let net = binance();
+    let c = open(Box::new(Binance), &net, &journal_path(), Some("6000"));
+    assert!(c.plan(&limit(Product::Spot, "45000", "0.1")).await.is_ok());
+    let Command::Place { mut ask } = limit(Product::Spot, "45000", "0.1") else {
+        unreachable!()
+    };
+    ask.market.symbol = "BTCETH".into();
+    let e = c.plan(&Command::Place { ask }).await.err().unwrap();
+    assert!(e.contains("priced in ETH"), "{e}");
+}
+
+#[tokio::test]
+async fn an_account_cannot_be_used_by_two_at_once() {
+    let (net, path) = (bitget(), journal_path());
+    let c = open(Box::new(Bitget), &net, &path, None);
+    assert!(Journal::open(&path)
+        .err()
+        .unwrap()
+        .contains("another Openwick"));
+    // Replacing the key lets go of it, also while something old is still around.
+    c.close().await;
+    assert!(Journal::open(&path).is_ok());
+}
+
+#[tokio::test]
+async fn a_question_says_exactly_what_will_happen() {
+    let net = bitget();
+    net.books.lock().unwrap().position = Some(position("short"));
+    let c = open(Box::new(Bitget), &net, &journal_path(), None);
+    let Command::Place { mut ask } = limit(Product::Linear, "49000", "0.1") else {
+        unreachable!()
+    };
+    // Opening against a position.
+    let p = c.plan(&Command::Place { ask: ask.clone() }).await.unwrap();
+    assert!(p.show.lines.contains(&("Market", "BTCUSDT Futures".into())));
+    assert!(p
+        .show
+        .warnings
+        .iter()
+        .any(|w| w == "You are short 0.2 BTC. This closes that first."));
+    (ask.dir, ask.action) = (Dir::Short, Action::Reduce);
+    let p = c.plan(&Command::Place { ask }).await.unwrap();
+    assert_eq!(p.show.title, "Close short 0.1 BTC");
+}
+
+#[tokio::test]
+async fn a_closing_grid_is_cancelled_completely() {
+    let net = bitget();
+    net.books.lock().unwrap().position = Some(position("short"));
+    let clock = Arc::new(Later::default());
+    let c = open_at(Box::new(Bitget), &net, &journal_path(), None, clock);
+    let Command::Grid { grid: mut g } = grid(20) else {
+        unreachable!()
+    };
+    (g.action, g.from, g.to) = (Action::Reduce, d("40000"), d("49000"));
+    g.total = Total::Base(d("0.2"));
+    let plan = c.plan(&Command::Grid { grid: g }).await.unwrap();
+    // The plan only knows the first orders; the rest is placed while the question is open.
+    let cancel = async {
+        while net.books.lock().unwrap().orders.len() < 3 {
+            tokio::task::yield_now().await;
+        }
+        let s = c.snapshot(None).await.unwrap();
+        let id = s.orders[0].grid.clone().unwrap();
+        let p = c.plan(&Command::CancelGrid { grid: id }).await.unwrap();
+        while net.books.lock().unwrap().orders.len() < 12 {
+            tokio::task::yield_now().await;
+        }
+        c.run(p).await
+    };
+    let (_, done) = tokio::join!(c.run(plan), cancel);
+    assert_eq!(note(done.unwrap()), "ok");
+    assert!(net.books.lock().unwrap().orders.is_empty());
+}
+
+#[tokio::test]
+async fn a_market_order_is_not_sent_at_another_price_than_shown() {
+    let net = bitget();
+    let c = open(Box::new(Bitget), &net, &journal_path(), None);
+    let Command::Place { mut ask } = limit(Product::Linear, "49000", "0.1") else {
+        unreachable!()
+    };
+    ask.kind = Kind::Market;
+    let cmd = Command::Place { ask };
+    let p = c.plan(&cmd).await.unwrap();
+    net.books.lock().unwrap().price = Some("50600");
+    assert_eq!(
+        c.run(p).await.unwrap_err(),
+        "The price moved from 50000 to 50600. Try again."
+    );
+    assert!(net.books.lock().unwrap().sent.is_empty());
+    net.books.lock().unwrap().price = Some("50000");
+    let p = c.plan(&cmd).await.unwrap();
+    net.books.lock().unwrap().price = Some("50400");
+    assert_eq!(note(c.run(p).await.unwrap()), "ok");
+}
+
+#[tokio::test]
+async fn reversing_does_not_open_after_the_computer_slept() {
+    let net = bitget();
+    let clock = Arc::new(Later::default());
+    {
+        let mut b = net.books.lock().unwrap();
+        b.position = Some(position("long"));
+        b.sleep = Some(clock.clone());
+    }
+    let c = open_at(Box::new(Bitget), &net, &journal_path(), None, clock);
+    let cmd = Command::Reverse {
+        symbol: "BTCUSDT".into(),
+        dir: Dir::Long,
+    };
+    assert_eq!(
+        note(act(&c, cmd).await.unwrap()),
+        "NO The position is closed. That took too long, so no new one was opened."
+    );
+    assert_eq!(net.books.lock().unwrap().sent.len(), 1);
 }

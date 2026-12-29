@@ -139,6 +139,14 @@ pub(super) fn order(v: &Value, product: Product) -> Option<OpenOrder> {
     })
 }
 
+pub(super) fn found(v: &Value, id: &str) -> Option<Found> {
+    let ends = ["REJECTED", "CANCELED", "EXPIRED", "EXPIRED_IN_MATCH"];
+    (v["clientOrderId"] == id).then(|| {
+        let status = text(&v["status"]);
+        Found::new(text(&v["orderId"]), &status, &ends, dec(&v["executedQty"]))
+    })
+}
+
 pub(super) fn placed(v: &Value) -> Submit {
     match v["orderId"].as_u64() {
         Some(id) => Submit::Accepted {
@@ -292,9 +300,7 @@ impl Adapter for Binance {
         vec![Call::get("/api/v3/order", &p).private()]
     }
     fn read_found(&self, v: &Value, id: &str) -> Option<Found> {
-        (v["clientOrderId"] == id).then(|| Found {
-            venue_id: text(&v["orderId"]),
-        })
+        found(v, id)
     }
     fn cancel(&self, o: &OpenOrder) -> Call {
         delete("/api/v3/order", o, "orderId")

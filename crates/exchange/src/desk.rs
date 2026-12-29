@@ -59,8 +59,17 @@ impl Account {
 impl Account {
     /// What the user has to confirm outside of the main window: a real account that `new` makes less careful.
     pub fn loosened(&self, new: &Account) -> Option<Show> {
-        if self.env != Env::Live || !new.trading {
+        if self.env != Env::Live {
             return None;
+        }
+        // The name is how the user knows in the confirmation which account it is.
+        let renamed = name(&new.name) != self.name;
+        if !new.trading {
+            return renamed.then(|| {
+                let mut show = Show::question("Rename this account");
+                show.lines.push(("New name", name(&new.name)));
+                show
+            });
         }
         let limit = |a: &Account| {
             a.max_value
@@ -71,7 +80,7 @@ impl Account {
             (old, new) => old != new,
         };
         let asks_less = self.ask == WhenAsk::All && new.ask != WhenAsk::All;
-        if self.trading && !higher && !asks_less {
+        if self.trading && !higher && !asks_less && !renamed {
             return None;
         }
         let title = if self.trading {
@@ -80,6 +89,9 @@ impl Account {
             "Turn on trading"
         };
         let mut show = Show::question(title);
+        if renamed {
+            show.lines.push(("New name", name(&new.name)));
+        }
         show.lines.push(("Largest order", limit(new)));
         let ask = match new.ask {
             WhenAsk::All => "Every order and change",
@@ -125,8 +137,8 @@ pub struct Desk {
     secrets: Arc<dyn Secrets>,
     net: Arc<dyn Transport>,
     clock: Arc<dyn Clock>,
-    /// Whether this version of the app may send orders with real money at all.
-    live_orders: bool,
+    /// The exchanges where this version of the app may send orders with real money.
+    live_orders: &'static [&'static str],
     state: Mutex<State>,
 }
 
@@ -140,10 +152,17 @@ impl Desk {
         secrets: Arc<dyn Secrets>,
         net: Arc<dyn Transport>,
         clock: Arc<dyn Clock>,
-        live_orders: bool,
+        live_orders: &'static [&'static str],
     ) -> Result<Self, String> {
         let bad = |e: String| format!("The list of exchange accounts cannot be used: {e}");
         std::fs::create_dir_all(dir).map_err(|e| bad(e.to_string()))?;
+        // Names, limits and orders are nobody else's business. On Windows the folder of the user is private already.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| bad(e.to_string()))?;
+        }
         let accounts = match std::fs::read(file(dir)) {
             Ok(b) => serde_json::from_slice(&b).map_err(|e| bad(e.to_string()))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
@@ -162,8 +181,8 @@ impl Desk {
         })
     }
 
-    pub fn live_orders(&self) -> bool {
-        self.live_orders
+    pub fn live_orders(&self, exchange: &str) -> bool {
+        self.live_orders.contains(&exchange)
     }
 
     pub async fn accounts(&self) -> Vec<Account> {
@@ -192,7 +211,8 @@ impl Desk {
             Options {
                 env: a.env,
                 max_value: a.max_value,
-                live_orders: self.live_orders,
+                live_orders: self.live_orders(&a.exchange),
+                trading: a.trading,
             },
             self.net.clone(),
             self.clock.clone(),
@@ -226,6 +246,18 @@ impl Desk {
         });
         if new.keys.key.is_empty() || new.keys.secret.is_empty() {
             return Err("Enter the API key and the secret.".into());
+        }
+        // Twice the same account would have two journals, and one would not know of the open orders of the other.
+        for a in self.accounts().await {
+            if a.id == id || a.exchange != account.exchange || a.env != account.env {
+                continue;
+            }
+            let Some(text) = self.secrets.get(&a.id)? else {
+                continue;
+            };
+            if serde_json::from_str::<Stored>(&text).is_ok_and(|k| k.key == *new.keys.key) {
+                return Err(format!("This key is already connected as {}.", a.name));
+            }
         }
         let stored = Zeroizing::new(
             serde_json::to_string(&Stored {
@@ -271,8 +303,10 @@ impl Desk {
             return Err("Enter a limit per order.".into());
         }
         if a.env == Env::Live {
-            if change.trading && !self.live_orders {
-                return Err("Orders with real money are not switched on in this version.".into());
+            if change.trading && !self.live_orders(&a.exchange) {
+                return Err(
+                    "Orders with real money are not switched on for this exchange yet.".into(),
+                );
             }
             if change.trading && change.max_value.is_none() {
                 return Err("Enter a limit per order.".into());
@@ -299,9 +333,19 @@ impl Desk {
         self.write(&all)?;
         s.accounts = all;
         if let Some(c) = s.open.get(&a.id) {
-            c.set_options(a.max_value, self.live_orders);
+            c.set_options(a.max_value, a.trading);
         }
         Ok(a)
+    }
+
+    /// Orders of this account that nobody knows the outcome of, without asking the exchange. With the account they would
+    /// be forgotten, and so would the lock on their market.
+    pub async fn left_open(&self, id: &str) -> Result<Vec<Entry>, String> {
+        let open = self.state.lock().await.open.get(id).cloned();
+        match open {
+            Some(c) => Ok(c.journal.lock().await.open_questions()),
+            None => Ok(Journal::open(&self.journal(id))?.open_questions()),
+        }
     }
 
     /// Deletes the key. The journal stays: it says what was sent.
@@ -357,6 +401,11 @@ impl Desk {
 }
 
 fn name(s: &str) -> String {
-    let clean = s.chars().filter(|c| !c.is_control());
+    // Nor invisible characters and those that turn the direction of writing around: a name must not pose as another.
+    let hidden = |c: char| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    let clean = s.chars().filter(|c| !c.is_control() && !hidden(*c));
     clean.take(40).collect::<String>().trim().to_string()
 }
