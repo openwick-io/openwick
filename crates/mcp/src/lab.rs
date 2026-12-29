@@ -91,6 +91,10 @@ struct Args {
 }
 
 impl Args {
+    fn wanted(&self) -> usize {
+        self.bars.unwrap_or(3000).clamp(100, 20_000)
+    }
+
     fn settings(&self) -> Settings {
         Settings {
             initial_capital: self.capital.unwrap_or(10_000.0),
@@ -135,6 +139,8 @@ struct Setup {
     input: RunInput,
     history: Arc<History>,
     settings: Settings,
+    /// Bars asked for.
+    wanted: usize,
 }
 
 type HistoryKey = (Option<String>, Option<String>, usize, Option<i64>);
@@ -178,7 +184,7 @@ impl Lab {
     }
 
     fn history(&self, a: &Args, client: &str) -> Result<Arc<History>, String> {
-        let bars = a.bars.unwrap_or(3000).clamp(100, 20_000);
+        let bars = a.wanted();
         let key = (a.symbol.clone(), a.timeframe.clone(), bars, a.before);
         // Without a market the focused chart decides, and that can change between two calls.
         let fixed = a.symbol.is_some() && a.timeframe.is_some();
@@ -266,6 +272,7 @@ impl Lab {
             },
             history,
             settings: a.settings(),
+            wanted: a.wanted(),
         })
     }
 
@@ -320,7 +327,7 @@ impl Lab {
             })
             .collect();
         let mut warnings: Vec<Value> = report.warnings.iter().map(|w| json!(w)).collect();
-        warnings.extend(s.data_warning());
+        warnings.extend(s.data_warnings());
         let mut out = s.head();
         out.insert("metrics".into(), brief(&report.metrics));
         if let (Some(o), Some(m)) = (&report.oos, &report.oos_metrics) {
@@ -444,10 +451,7 @@ impl Lab {
             "note".into(),
             json!("The result on the unseen part is the honest one. A good setting has good neighbours (score of the settings around it). Each time you change the script or the ranges after looking at the unseen part, that part becomes less honest."),
         );
-        out.insert(
-            "warnings".into(),
-            json!(s.data_warning().into_iter().collect::<Vec<_>>()),
-        );
+        out.insert("warnings".into(), json!(s.data_warnings()));
         Ok(Value::Object(out))
     }
 
@@ -531,10 +535,7 @@ impl Lab {
             "how_it_works".into(),
             json!("The same price moves in random order: same start, end and overall trend, but no patterns. The check covers only the settings given here, not other ideas tried before, and says nothing about the future."),
         );
-        out.insert(
-            "warnings".into(),
-            json!(s.data_warning().into_iter().collect::<Vec<_>>()),
-        );
+        out.insert("warnings".into(), json!(s.data_warnings()));
         Ok(Value::Object(out))
     }
 }
@@ -595,10 +596,16 @@ impl Setup {
         out
     }
 
-    fn data_warning(&self) -> Option<Value> {
-        self.history.synthetic.then(|| {
-            json!({ "code": "demo_data", "message": "Openwick is in demo mode: these prices are invented, so the result means nothing." })
-        })
+    fn data_warnings(&self) -> Vec<Value> {
+        let mut out = vec![];
+        if self.history.synthetic {
+            out.push(json!({ "code": "demo_data", "message": "Openwick is in demo mode: these prices are invented, so the result means nothing." }));
+        }
+        let (got, wanted) = (self.history.rows.len(), self.wanted);
+        if got < wanted {
+            out.push(json!({ "code": "less_data", "message": format!("Only {got} of {wanted} bars are available from this source. For a longer test use another exchange (Kraken gives only the newest 720 bars) or a smaller timeframe.") }));
+        }
+        out
     }
 
     fn error(&self, e: &ScriptError) -> String {
@@ -1059,6 +1066,46 @@ plot("Fast", fast)
         let (b, _app) = lab("luck-noise", random(6000));
         let noise = b.run("luck_check", &args, "t").unwrap();
         assert_ne!(noise["verdict"], "unlikely_luck", "{noise}");
+    }
+
+    /// How often the check calls pure noise a pattern: about 5 % is right. Slow, so only on request:
+    /// `cargo test -p openwick-mcp --release -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn false_alarms_on_noise() {
+        for wild in [false, true] {
+            let mut alarms = 0;
+            const MARKETS: u64 = 60;
+            for seed in 0..MARKETS {
+                let mut rng = Rng::new(1000 + seed);
+                let (mut p, mut calm) = (100.0, 1.0f64);
+                let rows = (0..2000)
+                    .map(|i| {
+                        // Calm and wild phases that last for days, like in real markets.
+                        if wild && rng.below(100) == 0 {
+                            calm = [0.4, 1.0, 3.0][rng.below(3) as usize];
+                        }
+                        let o = p;
+                        p *= 1.0 + calm * (rng.below(2001) as f64 - 1000.0) / 100_000.0;
+                        json!([
+                            1_700_000_000_000i64 + i * 3_600_000,
+                            o,
+                            o.max(p) * 1.001,
+                            o.min(p) * 0.999,
+                            p,
+                            10.0
+                        ])
+                    })
+                    .collect();
+                let (lab, _app) = lab(&format!("noise-{wild}-{seed}"), rows);
+                let r = lab
+                    .run("luck_check", &json!({ "source": CROSS, "ranges": ranges(), "runs": 99, "fee_pct": 0, "slippage_pct": 0 }), "t")
+                    .unwrap();
+                alarms += u32::from(r["p_value"].as_f64().unwrap() <= 0.05);
+            }
+            println!("calm and wild phases: {wild}, false alarms: {alarms} of {MARKETS}");
+            assert!(alarms <= 9);
+        }
     }
 
     #[test]
