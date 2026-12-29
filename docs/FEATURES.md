@@ -55,6 +55,11 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   Openwick in the system tray when the window is closed, and notifications come from the operating system. Not done:
   strategy-signal alerts, background alerts on Android, alerts while the device is off (planned as a hosted
   service; the Alerts tab links to its waitlist), drawing alerts do not auto-pause when the drawing is deleted (they keep the last anchors).
+- **AI agents (desktop):** MCP server in the app's own executable (`openwick mcp`), 30 tools for the workspace, candles,
+  indicators, drawings, alerts, scripts and backtests with costs, out-of-sample, Monte Carlo, settings search and luck
+  check. Settings → AI agents: off (default), look only, look and change, setup text, activity list. See `MCP.md`. Not
+  done: hosted version for agents in the browser or on a phone, reports to share, Studio projects, themes and layouts
+  presets as tools.
 - **Data sources:** every symbol is `source:SYMBOL`. Binance spot (curated list, any pair can be typed), Bybit
   spot, Coinbase Exchange and Kraken spot (symbol lists fetched on demand, cached 12 h), each with REST history
   and WebSocket live updates (reconnect with backoff; Bybit/Kraken stream klines, Coinbase builds the live bar

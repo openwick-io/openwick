@@ -13,6 +13,9 @@ fn main() {
             "open_external",
             "background_set",
             "notify",
+            "agent_set",
+            "agent_reply",
+            "agent_command",
         ]),
     ))
     .expect("failed to run tauri-build");

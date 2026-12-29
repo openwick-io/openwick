@@ -15,6 +15,9 @@
     "allow-open-external",
     "allow-background-set",
     "allow-notify",
+    "allow-agent-set",
+    "allow-agent-reply",
+    "allow-agent-command",
     "deep-link:default",
     "core:app:allow-exit"
   ]

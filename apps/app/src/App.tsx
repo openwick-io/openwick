@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatValue,
@@ -14,6 +15,8 @@ import { AlertsPanel } from './components/AlertsPanel';
 import { isAlertableDrawing } from './alerts/evaluate';
 import { alertStore } from './alerts/store';
 import { useAlerts } from './alerts/useAlerts';
+import { agentStore } from './agent/store';
+import type { AgentHost } from './agent/tools';
 import { BottomPanel, SignalsLog } from './components/BottomPanel';
 import { PhoneShell } from './components/phone/PhoneShell';
 import { PhoneDrawingBar } from './components/phone/PhoneDrawingBar';
@@ -147,7 +150,7 @@ export function App() {
     | { kind: 'indicators' }
     | { kind: 'study'; id: string }
     | { kind: 'script'; id: string }
-    | { kind: 'settings'; market?: boolean }
+    | { kind: 'settings'; market?: boolean; agents?: boolean }
     | { kind: 'auth' }
     | { kind: 'text'; id: string; text: string }
     | { kind: 'alert'; alertId?: string; price?: number; drawingId?: string }
@@ -666,6 +669,51 @@ export function App() {
     },
     [openInEditor],
   );
+  // ---------------------------------------------------------------- AI agents (desktop app, Settings → AI agents)
+  const agentHost = useRef<AgentHost | null>(null);
+  agentHost.current = {
+    ws: () => wsRef.current,
+    cell: () => fcRef.current,
+    change: (fn) => flushSync(() => setWs(fn)),
+    patch: (patch) => flushSync(() => update(patch)),
+    pushHistory,
+    setDrawings: (list) => {
+      fcRef.current.chart?.setDrawings(list);
+      flushSync(() => fcRef.current.persistDrawings(list));
+    },
+    putScript: (spec) => flushSync(() => addScript(spec, { replace: true, quiet: true })),
+    draft: () => draftRef.current,
+    patchDraft,
+    demo: () => forceDemoRef.current,
+  };
+  useEffect(() => {
+    if (!agentStore.supported) return;
+    let detach: (() => void) | undefined;
+    let live = true;
+    agentStore.onConnect = (client) =>
+      toast({
+        title: `${client} is connected`,
+        body:
+          agentStore.get().mode === 'control'
+            ? 'It can see and change your charts, scripts and alerts.'
+            : 'It can see your charts, scripts and alerts.',
+        onClick: () => setDialog({ kind: 'settings', agents: true }),
+      });
+    void import('./agent/tools').then(({ TOOL_INFO, createRunner }) => {
+      if (!live) return;
+      // Every call sees the callbacks of the newest render.
+      const host = new Proxy({} as AgentHost, {
+        get: (_, key) => (agentHost.current as AgentHost)[key as keyof AgentHost],
+      });
+      detach = agentStore.attach(createRunner(host), TOOL_INFO);
+    });
+    return () => {
+      live = false;
+      detach?.();
+      agentStore.onConnect = null;
+    };
+  }, [toast]);
+
   const toggleStudy = useCallback(
     (id: string) => {
       if (id.startsWith('mk:')) {
@@ -1260,6 +1308,7 @@ export function App() {
           }}
           onOpenAuth={() => setDialog({ kind: 'auth' })}
           focusMarket={dialog.market === true}
+          focusAgents={dialog.agents === true}
           libraryUrl={libSetting}
           libraryUrlLocked={libraryUrlLocked}
           onLibraryUrl={(u) => {

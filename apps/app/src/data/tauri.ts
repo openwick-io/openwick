@@ -14,7 +14,12 @@ export class TauriProvider implements DataProvider {
   readonly id = 'tauri-binance';
   readonly label = 'Binance via Rust core';
 
-  async getKlines({ symbol, timeframe, limit = 500 }: KlinesRequest): Promise<KlinesResult> {
+  async getKlines({
+    symbol,
+    timeframe,
+    limit = 500,
+    before,
+  }: KlinesRequest): Promise<KlinesResult> {
     // Imported lazily so the plain web bundle never needs the Tauri runtime.
     const { invoke } = await import('@tauri-apps/api/core');
     try {
@@ -22,6 +27,7 @@ export class TauriProvider implements DataProvider {
         symbol,
         interval: timeframe,
         limit,
+        before,
       });
       return { candles, source: this.label, synthetic: false };
     } catch (e) {
