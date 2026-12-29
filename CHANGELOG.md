@@ -7,12 +7,34 @@ All notable changes to Openwick are documented here. The format follows
 
 ### Added
 
+- Charts of every exchange you trade on: Bitget, Bitunix (desktop app), and perpetual futures at Binance, Bitget, Bybit
+  and Kraken (desktop app), next to spot. `BTCUSDT.P` is the perpetual. The exchange is named on every symbol: search,
+  chart, watchlist, order ticket, positions and alerts.
+- The + of the watchlist opens the full symbol search and adds several symbols in one go.
+- The symbol search looks at all exchanges at once, best match first.
+- Paper trading: a Trade tab, an order ticket and your positions and orders on the chart, on real prices with invented
+  money. No account needed.
+  - Spot and perpetual futures: long and short, leverage up to 125x, isolated or cross margin, liquidation price.
+  - Market, limit, stop, stop limit and trailing stop orders, take profit and stop loss as prices or in percent, post
+    only, immediate or cancel, fill or kill. Open and close with one click for
+    long and one for short, the size by quantity, cost or nominal value, or with a slider.
+  - Grid: one amount as 2 to 100 limit orders across a price range, for example 1,000 USDT short from 50,000 to 60,000.
+    See the average entry, margin and liquidation price before you send it, and cancel it as one.
+  - On the chart: drag orders to another price, pull take profit and stop loss out of a position, close or cancel with
+    the ×. Profit and loss are live. Escape stops a drag.
+  - Close a part of a position, reverse it, or change the price and size of an order in the table.
+- Exchange accounts in the desktop app: Binance, Binance Futures, Bitget, Bitunix, Bybit, Kraken and Kraken Futures. The
+  same ticket, table and chart lines as paper trading, including grids. Keys are entered in the app and
+  stay in the keychain of your computer. Orders work with the demo accounts of Binance, Binance Futures, Bitget and
+  Bybit; real accounts are view only for now. Built from the official documentation. See
+  [docs/EXCHANGES.md](docs/EXCHANGES.md).
 - Build your own chart layout: split any chart to the right or below, drag the dividers to resize, drag a chart next to
   another one or onto it to swap, and close the ones you do not need. Up to 8 charts, saved with your layouts. Agents can
   add and close charts through `set_chart`.
 
 ### Fixed
 
+- The order ticket has a price at once when you open the Trade tab after the chart, not only after the next trade.
 - Two charts of the same market no longer overwrite each other's drawings.
 - "Sync time range": the other charts follow the one you move, also with the keyboard, and no longer jump when a chart
   is opened or loads another market.

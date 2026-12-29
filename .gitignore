@@ -45,3 +45,6 @@ apps/app/src-tauri/target/
 test-results/
 playwright-report/
 e2e/trader-scratch/
+
+# Built from crates/trade-wasm (scripts/ensure-trade-wasm.mjs)
+apps/app/src/trade/wasm/

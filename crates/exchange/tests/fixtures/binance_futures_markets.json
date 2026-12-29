@@ -1,0 +1,94 @@
+{
+ "symbols": [
+  {
+   "symbol": "BTCUSDT",
+   "status": "TRADING",
+   "baseAsset": "BTC",
+   "quoteAsset": "USDT",
+   "contractType": "PERPETUAL",
+   "filters": [
+    {
+     "minPrice": "556.80",
+     "tickSize": "0.10",
+     "maxPrice": "4529764",
+     "filterType": "PRICE_FILTER"
+    },
+    {
+     "maxQty": "1000",
+     "minQty": "0.001",
+     "filterType": "LOT_SIZE",
+     "stepSize": "0.001"
+    },
+    {
+     "minQty": "0.001",
+     "stepSize": "0.001",
+     "filterType": "MARKET_LOT_SIZE",
+     "maxQty": "120"
+    },
+    {
+     "filterType": "MAX_NUM_ORDERS",
+     "limit": 200
+    },
+    {
+     "filterType": "MIN_NOTIONAL",
+     "notional": "50"
+    },
+    {
+     "multiplierDown": "0.9700",
+     "filterType": "PERCENT_PRICE",
+     "multiplierUp": "1.0300",
+     "multiplierDecimal": "4"
+    },
+    {
+     "filterType": "POSITION_RISK_CONTROL",
+     "positionControlSide": "NONE"
+    }
+   ]
+  },
+  {
+   "symbol": "1000PEPEUSDT",
+   "status": "TRADING",
+   "baseAsset": "1000PEPE",
+   "quoteAsset": "USDT",
+   "contractType": "PERPETUAL",
+   "filters": [
+    {
+     "minPrice": "0.0000001",
+     "filterType": "PRICE_FILTER",
+     "maxPrice": "200",
+     "tickSize": "0.0000001"
+    },
+    {
+     "minQty": "1",
+     "stepSize": "1",
+     "filterType": "LOT_SIZE",
+     "maxQty": "800000000"
+    },
+    {
+     "maxQty": "100000000",
+     "filterType": "MARKET_LOT_SIZE",
+     "minQty": "1",
+     "stepSize": "1"
+    },
+    {
+     "filterType": "MAX_NUM_ORDERS",
+     "limit": 200
+    },
+    {
+     "filterType": "MIN_NOTIONAL",
+     "notional": "5"
+    },
+    {
+     "multiplierUp": "1.1500",
+     "filterType": "PERCENT_PRICE",
+     "multiplierDecimal": "4",
+     "multiplierDown": "0.8500"
+    },
+    {
+     "positionControlSide": "NONE",
+     "filterType": "POSITION_RISK_CONTROL"
+    }
+   ]
+  }
+ ]
+}

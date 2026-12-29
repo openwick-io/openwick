@@ -1,3 +1,4 @@
+import type { PlacedTrade } from './trade-lines';
 import type { Candle, ChartType, IndexRange, Marker, StudySpec, Tick } from './types';
 import type { LinearScale } from './math/scale';
 import type { YScale } from './math/price-scale';
@@ -84,6 +85,8 @@ export interface Scene {
   lastPriceLine: { y: number; color: string } | null;
   /** Host price lines (main pane), y in CSS px. */
   overlayLines?: { y: number; color: string }[];
+  /** Positions and orders with their labels, drawn above everything else in the main pane. */
+  trades?: PlacedTrade[];
   crosshair: { x: number; y: number | null; timeLabel: string; lines: boolean } | null;
   drawings: DrawingGeom[];
   /** Drawing being created / transient measure, drawn on top. */

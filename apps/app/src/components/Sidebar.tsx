@@ -9,12 +9,10 @@ import {
   type Drawing,
 } from '@openwick/chart';
 import {
-  SOURCES,
-  completeSymbolInput,
   createStreamingProvider,
   displaySymbol,
   normalizeSymbolId,
-  sourceOf,
+  sourceLabel,
   symbolParts,
   type Ticker,
 } from '../data';
@@ -24,12 +22,14 @@ import type { MarketState } from '../state/useMarketplace';
 import type { FeedItem, SignalEvent, SignalStreamStatus } from '../market';
 import type { ComputedStudy } from '../studies/build';
 import { ToolIcon } from './ToolIcon';
+import { SourceTag, SymbolSearch } from './DataSourceSearch';
 import { Icon, type IconName } from './icons';
 import { fmt } from './Legend';
 import { IconButton, Switch } from './ui';
 
 const TABS: { id: SidebarTab; icon: IconName; label: string }[] = [
   { id: 'watchlist', icon: 'watchlist', label: 'Watchlist' },
+  { id: 'order', icon: 'trade', label: 'Order' },
   { id: 'signals', icon: 'signal', label: 'Signals' },
   { id: 'objects', icon: 'layers', label: 'Object tree' },
   { id: 'data', icon: 'data', label: 'Data window' },
@@ -53,7 +53,7 @@ export function SidebarTabs(p: {
           onClick={() => p.onTab(p.tab === t.id ? null : t.id)}
           size={20}
           tipSide="left"
-          testId={t.id === 'alerts' ? 'alerts-tab' : undefined}
+          testId={t.id === 'alerts' ? 'alerts-tab' : t.id === 'order' ? 'order-tab' : undefined}
         >
           {t.id === 'alerts' && (p.alertBadge ?? 0) > 0 && (
             <span className="tab-badge" data-testid="alerts-badge">
@@ -96,14 +96,12 @@ export function Watchlist(p: {
   current: string;
   demo: boolean;
   onSelect(s: string): void;
-  onAdd(s: string): void;
-  onRemove(s: string): void;
+  /** Adds it, or removes it when it is on the list. */
+  onToggle(s: string): void;
 }) {
   const [ticks, setTicks] = useState<Record<string, Ticker>>({});
   const [flash, setFlash] = useState<Record<string, 'up' | 'down'>>({});
   const prev = useRef<Record<string, number>>({});
-  const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState('');
   const key = p.symbols.join(',');
 
   useEffect(() => {
@@ -141,45 +139,19 @@ export function Watchlist(p: {
     return () => clearTimeout(t);
   }, [flash]);
 
-  const add = () => {
-    // `SOL` completes with the quote of the chart's source; `bybit:ETHUSDT` picks the source.
-    const s = completeSymbolInput(draft, sourceOf(p.current));
-    if (s) p.onAdd(s);
-    setDraft('');
-    setAdding(false);
-  };
-
   return (
     <Panel
       title="Watchlist"
       actions={
-        <IconButton
-          icon="plus"
-          label="Add symbol"
-          onClick={() => setAdding((a) => !a)}
-          size={16}
-          tipSide="left"
+        <SymbolSearch
+          add
+          symbol={p.current}
+          onSelect={p.onSelect}
+          watchlist={p.symbols}
+          onToggleWatch={p.onToggle}
         />
       }
     >
-      {adding && (
-        <form
-          className="inline-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            add();
-          }}
-        >
-          <input
-            autoFocus
-            placeholder="Symbol, e.g. SOL"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={() => !draft && setAdding(false)}
-            aria-label="Add symbol"
-          />
-        </form>
-      )}
       <table className="wl">
         <thead>
           <tr>
@@ -204,11 +176,9 @@ export function Watchlist(p: {
                   <span className="coin-dot" style={{ background: `hsl(${hue(s)} 65% 55%)` }} />
                   {symbolParts(s).base}
                   {symbolParts(s).quote && <small>/{symbolParts(s).quote}</small>}
-                  {sourceOf(s) !== 'binance' && (
-                    <small className="source-tag" title={SOURCES[sourceOf(s)].label}>
-                      {SOURCES[sourceOf(s)].short}
-                    </small>
-                  )}
+                  <span className="wl-ex" data-testid="source-tag">
+                    {sourceLabel(s)}
+                  </span>
                 </td>
                 <td className="num">{t ? formatValue(t.last, pricePrecision(t.last)) : '—'}</td>
                 <td className={`num ${dir}`}>
@@ -221,7 +191,7 @@ export function Watchlist(p: {
                     aria-label={`Remove ${s}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      p.onRemove(s);
+                      p.onToggle(s);
                     }}
                   >
                     <Icon name="close" size={13} />
@@ -517,7 +487,10 @@ export function DataWindow(p: {
   return (
     <Panel title="Data window">
       <div className="dw-group">
-        <div className="dw-title">{displaySymbol(p.symbol)}</div>
+        <div className="dw-title">
+          {displaySymbol(p.symbol)}
+          <SourceTag id={p.symbol} />
+        </div>
         {c ? (
           <>
             {row('Date', formatCrosshairTime(c.time, p.interval))}

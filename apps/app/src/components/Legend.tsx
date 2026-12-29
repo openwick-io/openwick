@@ -112,23 +112,16 @@ export function Legend(p: {
         <div className="legend" style={{ top: main.top + 6, maxWidth: p.layout.plotWidth - 16 }}>
           <div className="legend-row head">
             <span className="legend-symbol">{displaySymbol(p.symbol)}</span>
-            {sourceOf(p.symbol) !== 'binance' && (
-              <span className="source-tag">{SOURCES[sourceOf(p.symbol)].short}</span>
-            )}
+            <span className="source-tag">{SOURCES[sourceOf(p.symbol)].short}</span>
             <span className="legend-dot">·</span>
             <span className="legend-meta">{p.tfLabel}</span>
-            <span className="legend-dot">·</span>
-            {p.synthetic ? (
+            {p.synthetic && (
               <span
                 className="badge warn"
                 data-tip="Demo data"
                 data-tip-desc="Synthetic prices for offline use. Not real market data."
               >
                 Demo data
-              </span>
-            ) : (
-              <span className="legend-meta">
-                {p.source.startsWith('Binance') ? 'Binance' : p.source}
               </span>
             )}
             {c && (

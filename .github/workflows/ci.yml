@@ -52,8 +52,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy -p openwick-core -p openwick-mcp --all-targets -- -D warnings
-      - run: cargo test -p openwick-core -p openwick-mcp
+      - run: cargo clippy -p openwick-core -p openwick-mcp -p openwick-trade -p openwick-exchange --all-targets -- -D warnings
+      - run: cargo test -p openwick-core -p openwick-mcp -p openwick-trade -p openwick-exchange
 
   tauri-check:
     name: Tauri shell (clippy)

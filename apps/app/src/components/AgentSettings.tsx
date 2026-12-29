@@ -58,7 +58,7 @@ export function AgentSettings() {
     <div className="agent" data-testid="agent-settings">
       <p className="muted">
         Let AI agents such as Claude Code, Codex or Cursor work with your charts. They connect to
-        this app on your computer. There is no trading: agents can never place an order here.
+        this app on your computer. Agents can never place an order.
       </p>
       <div className="seg" role="radiogroup" aria-label="What AI agents can do">
         {MODES.map((m) => (

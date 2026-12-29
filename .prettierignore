@@ -8,3 +8,5 @@ Cargo.lock
 vendor
 openwick-engine
 apps/app/src/generated
+apps/app/src/trade/wasm
+crates/exchange/tests/fixtures/

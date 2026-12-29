@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-exchange-questions"
+description = "Enables the exchange_questions command without any pre-configured scope."
+commands.allow = ["exchange_questions"]
+
+[[permission]]
+identifier = "deny-exchange-questions"
+description = "Denies the exchange_questions command without any pre-configured scope."
+commands.deny = ["exchange_questions"]

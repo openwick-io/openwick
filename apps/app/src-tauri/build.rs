@@ -4,6 +4,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "fetch_klines",
+            "public_get",
             "run_script",
             "auth_loopback_start",
             "auth_loopback_wait",
@@ -16,6 +17,20 @@ fn main() {
             "agent_set",
             "agent_reply",
             "agent_command",
+            "exchange_overview",
+            "exchange_connect",
+            "exchange_save",
+            "exchange_remove",
+            "exchange_rights",
+            "exchange_snapshot",
+            "exchange_markets",
+            "exchange_history",
+            "exchange_questions",
+            "exchange_run",
+            "exchange_dismiss",
+            "trusted_state",
+            "trusted_answer",
+            "trusted_close",
         ]),
     ))
     .expect("failed to run tauri-build");

@@ -38,7 +38,14 @@ import { useDrawingPrefs } from './state/drawingPrefs';
 import { LayoutMenu } from './components/Layouts';
 import { ChartTools, LayoutGrid, canSplit } from './components/LayoutGrid';
 import { ReplayBar, ReplayButton } from './components/Replay';
-import { DataWindow, ObjectTree, SidebarTabs, SignalsPanel, Watchlist } from './components/Sidebar';
+import {
+  DataWindow,
+  ObjectTree,
+  Panel,
+  SidebarTabs,
+  SignalsPanel,
+  Watchlist,
+} from './components/Sidebar';
 import { Toasts, useToasts } from './components/Toasts';
 import { TooltipLayer } from './components/Tooltip';
 import { TopBar } from './components/TopBar';
@@ -49,7 +56,9 @@ import {
   coerceTimeframe,
   createFallbackProvider,
   createPrimaryProvider,
+  SOURCES,
   displaySymbol,
+  sourceOf,
   normalizeSymbolId,
   timeframesFor,
 } from './data';
@@ -93,6 +102,10 @@ import {
 } from './state/layouts';
 import { MAX_CELLS, sameTree } from './state/layoutTree';
 import { timeSync } from './state/timeSync';
+import { ExchangeDialog } from './components/trade/ExchangeDialog';
+import { OrderTicket } from './components/trade/OrderTicket';
+import { TradePanel } from './components/trade/TradePanel';
+import { useTrading } from './trade/useTrading';
 import { History } from './state/history';
 import { useCells, type Cell, type UseCellOpts } from './state/useCell';
 import { useMarketplace } from './state/useMarketplace';
@@ -272,7 +285,21 @@ export function App() {
     panelOpen: ws.sidebarTab === 'alerts',
     onOpenPanel: () => update({ sidebarTab: 'alerts' }),
   });
-  tickRef.current = alerts.chartTick;
+  const [tradeSeen, setTradeSeen] = useState(false);
+  const chartColors = getTheme(ws.theme).chart;
+  const trading = useTrading({
+    demo: forceDemo,
+    symbol: ws.symbol,
+    cells,
+    configs: ws.cells,
+    colors: { up: chartColors.up, down: chartColors.down },
+    active: tradeSeen || ws.sidebarTab === 'order' || (ws.bottomOpen && ws.bottomTab === 'trade'),
+    toast,
+  });
+  tickRef.current = (symbol, tf, c, closed, candles) => {
+    alerts.chartTick(symbol, tf, c, closed, candles);
+    trading.chartTick(symbol, c.close);
+  };
 
   // re-applied when the active theme is updated or removed, not only when another is chosen
   const themeRevision = useThemeRevision();
@@ -500,7 +527,10 @@ export function App() {
     const sub = c
       ? `O ${formatValue(c.open, prec)}  H ${formatValue(c.high, prec)}  L ${formatValue(c.low, prec)}  C ${formatValue(c.close, prec)}`
       : '';
-    const canvas = chart.screenshot(`${displaySymbol(ws.symbol)} · ${TF_LABEL[ws.timeframe]}`, sub);
+    const canvas = chart.screenshot(
+      `${displaySymbol(ws.symbol)} · ${SOURCES[sourceOf(ws.symbol)].short} · ${TF_LABEL[ws.timeframe]}`,
+      sub,
+    );
     canvas?.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
@@ -854,8 +884,7 @@ export function App() {
             current={ws.symbol}
             demo={forceDemo}
             onSelect={setSymbol}
-            onAdd={(s) => !ws.watchlist.includes(s) && update({ watchlist: [...ws.watchlist, s] })}
-            onRemove={(s) => update({ watchlist: ws.watchlist.filter((x) => x !== s) })}
+            onToggle={toggleWatch}
           />
         );
       case 'signals':
@@ -875,6 +904,12 @@ export function App() {
             onRetry={market.retry}
             onSymbol={setSymbol}
           />
+        );
+      case 'order':
+        return (
+          <Panel title="Order">
+            <OrderTicket t={trading} symbol={ws.symbol} onSymbol={setSymbol} />
+          </Panel>
         );
       case 'objects':
         return (
@@ -923,6 +958,7 @@ export function App() {
         return null;
     }
   };
+  const tradePanel = <TradePanel t={trading} onSymbol={setSymbol} />;
   const sidebar = phone ? null : panelView(ws.sidebarTab);
 
   const DrawingBar = phone ? PhoneDrawingBar : DrawingSettings;
@@ -1104,13 +1140,25 @@ export function App() {
               onSymbol={setSymbol}
             />
           }
+          tradeView={
+            <>
+              <OrderTicket t={trading} symbol={ws.symbol} onSymbol={setSymbol} />
+              {trading.state.status === 'ready' && tradePanel}
+            </>
+          }
           strategyView={strategyView}
           editorView={editorView}
           objectsView={panelView('objects')}
           dataView={panelView('data')}
           alertBadge={alerts.unseen}
           signalBadge={unseen}
-          onSeen={(what) => (what === 'alerts' ? alerts.clearUnseen() : setUnseen(0))}
+          onSeen={(what) =>
+            what === 'alerts'
+              ? alerts.clearUnseen()
+              : what === 'trade'
+                ? setTradeSeen(true)
+                : setUnseen(0)
+          }
           scaleMode={ws.scaleMode}
           autoScale={autoScale}
           onScaleMode={(scaleMode) => update({ scaleMode })}
@@ -1188,13 +1236,17 @@ export function App() {
                 open={ws.bottomOpen}
                 tab={ws.bottomTab}
                 strategyCount={strategyEntries.length}
+                tradeView={tradePanel}
                 strategyView={strategyView}
                 editorView={editorView}
                 signals={market.recent}
                 connected={market.state.status === 'ready'}
                 scaleMode={ws.scaleMode}
                 autoScale={autoScale}
-                onTab={(bottomTab) => update({ bottomTab })}
+                onTab={(bottomTab) =>
+                  // The ticket belongs to the Trade tab.
+                  update(bottomTab === 'trade' ? { bottomTab, sidebarTab: 'order' } : { bottomTab })
+                }
                 onToggle={() => update({ bottomOpen: !ws.bottomOpen })}
                 onScaleMode={(scaleMode) => update({ scaleMode })}
                 onAuto={() => chart?.setAutoScale(true)}
@@ -1368,6 +1420,7 @@ export function App() {
           />
         </Suspense>
       )}
+      <ExchangeDialog x={trading.exchange} symbol={ws.symbol} />
       <Toasts toasts={toasts} onDismiss={dismiss} />
       <TooltipLayer />
     </div>

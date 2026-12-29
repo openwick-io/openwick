@@ -942,7 +942,7 @@ table {
   text-align: left;
 }
 .wl td {
-  padding: 8px 12px;
+  padding: 6px 12px;
   text-align: right;
   white-space: nowrap;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
@@ -957,6 +957,13 @@ table {
   color: var(--faint);
   font-weight: 400;
   margin-left: 1px;
+}
+.wl-ex {
+  display: block;
+  margin: 1px 0 0 16px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
 }
 .wl tr {
   cursor: pointer;
@@ -2085,7 +2092,7 @@ code {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 320px;
+  width: 284px;
 }
 .toast {
   display: flex;
@@ -2139,9 +2146,34 @@ code {
 }
 
 /* ---------------------------------------------------------------- responsive */
+/* The exchange next to the symbol needs room: words on wide screens, icons with tooltips below. */
+@media (max-width: 1520px) {
+  .topbar .tb-extra .text-btn span {
+    /* still read out by screen readers */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@media (max-width: 1400px) {
+  .topbar .text-btn span {
+    /* still read out by screen readers */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 @media (max-width: 1100px) {
-  .account-name,
-  .text-btn span {
+  .tf-btn:not(.active) {
+    display: none;
+  }
+  .account-name {
     display: none;
   }
   .sidebar {

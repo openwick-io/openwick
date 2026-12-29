@@ -239,6 +239,12 @@ const PATHS = {
       <path d="M12 4.5v15M3.5 12H12" />
     </>
   ),
+  trade: (
+    <>
+      <path d="M8 4v16M8 4L4.5 7.5M8 4l3.5 3.5" />
+      <path d="M16 20V4M16 20l-3.5-3.5M16 20l3.5-3.5" />
+    </>
+  ),
   splitRight: (
     <>
       <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />

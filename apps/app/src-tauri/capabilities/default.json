@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "allow-fetch-klines",
+    "allow-public-get",
     "allow-run-script",
     "allow-auth-loopback-start",
     "allow-auth-loopback-wait",

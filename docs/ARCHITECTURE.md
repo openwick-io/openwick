@@ -13,6 +13,9 @@ packages/chart        TypeScript chart engine (no React, no app code)
 apps/app              React 19 + Vite UI; thin wrapper around the chart
 apps/app/src-tauri    Tauri 2 shell crate (commands, config, capabilities)
 crates/core           Rust: Candle/Interval types, Binance klines client, CoreError
+crates/trade          Rust: order rules, sizes and the paper account (no network, no files, exact decimals)
+crates/exchange         Rust: exchange accounts, one adapter per exchange (docs/EXCHANGES.md)
+crates/trade-wasm     The same as WebAssembly for the app, built by scripts/ensure-trade-wasm.mjs
 crates/mcp            Rust: MCP server for AI agents (`openwick mcp`), its connection to the app, backtest tools
 openwick-engine/       Script engine (git submodule): Starlark language, sandbox, backtester, wasm bindings (own Cargo workspace)
 e2e/                  Playwright tests and helpers for the agent loop (docs/agents)
@@ -69,6 +72,8 @@ in. Data access goes through the `DataProvider` interface (`getKlines`):
 | `BinanceRestProvider` | web build            | public REST from the browser            |
 | `TauriProvider`       | inside Tauri         | `invoke('fetch_klines')` into Rust core |
 | `DemoProvider`        | fallback / `?demo=1` | deterministic synthetic data            |
+| `BitgetProvider`      | `bitget:` symbols    | public REST, 90 days/request, parallel  |
+| `BitunixProvider`     | `bitunix:` symbols   | through Rust (`public_get`), app only   |
 | `BybitProvider`       | `bybit:` symbols     | public REST, 1000 bars/request, paged   |
 | `CoinbaseProvider`    | `coinbase:` symbols  | public REST, 300 bars/request, paged    |
 | `KrakenProvider`      | `kraken:` symbols    | public REST, newest 720 bars only       |
@@ -77,7 +82,8 @@ in. Data access goes through the `DataProvider` interface (`getKlines`):
 Every symbol is an id `source:SYMBOL` (`data/sources.ts`; a bare `BTCUSDT` is a legacy Binance symbol and is
 migrated when a workspace loads). `createPrimaryProvider()` / `createStreamingProvider()` (`data/registry.ts`)
 are routers: they read the prefix and hand the raw symbol to that source's provider and WebSocket stream, so
-the chart code never branches on the source. Each source declares the timeframes it can serve (`SOURCES` in
+the chart code never branches on the source. `.P` at the end of the symbol selects the perpetual futures; the router
+removes it and picks the provider made with `perp: true`. Each source declares the timeframes it can serve (`SOURCES` in
 `sources.ts`); the picker greys out the rest. HTTP goes through `data/http.ts` (per-host spacing, retry on
 429/5xx with `Retry-After`), sockets through `data/socket.ts` (backoff, stale watchdog, keep-alive pings).
 Coinbase's public feed has no candle channel, so its live bar is built from the ticker (`CandleBuilder`).
@@ -166,6 +172,19 @@ mounted underneath so markers survive closing it). No network, no account.
 - No publishing in the app, on purpose: listings are created and updated on openwick.io only (creator hub, with
   two-step verification). The app has no write calls to the marketplace; the Studio and My scripts only show a
   "Publish on openwick.io" link (`/creator/listings/new`). The app never asks for the `publish` scope.
+
+## Trading
+
+`crates/trade` decides everything about a paper order: `apply(account, command) -> outcome`. It has no clock, network or
+storage. `apps/app/src/trade/paper.ts` loads it as WebAssembly on every platform, saves the account in `localStorage`
+under a lock shared by all tabs, and `useTrading.ts` feeds it prices. Amounts are decimal strings in TypeScript; floats
+are only for display. AI agents get no trading state, and chart screenshots leave the lines out.
+
+Positions and orders are `TradeLine`s (`packages/chart/src/trade-lines.ts`): a price and chips. The chart places the
+labels, finds what is under the pointer and asks the app through `TradeHandlers` what to draw while a line is dragged;
+the app changes the order only when it is let go. `trade/lines.ts` makes the lines, `trade/draft.ts` those of an order
+that is not sent yet. The engine tells with every answer between which prices nothing can happen (`quiet`), so most
+prices never reach it.
 
 ## crates/core
 

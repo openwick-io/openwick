@@ -4,13 +4,20 @@ import { useBackClose } from './phone/Sheet';
 import { isAndroidApp } from '../lib/androidBack';
 
 /** Call `onClose` on a pointerdown outside `ref` or on Escape while `active`. */
-export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => void, active = true) {
+export function useDismiss(
+  ref: RefObject<HTMLElement | null>,
+  onClose: () => void,
+  active = true,
+  /** A second element that counts as inside, for a popover rendered elsewhere. */
+  also?: RefObject<HTMLElement | null>,
+) {
   const cb = useRef(onClose);
   cb.current = onClose;
   useEffect(() => {
     if (!active) return;
     const down = (e: PointerEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) cb.current();
+      const t = e.target as Node;
+      if (ref.current && !ref.current.contains(t) && !also?.current?.contains(t)) cb.current();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') cb.current();
@@ -21,7 +28,7 @@ export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => vo
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('keydown', key);
     };
-  }, [ref, active]);
+  }, [ref, active, also]);
 }
 
 export function IconButton({
@@ -81,6 +88,7 @@ export function Modal({
   footer,
   testId,
   backClose = true,
+  outside = true,
 }: {
   title: ReactNode;
   onClose: () => void;
@@ -90,9 +98,12 @@ export function Modal({
   testId?: string;
   /** On a phone and in the Android app the back button closes the dialog, like a sheet. */
   backClose?: boolean;
+  /** A click next to the dialog closes it. Not where something typed would be lost. */
+  outside?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useDismiss(ref, onClose);
+  const backdrop = useRef<HTMLDivElement>(null);
+  useDismiss(outside ? ref : backdrop, onClose);
   const [onPhone] = useState(
     () =>
       isAndroidApp() ||
@@ -100,11 +111,12 @@ export function Modal({
   );
   useBackClose(backClose && onPhone, onClose);
   useEffect(() => {
-    const el = ref.current?.querySelector<HTMLElement>('input, select, button:not(.modal-close)');
+    const find = (s: string) => ref.current?.querySelector<HTMLElement>(s);
+    const el = find('[data-autofocus]') ?? find('input, select, button:not(.modal-close)');
     el?.focus();
   }, []);
   return (
-    <div className="modal-backdrop">
+    <div className="modal-backdrop" ref={backdrop}>
       <div
         ref={ref}
         className="modal"

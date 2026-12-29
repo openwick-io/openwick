@@ -267,4 +267,14 @@ test.describe('phone layout', () => {
     await page.getByTestId('toast-chart-closed').tap();
     await expect(page.locator('[data-testid^="cell-"]')).toHaveCount(2);
   });
+
+  test('trade on paper from the menu', async ({ page }) => {
+    await openPhone(page);
+    await page.getByTestId('ph-tab-menu').tap();
+    await page.getByTestId('ph-menu-trade').tap();
+    await page.getByTestId('paper-start-ticket').tap();
+    await page.getByTestId('ticket-pct-25').tap();
+    await page.getByTestId('ticket-long').tap();
+    await expect(page.getByTestId('position-binance:BTCUSDT')).toBeVisible();
+  });
 });

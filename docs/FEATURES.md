@@ -60,15 +60,16 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   check. Settings → AI agents: off (default), look only, look and change, setup text, activity list. See `MCP.md`. Not
   done: hosted version for agents in the browser or on a phone, reports to share, themes and layouts
   presets as tools.
-- **Data sources:** every symbol is `source:SYMBOL`. Binance spot (curated list, any pair can be typed), Bybit
-  spot, Coinbase Exchange and Kraken spot (symbol lists fetched on demand, cached 12 h), each with REST history
-  and WebSocket live updates (reconnect with backoff; Bybit/Kraken stream klines, Coinbase builds the live bar
-  from its ticker). Timeframes a source lacks are greyed out with a tooltip (Bybit: no 1s/8h/3d; Coinbase: only
-  1m 5m 15m 1h 6h 1d; Kraken: 1m 5m 15m 30m 1h 4h 1d 1w) and switching to such a source moves to the closest
-  supported one. Kraken only serves its newest 720 bars (API limit). The symbol search has source chips and
-  the watchlist can mix sources. Old workspaces (plain `BTCUSDT`) migrate silently and keep their drawings.
-  Verified against the public docs and live endpoints for CORS; tests use fixtures only. Not done: OKX, futures,
-  authenticated feeds.
+- **Data sources:** every symbol is `source:SYMBOL`, and `.P` at the end is the perpetual future (as on TradingView):
+  `bitget:BTCUSDT` and `bitget:BTCUSDT.P` are two charts with two prices. Binance, Bitget, Bybit and Kraken with spot and
+  perpetuals, Coinbase with spot, Bitunix with perpetuals. All public data, no account or API key. REST history and
+  live updates by WebSocket (Coinbase builds the live bar from its ticker, Bitget bars of 6 h and more from its price
+  and a refresh every 10 s). Bar sizes an exchange lacks are greyed out; switching moves to the closest one. Kraken
+  spot only serves its newest 720 bars. Bitget days and weeks start at midnight UTC, not at 16:00 as in its own app.
+  Bitunix and Kraken perpetuals do not let web pages read them: they work in the installed app, which asks through
+  Rust (`crates/core/src/public.rs`, fixed addresses only). The search asks every exchange once something is typed and
+  names the exchange on each row; so do the chart, watchlist, order ticket, positions and alerts. The + of the
+  watchlist opens the same search. Symbol lists are cached for 12 hours. Not done: OKX.
 - **Imported data (CSV / JSON):** file picker or drag and drop into the symbol search under "Imported". Auto-detects
   delimiter, header, decimal mark (comma or dot), epoch seconds / ms / us / ns, ISO and dd.mm.yyyy dates, with
   a time-zone choice for dates that carry none; maps Time/Open/High/Low/Close/Volume columns (volume optional);
@@ -79,6 +80,23 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   in the top bar exports the visible range of any chart. Not done: Excel files, live updates for imported
   data, editing a dataset after import, datasets are not exported with a workspace backup.
 - **Local-first:** workspace and drawings stored in the browser / desktop app only.
+
+## Trading
+
+- **Paper trading** (Trade tab, order ticket, lines on the chart). Runs in the app; the rules are in `crates/trade`.
+  Orders are filled only while Openwick is open, and nothing is sent anywhere.
+  - Spot, and perpetual futures on `.P` markets: one position per market, isolated or cross margin, leverage 1 to 125.
+  - Market, limit, stop, stop limit, trailing stop; GTC, IOC, FOK, post only; take profit and stop loss. Open and close are
+    separate, and long and short are one click each, with cost, maximum and liquidation price below.
+  - The size by quantity, by cost (margin) or by nominal value, or with a slider as a part of what is available.
+  - **Grid:** a price range, 2 to 100 orders and a total in coins, value or margin. Same size everywhere, or larger at
+    the top or bottom of the range.
+  - On the chart: drag orders and the prices of an order that is not sent yet, pull TP and SL out of a position, × to
+    close or cancel, live profit and loss.
+  - Fees 0.02 % / 0.05 % (futures) and 0.1 % (spot), slippage 0.02 % on market orders, maintenance margin 0.5 %.
+    **Funding is not included**, and a waiting limit order fills when the price trades through it.
+- **Exchange accounts** (desktop app): see [EXCHANGES.md](EXCHANGES.md). Demo accounts can trade, real accounts are view only
+  for now. Only the user places orders: never a script, an alert or an AI agent.
 
 ## Planned next (in priority order)
 
@@ -97,5 +115,5 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
 
 ## Not in scope
 
-Accounts, subscriptions, telemetry, ads, broker/trading connections, social features, anything that sends
+Accounts, subscriptions, telemetry, ads, custody of money, automatic trading, orders by scripts or AI agents, social features, anything that sends
 the user's data or scripts to a server by default.

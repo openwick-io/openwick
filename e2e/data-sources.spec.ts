@@ -182,9 +182,9 @@ test.describe('exchanges (faked)', () => {
             retMsg: 'OK',
             result: {
               list: [
-                { symbol: 'ETHUSDT', baseCoin: 'ETH', quoteCoin: 'USDT', status: 'Trading' },
-                { symbol: 'BTCUSDT', baseCoin: 'BTC', quoteCoin: 'USDT', status: 'Trading' },
-              ],
+                { symbol: 'ETHUSDT', baseCoin: 'ETH', quoteCoin: 'USDT' },
+                { symbol: 'BTCUSDT', baseCoin: 'BTC', quoteCoin: 'USDT' },
+              ].map((s) => ({ ...s, status: 'Trading', contractType: 'LinearPerpetual' })),
             },
           }),
         });
@@ -309,6 +309,44 @@ test.describe('exchanges (faked)', () => {
     await expect(page.getByTestId('tf-menu-item-1h')).not.toHaveAttribute('aria-disabled', 'true');
     await page.getByTestId('tf-menu-item-3d').click({ force: true });
     await expect(page.getByTestId('tf-6h')).toHaveAttribute('aria-pressed', 'true'); // click ignored
+  });
+
+  test('spot and perpetual of one exchange are two charts', async ({ page }) => {
+    const fake = await fakeExchanges(page);
+    await page.goto('/?symbol=bybit:ETHUSDT&tf=1h');
+    await expect(page.locator('.live-pill')).toContainText('Live');
+    await openSearch(page);
+    await page.getByTestId('source-chip-bybit').click();
+    await page.getByTestId('symbol-row-bybit:ETHUSDT.P').click();
+    await expect(page.locator('.legend-symbol')).toHaveText('ETHUSDT.P');
+    await expect(page.locator('.legend .source-tag')).toHaveText('Bybit');
+    await expect
+      .poll(() => fake.wsUrls.some((u) => u === 'wss://stream.bybit.com/v5/public/linear'))
+      .toBe(true);
+    const klines = fake.seen.filter((s) => s.includes('/v5/market/kline'));
+    expect(klines[0]).toContain('category=spot&symbol=ETHUSDT&');
+    expect(klines.at(-1)).toContain('category=linear&symbol=ETHUSDT&');
+  });
+
+  test('the + of the watchlist opens the search, adds several and leaves the chart alone', async ({
+    page,
+  }) => {
+    await fakeExchanges(page);
+    await page.route(/api\.(binance|bitget|kraken)\.com/, (r) => r.abort());
+    await page.goto('/?demo=1&symbol=BTCUSDT&tf=1h');
+    await page.getByTestId('watch-add').click();
+    await page.getByLabel('Search symbol').fill('eth');
+    // every exchange is searched, the one that is asked for is only a word away
+    await page.getByTestId('symbol-row-bybit:ETHUSDT.P').click();
+    await page.getByTestId('symbol-row-bybit:ETHUSDT').click();
+    await expect(page.getByTestId('watch-row-bybit:ETHUSDT.P')).toContainText('Bybit Perp');
+    await expect(page.getByTestId('watch-row-bybit:ETHUSDT')).toBeVisible();
+    await expect(page.locator('.legend-symbol')).toHaveText('BTCUSDT');
+    // a second click takes it off again
+    await page.getByTestId('symbol-row-bybit:ETHUSDT').click();
+    await expect(page.getByTestId('watch-row-bybit:ETHUSDT')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByLabel('Search symbol')).toHaveCount(0);
   });
 
   test('watchlist supports mixed sources', async ({ page }) => {

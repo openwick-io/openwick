@@ -5,6 +5,7 @@ import {
   finiteCandle,
   type ExchangeOptions,
   isObj,
+  sourceSymbol,
   toNum,
   type SourceSymbol,
   type TfMap,
@@ -20,7 +21,8 @@ import {
 } from './types';
 
 const REST = 'https://api.bybit.com';
-const WS = 'wss://stream.bybit.com/v5/public/spot';
+const WS = 'wss://stream.bybit.com/v5/public';
+const category = (perp?: boolean) => (perp ? 'linear' : 'spot');
 /** Bybit v5 returns at most 1000 klines per request. */
 const PAGE = 1000;
 
@@ -69,23 +71,17 @@ export function parseBybitKlines(raw: unknown): Candle[] {
   return sortDedupe(out);
 }
 
-/** `/v5/market/instruments-info?category=spot`. */
-export function parseBybitSymbols(raw: unknown): SourceSymbol[] {
+/** `/v5/market/instruments-info`. */
+export function parseBybitSymbols(raw: unknown, perp = false): SourceSymbol[] {
   const res = checkEnvelope(raw);
   if (!Array.isArray(res.list)) throw new DataError('Unexpected response from Bybit');
   const out: SourceSymbol[] = [];
   for (const it of res.list) {
     if (!isObj(it) || typeof it.symbol !== 'string' || it.status !== 'Trading') continue;
+    if (perp && it.contractType !== 'LinearPerpetual') continue;
     const base = String(it.baseCoin ?? '');
     const quote = String(it.quoteCoin ?? '');
-    out.push({
-      id: `bybit:${it.symbol}`,
-      source: 'bybit',
-      symbol: it.symbol,
-      base,
-      quote,
-      name: `${base}/${quote}`,
-    });
+    out.push(sourceSymbol('bybit', it.symbol, base, quote, perp));
   }
   return out;
 }
@@ -110,7 +106,7 @@ export class BybitProvider implements DataProvider {
     while (all.length < limit) {
       const n = Math.min(PAGE, limit - all.length);
       const url =
-        `${REST}/v5/market/kline?category=spot&symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=${n}` +
+        `${REST}/v5/market/kline?category=${category(this.o.perp)}&symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=${n}` +
         (end !== undefined ? `&end=${end}` : '');
       const page = parseBybitKlines(
         await fetchJson(url, {
@@ -182,12 +178,18 @@ export class BybitStream implements StreamingProvider {
   }
 
   private open(args: string[], onMessage: (d: unknown) => void, status: (s: StreamStatus) => void) {
-    return new ReconnectingSocket(this.o.url ?? WS, this.Impl, onMessage, status, {
-      // Bybit spot allows at most 10 topics per subscribe request.
-      onOpen: (send) => chunk(args, 10).forEach((a) => send({ op: 'subscribe', args: a })),
-      pingMs: 20_000,
-      ping: { op: 'ping' },
-    });
+    return new ReconnectingSocket(
+      this.o.url ?? `${WS}/${category(this.o.perp)}`,
+      this.Impl,
+      onMessage,
+      status,
+      {
+        // Bybit spot allows at most 10 topics per subscribe request.
+        onOpen: (send) => chunk(args, 10).forEach((a) => send({ op: 'subscribe', args: a })),
+        pingMs: 20_000,
+        ping: { op: 'ping' },
+      },
+    );
   }
 
   subscribeKlines(symbol: string, tf: Timeframe, h: KlineHandlers): () => void {
@@ -217,9 +219,17 @@ export class BybitStream implements StreamingProvider {
       /^[A-Z0-9]{2,20}$/.test(s),
     );
     if (uniq.length === 0) return () => {};
+    // Futures send the whole ticker once and then only the fields that changed.
+    const seen = new Map<string, Record<string, unknown>>();
     const sock = this.open(
       uniq.map((s) => `tickers.${s}`),
-      (data) => {
+      (raw) => {
+        let data = raw;
+        if (this.o.perp && isObj(raw) && typeof raw.topic === 'string' && isObj(raw.data)) {
+          const all = { ...(raw.type === 'delta' ? seen.get(raw.topic) : null), ...raw.data };
+          seen.set(raw.topic, all);
+          data = { ...raw, data: all };
+        }
         const t = parseBybitTicker(data);
         if (t) onTick(t);
       },
@@ -232,12 +242,14 @@ export class BybitStream implements StreamingProvider {
 export async function fetchBybitSymbols(
   o: ExchangeOptions & { signal?: AbortSignal } = {},
 ): Promise<SourceSymbol[]> {
+  const url = `${REST}/v5/market/instruments-info?category=${category(o.perp)}${o.perp ? '&limit=1000' : ''}`;
   return parseBybitSymbols(
-    await fetchJson(`${REST}/v5/market/instruments-info?category=spot`, {
+    await fetchJson(url, {
       label: 'Bybit',
       signal: o.signal,
       fetchImpl: o.fetchImpl,
       sleepImpl: o.sleepImpl,
     }),
+    o.perp,
   );
 }

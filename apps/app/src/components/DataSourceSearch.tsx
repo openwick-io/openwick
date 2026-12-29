@@ -1,19 +1,31 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react';
 import {
   SOURCES,
-  SOURCE_IDS,
+  availableSources,
   completeSymbolInput,
+  curatedBinanceSymbols,
   deleteCsv,
   displaySymbol,
   importedSymbols,
   isSourceId,
   listSourceSymbols,
   parseSymbolId,
+  sourceLabel,
   sourceOf,
+  symbolParts,
   subscribeCsv,
   type SourceId,
   type SourceSymbol,
 } from '../data';
+import { createPortal } from 'react-dom';
 import { CsvImportDialog } from './CsvImportDialog';
 import { Icon } from './icons';
 import { useDismiss } from './ui';
@@ -27,14 +39,24 @@ type ListState =
 
 const MAX_ROWS = 200;
 
-/** Small badge naming the source of a symbol id (`Bybit`, `Imported`, ...). */
-export function SourceTag({ id }: { id: string }) {
+/** Small badge naming the source of a symbol id (`Bybit`, `Imported`, ...). `perp` where the name itself has no `.P`. */
+export function SourceTag({ id, perp }: { id: string; perp?: boolean }) {
   const s = sourceOf(id);
   return (
     <span className={`source-tag source-tag-${s}`} data-testid="source-tag">
-      {SOURCES[s].short}
+      {perp ? sourceLabel(id) : SOURCES[s].short}
     </span>
   );
+}
+
+const QUOTE_RANK = ['USDT', 'USD', 'USDC', 'EUR'];
+
+/** Best first: `BTC` lists every BTC/USDT before BTCDOM, whatever the exchange. */
+function rank(it: SourceSymbol, query: string): number {
+  const exact = it.base.toUpperCase() === query || it.symbol.toUpperCase() === query;
+  const starts = it.symbol.toUpperCase().startsWith(query);
+  const quote = QUOTE_RANK.indexOf(it.quote);
+  return (exact ? 0 : starts ? 100 : 200) + (quote < 0 ? QUOTE_RANK.length : quote);
 }
 
 /**
@@ -46,11 +68,14 @@ export function SymbolSearch({
   onSelect,
   watchlist = [],
   onToggleWatch,
+  add = false,
 }: {
   symbol: string;
   onSelect: (id: string) => void;
   watchlist?: string[];
   onToggleWatch?: (id: string) => void;
+  /** The + of the watchlist: a click adds or removes, the search stays open and the chart stays as it is. */
+  add?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -62,8 +87,10 @@ export function SymbolSearch({
   const [, setCsvTick] = useState(0);
   const [retryKey, setRetryKey] = useState(0);
   const [dragOver, setDragOver] = useState(false);
+  const [at, setAt] = useState<CSSProperties>();
   const ref = useRef<HTMLDivElement>(null);
-  useDismiss(ref, () => setOpen(false), open);
+  const pop = useRef<HTMLDivElement>(null);
+  useDismiss(ref, () => setOpen(false), open, pop);
 
   useEffect(() => subscribeCsv(() => setCsvTick((t) => t + 1)), []);
 
@@ -76,10 +103,11 @@ export function SymbolSearch({
   }, [q]);
   const active: Filter = forced ?? filter;
 
-  // Load the lists that are needed: binance + imported are instant, others on demand.
+  // Every exchange is asked as soon as something is typed, before that only the one that is picked.
+  const typed = text !== '';
   useEffect(() => {
     if (!open) return;
-    const want: SourceId[] = (active === 'all' ? (['binance'] as SourceId[]) : [active]).filter(
+    const want = (active === 'all' ? (typed ? availableSources() : []) : [active]).filter(
       (s) => s !== 'csv',
     );
     const ctrl = new AbortController();
@@ -97,26 +125,23 @@ export function SymbolSearch({
       );
     }
     return () => ctrl.abort();
-  }, [open, active, retryKey]);
+  }, [open, active, typed, retryKey]);
 
   // Imported datasets come from the synchronous local index, so they are always fresh.
   const stateOf = (s: SourceId): ListState | undefined =>
-    s === 'csv' ? { status: 'ready', list: importedSymbols() } : lists[s];
+    s === 'csv'
+      ? { status: 'ready', list: importedSymbols() }
+      : s === 'binance' && lists[s]?.status !== 'ready'
+        ? { status: 'ready', list: curatedBinanceSymbols() }
+        : lists[s];
   const shown: SourceId[] =
     active === 'all'
-      ? [
-          'binance',
-          'csv',
-          ...SOURCE_IDS.filter(
-            (s) => s !== 'binance' && s !== 'csv' && lists[s]?.status === 'ready',
-          ),
-        ]
+      ? ['binance', 'csv', ...availableSources().filter((s) => s !== 'binance' && s !== 'csv')]
       : [active];
 
   const items = (() => {
     const query = text.toUpperCase();
     const out: (SourceSymbol & { custom?: boolean })[] = [];
-    let total = 0;
     for (const s of shown) {
       const st = stateOf(s);
       if (st?.status !== 'ready') continue;
@@ -127,11 +152,15 @@ export function SymbolSearch({
           it.name.toUpperCase().includes(query) ||
           it.base.toUpperCase().startsWith(query)
         ) {
-          total++;
-          if (out.length < MAX_ROWS) out.push(it);
+          out.push(it);
         }
       }
     }
+    if (query) {
+      const by = new Map(out.map((it) => [it, rank(it, query)]));
+      out.sort((a, b) => by.get(a)! - by.get(b)!);
+    }
+    const total = out.length;
     // Free-typed symbol (`PEPEUSDT`, `bybit:ETHUSDT`) when it is not in a list, e.g. any Binance pair.
     if (text && active !== 'csv') {
       const id = completeSymbolInput(
@@ -144,18 +173,23 @@ export function SymbolSearch({
           id,
           source: p.source,
           symbol: p.symbol,
-          base: p.symbol,
+          base: symbolParts(id).base,
           quote: '',
           name: `Open this ${SOURCES[p.source].short} symbol`,
           custom: true,
         });
       }
     }
-    return { rows: out, total };
+    return { rows: out.slice(0, MAX_ROWS), total };
   })();
 
   const rows = items.rows;
+  const canWatch = (id: string) => onToggleWatch !== undefined && sourceOf(id) !== 'csv';
   const choose = (id: string) => {
+    if (add) {
+      if (canWatch(id)) onToggleWatch?.(id);
+      return;
+    }
     onSelect(id);
     setOpen(false);
     setQ('');
@@ -183,204 +217,225 @@ export function SymbolSearch({
   };
 
   const state = active === 'all' ? undefined : stateOf(active);
-  const chips: Filter[] = ['all', ...SOURCE_IDS];
+  const chips: Filter[] = ['all', ...availableSources().filter((s) => !add || s !== 'csv')];
+  const waiting =
+    active === 'all' && typed && availableSources().some((s) => lists[s]?.status === 'loading');
+  const toggle = () => {
+    const b = ref.current?.getBoundingClientRect();
+    // The sidebar cuts off what hangs over its edge, so this one is placed on the window.
+    if (add && b)
+      setAt({ top: b.bottom + 6, right: Math.max(8, window.innerWidth - b.right), left: 'auto' });
+    setOpen((o) => !o);
+    setHi(0);
+  };
+
+  const popover = () => (
+    <div
+      ref={pop}
+      className={`popover symbol-pop source-pop${add ? ' source-pop-add' : ''}${dragOver ? ' source-dragover' : ''}`}
+      style={at}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={onDrop}
+    >
+      <div className="search-field">
+        {/* phones show the search full screen: a back arrow closes it */}
+        <button
+          type="button"
+          className="symbol-pop-close icon-btn"
+          aria-label="Close search"
+          onClick={() => setOpen(false)}
+        >
+          <Icon name="close" size={18} />
+        </button>
+        <Icon name="search" size={16} />
+        <input
+          autoFocus
+          placeholder={add ? 'Add symbol, e.g. SOL' : 'Search symbol, e.g. SOL'}
+          value={q}
+          spellCheck={false}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setHi(0);
+          }}
+          onKeyDown={onKey}
+          aria-label="Search symbol"
+        />
+      </div>
+      <div className="source-chips" role="group" aria-label="Data source">
+        {chips.map((c) => (
+          <button
+            type="button"
+            key={c}
+            className={`source-chip${c === active ? ' on' : ''}`}
+            aria-pressed={c === active}
+            data-testid={`source-chip-${c}`}
+            onClick={() => {
+              setFilter(c);
+              setHi(0);
+            }}
+          >
+            {c === 'all' ? 'All' : SOURCES[c].short}
+          </button>
+        ))}
+      </div>
+      {active === 'csv' && (
+        <div className="csv-bar">
+          <button
+            type="button"
+            className="btn small"
+            data-testid="csv-import-button"
+            onClick={() => {
+              setOpen(false);
+              setCsvOpen({});
+            }}
+          >
+            <Icon name="plus" size={14} />
+            Import CSV / JSON
+          </button>
+          <span className="muted">or drop a file here. Stays in this browser.</span>
+        </div>
+      )}
+      <div className="symbol-list" role="listbox">
+        {state?.status === 'loading' && (
+          <p className="empty">Loading {SOURCES[active as SourceId].short} symbols…</p>
+        )}
+        {state?.status === 'error' && (
+          <p className="empty source-error" role="alert">
+            {state.message}{' '}
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                setLists((p) => ({ ...p, [active]: undefined }));
+                setRetryKey((k) => k + 1);
+              }}
+            >
+              Retry
+            </button>
+          </p>
+        )}
+        {rows.map((it, i) => {
+          const watching = watchlist.includes(it.id);
+          return (
+            <div
+              role="option"
+              aria-selected={i === hi}
+              tabIndex={-1}
+              key={it.id}
+              className={`symbol-row${i === hi ? ' hi' : ''}${it.id === symbol ? ' current' : ''}`}
+              data-testid={`symbol-row-${it.id}`}
+              onMouseEnter={() => setHi(i)}
+              onClick={() => choose(it.id)}
+            >
+              <span className="coin-badge">
+                {(it.base || it.symbol).replace(/USDT(\.P)?$/, '').slice(0, 4)}
+              </span>
+              <span className="symbol-row-main">
+                <b>{it.symbol}</b>
+                <small>{it.name}</small>
+              </span>
+              <SourceTag id={it.id} />
+              {canWatch(it.id) && (
+                <button
+                  type="button"
+                  className={`source-watch${watching ? ' on' : ''}`}
+                  aria-pressed={watching}
+                  aria-label={`${watching ? 'Remove' : 'Add'} ${it.symbol} ${watching ? 'from' : 'to'} watchlist`}
+                  data-testid={`symbol-watch-${it.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleWatch?.(it.id);
+                  }}
+                >
+                  <Icon name="star" size={15} />
+                </button>
+              )}
+              {it.source === 'csv' &&
+                (confirmDelete === it.id ? (
+                  <button
+                    type="button"
+                    className="btn small danger"
+                    data-testid={`csv-delete-confirm-${it.symbol}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmDelete(null);
+                      void deleteCsv(it.symbol);
+                    }}
+                  >
+                    Delete?
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="source-watch"
+                    aria-label={`Delete imported dataset ${it.symbol}`}
+                    data-testid={`csv-delete-${it.symbol}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmDelete(it.id);
+                    }}
+                  >
+                    <Icon name="trash" size={15} />
+                  </button>
+                ))}
+            </div>
+          );
+        })}
+        {items.total > MAX_ROWS && (
+          <p className="empty">
+            Showing {MAX_ROWS} of {items.total}. Type to narrow down.
+          </p>
+        )}
+        {rows.length === 0 && state?.status !== 'loading' && state?.status !== 'error' && (
+          <p className="empty">
+            {active === 'csv'
+              ? 'No imported datasets yet. Use "Import CSV / JSON".'
+              : 'No matching symbol'}
+          </p>
+        )}
+        {waiting && <p className="empty source-hint">Searching more exchanges…</p>}
+      </div>
+    </div>
+  );
 
   return (
     <>
       <div className="popover-anchor" ref={ref}>
-        <button
-          type="button"
-          className="symbol-btn"
-          onClick={() => {
-            setOpen((o) => !o);
-            setHi(0);
-          }}
-          aria-haspopup="listbox"
-          aria-expanded={open}
-          data-tip="Symbol search"
-        >
-          <Icon name="search" size={16} />
-          <span className="symbol-name">{displaySymbol(symbol)}</span>
-          {sourceOf(symbol) !== 'binance' && <SourceTag id={symbol} />}
-        </button>
-        {open && (
-          <div
-            className={`popover symbol-pop source-pop${dragOver ? ' source-dragover' : ''}`}
-            onDragOver={(e) => {
-              if (e.dataTransfer.types.includes('Files')) {
-                e.preventDefault();
-                setDragOver(true);
-              }
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={onDrop}
+        {add ? (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Add symbol"
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            data-tip="Add symbol"
+            data-tip-side="left"
+            data-testid="watch-add"
+            onClick={toggle}
           >
-            <div className="search-field">
-              {/* phones show the search full screen: a back arrow closes it */}
-              <button
-                type="button"
-                className="symbol-pop-close icon-btn"
-                aria-label="Close search"
-                onClick={() => setOpen(false)}
-              >
-                <Icon name="close" size={18} />
-              </button>
-              <Icon name="search" size={16} />
-              <input
-                autoFocus
-                placeholder="Search symbol, e.g. SOL, bybit:ETHUSDT"
-                value={q}
-                spellCheck={false}
-                onChange={(e) => {
-                  setQ(e.target.value);
-                  setHi(0);
-                }}
-                onKeyDown={onKey}
-                aria-label="Search symbol"
-              />
-            </div>
-            <div className="source-chips" role="group" aria-label="Data source">
-              {chips.map((c) => (
-                <button
-                  type="button"
-                  key={c}
-                  className={`source-chip${c === active ? ' on' : ''}`}
-                  aria-pressed={c === active}
-                  data-testid={`source-chip-${c}`}
-                  onClick={() => {
-                    setFilter(c);
-                    setHi(0);
-                  }}
-                >
-                  {c === 'all' ? 'All' : SOURCES[c].short}
-                </button>
-              ))}
-            </div>
-            {active === 'csv' && (
-              <div className="csv-bar">
-                <button
-                  type="button"
-                  className="btn small"
-                  data-testid="csv-import-button"
-                  onClick={() => {
-                    setOpen(false);
-                    setCsvOpen({});
-                  }}
-                >
-                  <Icon name="plus" size={14} />
-                  Import CSV / JSON
-                </button>
-                <span className="muted">or drop a file here. Stays in this browser.</span>
-              </div>
-            )}
-            <div className="symbol-list" role="listbox">
-              {state?.status === 'loading' && (
-                <p className="empty">Loading {SOURCES[active as SourceId].short} symbols…</p>
-              )}
-              {state?.status === 'error' && (
-                <p className="empty source-error" role="alert">
-                  {state.message}{' '}
-                  <button
-                    type="button"
-                    className="btn small"
-                    onClick={() => {
-                      setLists((p) => ({ ...p, [active]: undefined }));
-                      setRetryKey((k) => k + 1);
-                    }}
-                  >
-                    Retry
-                  </button>
-                </p>
-              )}
-              {rows.map((it, i) => {
-                const watching = watchlist.includes(it.id);
-                return (
-                  <div
-                    role="option"
-                    aria-selected={i === hi}
-                    tabIndex={-1}
-                    key={it.id}
-                    className={`symbol-row${i === hi ? ' hi' : ''}${it.id === symbol ? ' current' : ''}`}
-                    data-testid={`symbol-row-${it.id}`}
-                    onMouseEnter={() => setHi(i)}
-                    onClick={() => choose(it.id)}
-                  >
-                    <span className="coin-badge">
-                      {(it.base || it.symbol).replace(/USDT$/, '').slice(0, 4)}
-                    </span>
-                    <span className="symbol-row-main">
-                      <b>{it.symbol}</b>
-                      <small>{it.name}</small>
-                    </span>
-                    <span className="symbol-row-ex">
-                      {it.custom ? 'custom' : SOURCES[it.source as SourceId].short}
-                    </span>
-                    {onToggleWatch && !(it.source === 'csv') && (
-                      <button
-                        type="button"
-                        className={`source-watch${watching ? ' on' : ''}`}
-                        aria-pressed={watching}
-                        aria-label={`${watching ? 'Remove' : 'Add'} ${it.symbol} ${watching ? 'from' : 'to'} watchlist`}
-                        data-testid={`symbol-watch-${it.id}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleWatch(it.id);
-                        }}
-                      >
-                        <Icon name="star" size={15} />
-                      </button>
-                    )}
-                    {it.source === 'csv' &&
-                      (confirmDelete === it.id ? (
-                        <button
-                          type="button"
-                          className="btn small danger"
-                          data-testid={`csv-delete-confirm-${it.symbol}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setConfirmDelete(null);
-                            void deleteCsv(it.symbol);
-                          }}
-                        >
-                          Delete?
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="source-watch"
-                          aria-label={`Delete imported dataset ${it.symbol}`}
-                          data-testid={`csv-delete-${it.symbol}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setConfirmDelete(it.id);
-                          }}
-                        >
-                          <Icon name="trash" size={15} />
-                        </button>
-                      ))}
-                  </div>
-                );
-              })}
-              {items.total > MAX_ROWS && (
-                <p className="empty">
-                  Showing {MAX_ROWS} of {items.total}. Type to narrow down.
-                </p>
-              )}
-              {rows.length === 0 && state?.status !== 'loading' && state?.status !== 'error' && (
-                <p className="empty">
-                  {active === 'csv'
-                    ? 'No imported datasets yet. Use "Import CSV / JSON".'
-                    : 'No matching symbol'}
-                </p>
-              )}
-              {active === 'all' && !text && (
-                <p className="empty source-hint">
-                  Pick an exchange chip to browse its full symbol list.
-                </p>
-              )}
-            </div>
-          </div>
+            <Icon name="plus" size={16} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="symbol-btn"
+            onClick={toggle}
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            data-tip="Symbol search"
+          >
+            <Icon name="search" size={16} />
+            <span className="symbol-name">{displaySymbol(symbol)}</span>
+            <SourceTag id={symbol} />
+          </button>
         )}
+        {open && (add ? createPortal(popover(), document.body) : popover())}
       </div>
       {csvOpen && (
         <CsvImportDialog

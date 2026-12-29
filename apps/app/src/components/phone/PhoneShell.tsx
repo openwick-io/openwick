@@ -12,6 +12,7 @@ import {
   TIMEFRAME_GROUPS,
   sanitizeFavourites,
   unsupportedReason,
+  withoutPerp,
   type Timeframe,
 } from '../../data';
 import type { DrawingPrefsApi } from '../../state/drawingPrefs';
@@ -24,7 +25,7 @@ import { Row, Sheet, useBackClose } from './Sheet';
 import './phone.css';
 
 export type PhoneTab = 'watchlist' | 'chart' | 'alerts' | 'menu';
-type MenuPage = 'signals' | 'signalsLog' | 'strategy' | 'editor' | 'objects' | 'data';
+type MenuPage = 'trade' | 'signals' | 'signalsLog' | 'strategy' | 'editor' | 'objects' | 'data';
 type SheetId = null | 'timeframe' | 'chartType' | 'draw';
 
 const GROUPS = toolGroups();
@@ -32,6 +33,7 @@ const LABEL = new Map(GROUPS.flatMap((g) => g.tools.map((t) => [t.type, t.label]
 const isDrawing = (t: DrawingTool): t is DrawingType => t !== 'cursor' && t !== 'crosshair';
 
 const PAGE_TITLE: Record<MenuPage, string> = {
+  trade: 'Trade',
   signals: 'Marketplace signals',
   signalsLog: 'Signals log',
   strategy: 'Strategy report',
@@ -82,6 +84,7 @@ export interface PhoneShellProps {
   alertsView: ReactNode;
   signalsView: ReactNode;
   signalsLogView: ReactNode;
+  tradeView: ReactNode;
   strategyView: ReactNode;
   editorView: ReactNode;
   objectsView: ReactNode;
@@ -89,7 +92,7 @@ export interface PhoneShellProps {
   alertBadge: number;
   signalBadge: number;
   /** A tab or page was shown (clears its badge). */
-  onSeen(what: 'alerts' | 'signals'): void;
+  onSeen(what: 'alerts' | 'signals' | 'trade'): void;
 
   scaleMode: ScaleMode;
   autoScale: boolean;
@@ -120,8 +123,10 @@ export function PhoneShell(p: PhoneShellProps) {
   // Picking a symbol anywhere (watchlist, alerts, signals) shows its chart.
   const prevSymbol = useRef(p.symbol);
   useEffect(() => {
-    if (prevSymbol.current === p.symbol) return;
+    const before = prevSymbol.current;
     prevSymbol.current = p.symbol;
+    // From spot to futures in the order ticket: still the same market.
+    if (withoutPerp(before) === withoutPerp(p.symbol)) return;
     setTab('chart');
     setPage(null);
   }, [p.symbol]);
@@ -137,6 +142,7 @@ export function PhoneShell(p: PhoneShellProps) {
   const openPage = (pg: MenuPage) => {
     setPage(pg);
     if (pg === 'signals' || pg === 'signalsLog') p.onSeen('signals');
+    if (pg === 'trade') p.onSeen('trade');
   };
 
   return (
@@ -241,17 +247,19 @@ export function PhoneShell(p: PhoneShellProps) {
         )}
         {tab === 'menu' && page && (
           <Page title={PAGE_TITLE[page]} onBack={() => setPage(null)} testId={`ph-page-${page}`}>
-            {page === 'signals'
-              ? p.signalsView
-              : page === 'signalsLog'
-                ? p.signalsLogView
-                : page === 'strategy'
-                  ? p.strategyView
-                  : page === 'editor'
-                    ? p.editorView
-                    : page === 'objects'
-                      ? p.objectsView
-                      : p.dataView}
+            {page === 'trade'
+              ? p.tradeView
+              : page === 'signals'
+                ? p.signalsView
+                : page === 'signalsLog'
+                  ? p.signalsLogView
+                  : page === 'strategy'
+                    ? p.strategyView
+                    : page === 'editor'
+                      ? p.editorView
+                      : page === 'objects'
+                        ? p.objectsView
+                        : p.dataView}
           </Page>
         )}
       </main>
@@ -425,6 +433,14 @@ function MenuList(p: PhoneShellProps & { onPage(pg: MenuPage): void }) {
       </Row>
 
       <h3 className="ph-section">Panels</h3>
+      <Row
+        icon={<Icon name="trade" size={20} />}
+        chevron
+        onClick={() => p.onPage('trade')}
+        testId="ph-menu-trade"
+      >
+        Trade
+      </Row>
       <Row
         icon={<Icon name="signal" size={20} />}
         chevron

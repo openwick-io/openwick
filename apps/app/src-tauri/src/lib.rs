@@ -1,6 +1,8 @@
 mod agent;
 mod auth;
 mod background;
+#[cfg(desktop)]
+mod exchange;
 mod script;
 
 use openwick_core::{binance::BinanceClient, Candle, CoreError, Interval};
@@ -22,6 +24,12 @@ async fn fetch_klines(
     BinanceClient::new()
         .klines_before(&symbol, interval, limit.unwrap_or(500), before)
         .await
+}
+
+/// Public market data of exchanges that turn web pages away (`apps/app/src/data/native.ts`).
+#[tauri::command]
+async fn public_get(url: String) -> Result<(u16, String), CoreError> {
+    openwick_core::public::get(&url).await
 }
 
 /// Runs an Openwick script natively (`invoke('run_script', { source, input })`, see
@@ -47,7 +55,7 @@ pub fn run() {
     // the app's loopback server while the browser is in front).
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
-    let builder = background::install(builder);
+    let builder = background::install(builder).manage(exchange::Exchange::default());
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_opener::init());
@@ -56,6 +64,7 @@ pub fn run() {
         .manage(agent::Agent::default())
         .invoke_handler(tauri::generate_handler![
             fetch_klines,
+            public_get,
             run_script,
             auth::auth_loopback_start,
             auth::auth_loopback_wait,
@@ -67,7 +76,35 @@ pub fn run() {
             background::notify,
             agent::agent_set,
             agent::agent_reply,
-            agent::agent_command
+            agent::agent_command,
+            #[cfg(desktop)]
+            exchange::exchange_overview,
+            #[cfg(desktop)]
+            exchange::exchange_connect,
+            #[cfg(desktop)]
+            exchange::exchange_save,
+            #[cfg(desktop)]
+            exchange::exchange_remove,
+            #[cfg(desktop)]
+            exchange::exchange_rights,
+            #[cfg(desktop)]
+            exchange::exchange_snapshot,
+            #[cfg(desktop)]
+            exchange::exchange_markets,
+            #[cfg(desktop)]
+            exchange::exchange_history,
+            #[cfg(desktop)]
+            exchange::exchange_questions,
+            #[cfg(desktop)]
+            exchange::exchange_run,
+            #[cfg(desktop)]
+            exchange::exchange_dismiss,
+            #[cfg(desktop)]
+            exchange::trusted_state,
+            #[cfg(desktop)]
+            exchange::trusted_answer,
+            #[cfg(desktop)]
+            exchange::trusted_close
         ])
         .build(tauri::generate_context!())
         .expect("error while running Openwick")
@@ -82,4 +119,83 @@ pub fn run() {
                 background::show(_app);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use tauri::{
+        ipc::{CallbackFn, InvokeBody},
+        test::{get_ipc_response, mock_builder, INVOKE_KEY},
+        webview::InvokeRequest,
+        Manager, WebviewWindowBuilder,
+    };
+
+    /// The order calculator (`crates/trade-wasm`) is WebAssembly. Without this it does not load in the desktop app, and only
+    /// there: the browser tests have no such policy.
+    #[test]
+    fn the_page_may_run_the_calculator_but_no_text_as_code() {
+        let conf = include_str!("../tauri.conf.json");
+        let csp = conf.lines().find(|l| l.contains("\"csp\"")).unwrap();
+        assert!(csp.contains("script-src 'self' 'wasm-unsafe-eval';"));
+    }
+
+    /// The most important rule of the exchange windows: a page that got into the main window cannot confirm anything.
+    /// It can hand in a key, but there is no command that gives one back.
+    #[test]
+    fn each_window_only_has_its_own_commands() {
+        // Every command answers, so what is left is only the permission.
+        let app = mock_builder()
+            .invoke_handler(|i| {
+                i.resolver.resolve(());
+                true
+            })
+            .build(tauri::generate_context!())
+            .unwrap();
+        for label in ["main", "trusted", "other"] {
+            WebviewWindowBuilder::new(&app, label, Default::default())
+                .build()
+                .unwrap();
+        }
+        let allowed = |window: &str, cmd: &str| {
+            let request = InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: if cfg!(any(windows, target_os = "android")) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .unwrap(),
+                body: InvokeBody::default(),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            };
+            get_ipc_response(&app.get_webview_window(window).unwrap(), request).is_ok()
+        };
+        let trusted = ["trusted_state", "trusted_answer", "trusted_close"];
+        for cmd in trusted {
+            assert!(allowed("trusted", cmd), "{cmd}");
+            assert!(!allowed("main", cmd) && !allowed("other", cmd), "{cmd}");
+        }
+        for cmd in [
+            "exchange_run",
+            "exchange_connect",
+            "exchange_save",
+            "exchange_snapshot",
+            "keychain_get",
+            "public_get",
+        ] {
+            assert!(allowed("main", cmd), "{cmd}");
+            assert!(!allowed("trusted", cmd) && !allowed("other", cmd), "{cmd}");
+        }
+        // The main window cannot open a window with the name of the trusted one.
+        for cmd in [
+            "plugin:webview|create_webview_window",
+            "plugin:webview|create_webview",
+        ] {
+            assert!(!allowed("main", cmd), "{cmd}");
+        }
+    }
 }
