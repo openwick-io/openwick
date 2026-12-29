@@ -301,8 +301,9 @@
 }
 .tp-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px 8px;
   flex: none;
   min-height: 38px;
   padding: 3px 8px 3px 12px;
@@ -315,6 +316,8 @@
 }
 .tp-bar .seg button {
   height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
 }
 .tp-bar .count {
   color: var(--accent-text);
@@ -398,7 +401,7 @@
 }
 .tp-stats {
   display: flex;
-  gap: 18px;
+  gap: 4px 12px;
   margin: 0 6px 0 0;
   font-size: 12px;
   white-space: nowrap;
@@ -578,4 +581,118 @@ body:has(.app-phone .ticket) .toasts {
   padding: 7px 10px;
   border: 1px solid var(--line);
   border-radius: 6px;
+}
+
+.acc-start {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.tk-empty .acc-start {
+  flex-direction: column;
+  width: 100%;
+  max-width: 220px;
+}
+.tk-empty .acc-start .btn {
+  justify-content: center;
+}
+span.acc-now {
+  cursor: default;
+}
+.tp-bar span.acc-now {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.acc-gear {
+  width: 26px;
+  height: 26px;
+}
+
+/* ---------------------------------------------------------------- connect an exchange */
+.xc-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.xc-list button {
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.xc-list button:hover {
+  background: var(--surface-2);
+}
+.xc-list button.active {
+  border-color: var(--accent-text);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.xc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.xc-form .seg {
+  display: flex;
+}
+.xc-form .seg button {
+  flex: 1;
+  justify-content: center;
+}
+.xc-form .seg button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.xc-row {
+  display: grid;
+  gap: 5px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.xc-row :is(input, select) {
+  height: 34px;
+  font-size: 13px;
+}
+.xc-row input {
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  outline: 0;
+  background: var(--surface-2);
+  color: var(--text);
+}
+.xc-row input:focus {
+  border-color: var(--accent-text);
+}
+.xc-check {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+.xc-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.xc-note,
+.xc-form .error-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.xc-note {
+  color: var(--muted);
+}
+.xc-form > .btn {
+  justify-content: center;
+  height: 36px;
 }

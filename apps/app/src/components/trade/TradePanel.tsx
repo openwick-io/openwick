@@ -6,7 +6,7 @@ import { orderPrice, type Instrument, type Order } from '../../trade/types';
 import type { Trading } from '../../trade/useTrading';
 import { Icon } from '../icons';
 import { Modal } from '../ui';
-import { AccountMenu, ExchangeNotes } from './AccountMenu';
+import { AccountMenu, AccountTools, ExchangeNotes, StartTrading } from './AccountMenu';
 import './trade.css';
 
 type Tab = 'positions' | 'orders' | 'history' | 'balances';
@@ -422,6 +422,7 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
       <div className="trade" data-testid="trade-panel">
         <div className="tp-bar">
           <AccountMenu t={t} />
+          <AccountTools t={t} />
         </div>
         <p className="empty">{exchange.problem ?? 'Loading…'}</p>
       </div>
@@ -430,15 +431,12 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
   if (status !== 'ready' || !account)
     return (
       <div className="bp-empty">
-        <p>
-          <b>
-            {status === 'off' ? 'Trade from the chart' : 'The paper account could not be read.'}
-          </b>
-        </p>
-        <button type="button" className="btn primary" data-testid="paper-start" onClick={t.start}>
-          {status === 'off' ? 'Start paper trading' : 'Start a new one'}
-        </button>
-        <AccountMenu t={t} />
+        {status === 'broken' && (
+          <p>
+            <b>The paper account could not be read.</b>
+          </p>
+        )}
+        <StartTrading t={t} />
       </div>
     );
 
@@ -484,6 +482,7 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
     <div className="trade" data-testid="trade-panel">
       <div className="tp-bar">
         <AccountMenu t={t} />
+        <AccountTools t={t} />
         <div className="seg">
           {tabBtn('positions', 'Positions', positions.length)}
           {tabBtn('orders', 'Orders', account.open.length)}

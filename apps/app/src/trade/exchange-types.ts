@@ -25,6 +25,22 @@ export interface Account {
   max_value: string | null;
   ask: 'all' | 'orders' | 'never';
 }
+/** Null: the exchange does not say. */
+export interface Rights {
+  trade: boolean | null;
+  withdraw: boolean | null;
+}
+/** Goes to Rust once and is never given back. */
+export interface Entered {
+  exchange: string;
+  env: Account['env'];
+  name: string;
+  key: string;
+  secret: string;
+  passphrase: string;
+  /** The account whose key is replaced. */
+  account: string | null;
+}
 export interface Overview {
   exchanges: ExchangeInfo[];
   accounts: Account[];

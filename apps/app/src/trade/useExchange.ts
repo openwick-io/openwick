@@ -20,9 +20,11 @@ import type {
   ExchangeMarket,
   Command,
   Done,
+  Entered,
   Entry,
   MarketKey,
   Overview,
+  Rights,
   Snapshot,
 } from './exchange-types';
 import { loadEngine, type Engine, type PaperState } from './paper';
@@ -30,8 +32,6 @@ import type { Grid, Instrument, Intent, Order } from './types';
 
 const RETRY_MS = 5_000;
 const CHOSEN = 'openwick.exchange';
-/** Told by the desktop app when an account was added, changed or removed. */
-const CHANGED = 'openwick://exchange';
 /** Kraken counts every look at the account, and allows about one in three seconds. */
 const EVERY: Record<string, number> = { kraken: 10_000, 'kraken-futures': 8_000 };
 
@@ -58,8 +58,15 @@ export interface Exchange {
   waiting: boolean;
   info: ExchangeInfo | null;
   choose(id: string | null): void;
-  /** The window for keys: a new account, or the settings of one. */
+  /** The open dialog: a new account, or the settings of one. */
+  dialog: { account: string | null } | null;
   open(account?: string): void;
+  closeDialog(): void;
+  /** Saves the key, chooses the account and closes the dialog. False: the user said no. */
+  connect(e: Entered): Promise<boolean>;
+  save(a: Account): Promise<boolean>;
+  remove(id: string): Promise<boolean>;
+  rights(id: string): Promise<Rights>;
   state: PaperState | ExchangeView;
   /** Why the numbers are old. */
   problem: string | null;
@@ -118,32 +125,42 @@ export function useExchange(o: {
   useEffect(() => {
     if (!wanted) return;
     let off = false;
-    let stop: (() => void) | undefined;
-    const load = () =>
-      call<Overview>('exchange_overview')
-        .then((v) => !off && setOverview(v))
-        // The phone app has no exchanges.
-        .catch(() => !off && setNone(true));
-    void load();
-    void import('@tauri-apps/api/event')
-      .then(({ listen }) =>
-        listen<string>(CHANGED, (e) => {
-          void load().then(() => {
-            if (e.payload) choose(e.payload);
-          });
-        }),
-      )
-      .then((s) => (off ? s() : (stop = s)))
-      .catch(() => undefined);
+    call<Overview>('exchange_overview').then(
+      (v) => !off && setOverview(v),
+      // The phone app has no exchanges.
+      () => !off && setNone(true),
+    );
     return () => {
       off = true;
-      stop?.();
     };
-  }, [wanted, choose]);
+  }, [wanted]);
 
   useEffect(() => {
     if (id && !engine) void loadEngine().then(setEngine, () => undefined);
   }, [id, engine]);
+
+  const [dialog, setDialog] = useState<Exchange['dialog']>(null);
+  const reload = async () => setOverview(await call<Overview>('exchange_overview'));
+  const connect = async (entered: Entered) => {
+    const a = await call<Account | null>('exchange_connect', { entered });
+    if (!a) return false;
+    await reload();
+    choose(a.id);
+    setDialog(null);
+    toast.current({ title: `${a.name} connected`, body: accountWord(a), testId: 'toast-exchange' });
+    return true;
+  };
+  const save = async (a: Account) => {
+    const saved = await call<Account | null>('exchange_save', { account: a });
+    if (saved) await reload();
+    return saved !== null;
+  };
+  const remove = async (which: string) => {
+    await call('exchange_remove', { account: which });
+    if (current.current === which) choose(null);
+    await reload();
+    return true;
+  };
 
   // ---------------------------------------------------------------- what is in the account
   const focus = info && toMarket(info, o.symbol);
@@ -160,10 +177,13 @@ export function useExchange(o: {
     if (reading.current) return reading.current;
     const run = (async () => {
       try {
-        const r = await call<{ snapshot: Snapshot; questions: Entry[] | null }>('exchange_snapshot', {
-          account: of,
-          focus: focusRef.current,
-        });
+        const r = await call<{ snapshot: Snapshot; questions: Entry[] | null }>(
+          'exchange_snapshot',
+          {
+            account: of,
+            focus: focusRef.current,
+          },
+        );
         if (current.current !== of) return;
         setSnap({ id: of, s: r.snapshot });
         if (r.questions) setQuestions(r.questions);
@@ -315,10 +335,13 @@ export function useExchange(o: {
     waiting,
     info,
     choose,
-    open: (which) =>
-      void call('exchange_open', { account: which ?? null, exchange: null }).catch((e: unknown) =>
-        toast.current({ tone: 'error', title: text(e) }),
-      ),
+    dialog,
+    open: (which) => setDialog({ account: which ?? null }),
+    closeDialog: () => setDialog(null),
+    connect,
+    save,
+    remove,
+    rights: (which) => call<Rights>('exchange_rights', { account: which }),
     state,
     problem: marketProblem ?? problem,
     questions,

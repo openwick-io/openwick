@@ -137,3 +137,48 @@ async fn real_money_starts_switched_off_and_always_asks() {
     let d = desk(&dir, &safe, &net, false);
     assert!(d.save(a).await.is_err());
 }
+
+#[test]
+fn a_real_account_only_gets_less_careful_after_a_question() {
+    let old = Account {
+        id: "a".into(),
+        exchange: "bitget".into(),
+        name: "Mine".into(),
+        env: Env::Live,
+        trading: true,
+        max_value: Some(Decimal::from(500)),
+        ask: WhenAsk::All,
+    };
+    let with = |f: fn(&mut Account)| {
+        let mut a = old.clone();
+        f(&mut a);
+        a
+    };
+    // Changes that need a yes.
+    let off = with(|a| a.trading = false);
+    assert!(off.loosened(&old).is_some());
+    for new in [
+        with(|a| a.max_value = Some(Decimal::from(501))),
+        with(|a| a.max_value = None),
+        with(|a| a.ask = WhenAsk::Orders),
+    ] {
+        assert!(old.loosened(&new).is_some(), "{new:?}");
+    }
+    // Changes that do not.
+    for new in [
+        old.clone(),
+        with(|a| a.name = "Other".into()),
+        with(|a| a.max_value = Some(Decimal::from(400))),
+        off.clone(),
+    ] {
+        assert!(old.loosened(&new).is_none(), "{new:?}");
+    }
+    let demo = |trading| Account {
+        env: Env::Demo,
+        trading,
+        ..old.clone()
+    };
+    assert!(demo(false).loosened(&demo(true)).is_none());
+    // What was sent as the kind of account does not matter, only what is stored.
+    assert!(off.loosened(&demo(true)).is_some());
+}
