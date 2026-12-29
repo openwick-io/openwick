@@ -646,3 +646,46 @@ fn bybit_does_not_call_the_margin_of_positions_free() {
     // Losses of open positions count too.
     assert_eq!(free("REGULAR_MARGIN"), d("50"));
 }
+
+#[test]
+fn bitget_counts_what_waiting_orders_hold_and_sets_both_sides_at_once() {
+    // From a demo account with a futures order waiting.
+    let assets = json!({ "assets": [{ "coin": "USDT", "balance": "49912.1796276", "available": "49912.1796276",
+        "locked": "86.516", "equity": "49912.1796276" }] });
+    let empty = || json!({ "list": [] });
+    let s = Bitget
+        .read_account(
+            &[
+                json!({ "holdMode": "hedge_mode", "symbolConfigList": [] }),
+                assets,
+                empty(),
+                empty(),
+                empty(),
+                json!([]),
+                json!([]),
+            ],
+            &[],
+        )
+        .unwrap();
+    let b = &s.balances[0];
+    assert_eq!((b.total, b.free), (d("49998.6956276"), d("49912.1796276")));
+
+    let m = btc(&Bitget, Product::Linear);
+    let set = |margin, hedge| {
+        let calls = Bitget.set_leverage(&m, (d("5"), margin), None, hedge);
+        calls
+            .unwrap()
+            .into_iter()
+            .map(|c| c.json.unwrap())
+            .collect::<Vec<_>>()
+    };
+    let both = set(Margin::Isolated, true);
+    assert_eq!(both.len(), 1);
+    assert_eq!(
+        (&both[0]["longLeverage"], &both[0]["shortLeverage"]),
+        (&json!("5"), &json!("5"))
+    );
+    assert!(both[0].get("posSide").is_none());
+    assert_eq!(set(Margin::Isolated, false).len(), 2);
+    assert_eq!(set(Margin::Cross, true).len(), 1);
+}

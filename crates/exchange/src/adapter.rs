@@ -13,7 +13,8 @@ pub enum Guard {
     None,
     /// One request replaces both.
     Set,
-    /// The new one can stand next to the old one, so the old one goes last.
+    /// The same, but one that came with the opening order stays next to the new one. It goes last, and only when the new
+    /// one is seen.
     Swap,
     /// Only one of each kind may exist: the old one goes first, and comes back when the new one is refused.
     Replace,

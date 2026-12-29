@@ -17,7 +17,10 @@ const FINAL: &[(&str, &str)] = &[
     ("40006", "The API key is wrong."),
     ("40009", "The secret does not match the API key."),
     ("40012", "The API key or passphrase is wrong."),
-    ("40014", "This API key may not do that."),
+    (
+        "40014",
+        "This API key may not do that. Bitget calls the right it needs “Unified account trade”, read and write.",
+    ),
     ("40018", "This API key is limited to other IP addresses."),
     ("40037", "The API key does not exist."),
     (
@@ -299,10 +302,13 @@ impl Adapter for Bitget {
             }
         }
         for v in list(&assets["assets"], "balances")? {
+            let free = dec(&v["available"]).ok_or_else(|| bad("balances"))?;
+            let balance = dec(&v["balance"]).ok_or_else(|| bad("balances"))?;
             out.balances.push(Balance {
                 asset: text(&v["coin"]),
-                total: dec(&v["balance"]).ok_or_else(|| bad("balances"))?,
-                free: dec(&v["available"]).ok_or_else(|| bad("balances"))?,
+                // What waiting orders hold is not part of Bitget's "balance".
+                total: balance.max(free + dec(&v["locked"]).unwrap_or_default()),
+                free,
             });
         }
         for v in list(positions, "positions")? {
@@ -512,7 +518,7 @@ impl Adapter for Bitget {
         m: &Market,
         (leverage, margin): (Decimal, Margin),
         _: Option<&Setting>,
-        _: bool,
+        hedge: bool,
     ) -> Result<Vec<Call>, String> {
         let call = |side: Option<&str>| {
             let mut b = json!({
@@ -524,19 +530,28 @@ impl Adapter for Bitget {
             });
             if let Some(s) = side {
                 b["posSide"] = s.into();
+            } else if margin == Margin::Isolated {
+                // With long and short at once, Bitget wants both sides in one request.
+                b["longLeverage"] = b["leverage"].clone();
+                b["shortLeverage"] = b["leverage"].clone();
             }
             Call::post("/api/v3/account/set-leverage", &[])
                 .json(b)
                 .private()
         };
-        // Isolated is set for each side.
         Ok(match margin {
+            Margin::Isolated if hedge => vec![call(None)],
             Margin::Cross => vec![call(None)],
             Margin::Isolated => vec![call(Some("long")), call(Some("short"))],
         })
     }
 
+    /// Sending another one changes the first: what is left out is removed. So the old number can be the new order, and
+    /// must not be cancelled blindly. Only one that came with the opening order stays.
     fn protect(&self, p: &Protect) -> Result<Vec<Call>, String> {
+        if p.take_profit.is_none() && p.stop_loss.is_none() {
+            return Ok(p.have.iter().map(|o| self.cancel(o)).collect());
+        }
         let long = p.position.dir == Dir::Long;
         let mut b = json!({
             "category": FUTURES,

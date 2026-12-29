@@ -149,6 +149,14 @@ fn bitget() -> Arc<Exchange> {
                 } else {
                     let long = o["side"] == "buy";
                     b.position = Some(position(if long { "long" } else { "short" }));
+                    if o.get("stopLoss").is_some() {
+                        // It stays when another one is sent.
+                        let id = b.id();
+                        b.guards.push(
+                            json!({ "orderId": id, "category": "USDT-FUTURES", "symbol": "BTCUSDT",
+                            "side": "sell", "stopLoss": o["stopLoss"], "came": true }),
+                        );
+                    }
                 }
                 o
             }
@@ -165,8 +173,16 @@ fn bitget() -> Arc<Exchange> {
                 json!({})
             }
             "trade/place-strategy-order" => {
+                // As seen at Bitget: one per position. Another one changes it and removes what is left out.
                 let mut o = v;
-                o["orderId"] = b.id().into();
+                let old = b
+                    .guards
+                    .iter()
+                    .position(|g| g["side"] == o["side"] && g["came"] != true);
+                o["orderId"] = match old {
+                    Some(i) => b.guards.remove(i)["orderId"].clone(),
+                    None => b.id().into(),
+                };
                 b.guards.push(o.clone());
                 o
             }
@@ -567,15 +583,8 @@ async fn bitget_protection_never_has_a_gap() {
     {
         let b = net.books.lock().unwrap();
         assert_eq!(b.guards.len(), 1);
-        // The new one first, then the old one goes.
-        assert_eq!(
-            b.paths(),
-            [
-                "place-strategy-order",
-                "place-strategy-order",
-                "cancel-strategy-order"
-            ]
-        );
+        // Nothing is cancelled: that would take the new one away.
+        assert_eq!(b.paths(), ["place-strategy-order"; 2]);
         assert_eq!(b.sent[0].1["reduceOnly"], "yes");
     }
     // Refused: the old one is untouched.
@@ -594,6 +603,9 @@ async fn bitget_protection_never_has_a_gap() {
         (Some(d("60000")), Some(d("46000")))
     );
     net.books.lock().unwrap().fail.clear();
+    assert_eq!(set(None, Some("46000")).await, "ok");
+    let p = &c.snapshot(None).await.unwrap().positions[0];
+    assert_eq!((p.take_profit, p.stop_loss), (None, Some(d("46000"))));
     assert_eq!(set(None, None).await, "ok");
     assert!(net.books.lock().unwrap().guards.is_empty());
 
@@ -1174,4 +1186,30 @@ async fn reversing_does_not_open_after_the_computer_slept() {
         "NO The position is closed. That took too long, so no new one was opened."
     );
     assert_eq!(net.books.lock().unwrap().sent.len(), 1);
+}
+
+#[tokio::test]
+async fn a_stop_loss_that_came_with_the_order_goes_when_the_new_one_is_there() {
+    let net = bitget();
+    let c = open(Box::new(Bitget), &net, &journal_path(), None);
+    let Command::Place { mut ask } = limit(Product::Linear, "49000", "0.1") else {
+        unreachable!()
+    };
+    ask.kind = Kind::Market;
+    ask.stop_loss = Some(d("45000"));
+    assert_eq!(note(act(&c, Command::Place { ask }).await.unwrap()), "ok");
+    for sl in ["46000", "44000"] {
+        let r = act(&c, protect(None, Some(sl))).await;
+        assert_eq!(note(r.unwrap()), "ok");
+        let b = net.books.lock().unwrap();
+        assert_eq!((b.guards.len(), &b.guards[0]["stopLoss"]), (1, &json!(sl)));
+    }
+    assert_eq!(
+        net.books.lock().unwrap().paths()[1..],
+        [
+            "place-strategy-order",
+            "cancel-strategy-order",
+            "place-strategy-order"
+        ]
+    );
 }

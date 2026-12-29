@@ -1029,18 +1029,11 @@ impl Connection {
             Guard::None => return Err("This is not built yet.".into()),
             Guard::Set => self.all(calls(tp, sl, &have)?).await,
             Guard::Swap => {
-                let new = if tp.is_some() || sl.is_some() {
-                    calls(tp, sl, &have)?
+                let sent = self.all(calls(tp, sl, &have)?).await;
+                if sent.is_ok() && (tp.is_some() || sl.is_some()) {
+                    self.drop_old_guards(m, dir, (tp, sl)).await
                 } else {
-                    vec![]
-                };
-                match self.all(new).await {
-                    // Not certain that the new one is there, so the old one stays.
-                    Err(e) => Err(e),
-                    Ok(()) => {
-                        self.all(have.iter().map(|o| self.adapter.cancel(o)).collect())
-                            .await
-                    }
+                    sent
                 }
             }
             Guard::Replace => {
@@ -1101,6 +1094,33 @@ impl Connection {
             }
             _ => done,
         })
+    }
+
+    /// Cancels what is left of the old take profit and stop loss, but never before the new one is there.
+    async fn drop_old_guards(
+        &self,
+        m: &Market,
+        dir: Dir,
+        want: (Option<Decimal>, Option<Decimal>),
+    ) -> Result<(), Sent> {
+        for ms in LOOKUPS {
+            self.clock.wait(Duration::from_millis(ms)).await;
+            let Ok(s) = self.account(Some(m)).await else {
+                continue;
+            };
+            let Ok(p) = position(&s, &m.symbol, dir) else {
+                return Ok(());
+            };
+            let all: Vec<_> = s.orders.iter().filter(|o| o.guards(p)).collect();
+            let new = all.iter().find(|o| (o.take_profit, o.stop_loss) == want);
+            if let Some(new) = new {
+                let old = all.iter().filter(|o| o.venue_id != new.venue_id);
+                return self
+                    .all(old.map(|o| self.adapter.cancel(o)).collect())
+                    .await;
+            }
+        }
+        Ok(())
     }
 
     async fn all(&self, calls: Vec<Call>) -> Result<(), Sent> {
