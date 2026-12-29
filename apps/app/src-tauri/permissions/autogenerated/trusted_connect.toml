@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-trusted-connect"
+description = "Enables the trusted_connect command without any pre-configured scope."
+commands.allow = ["trusted_connect"]
+
+[[permission]]
+identifier = "deny-trusted-connect"
+description = "Denies the trusted_connect command without any pre-configured scope."
+commands.deny = ["trusted_connect"]

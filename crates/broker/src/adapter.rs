@@ -50,6 +50,8 @@ pub struct Info {
     pub margin_mode: bool,
     /// Between the orders of a grid, in milliseconds.
     pub pace: u64,
+    /// Private requests must arrive in order, so they go one by one.
+    pub serial: bool,
     pub tested: Tested,
 }
 

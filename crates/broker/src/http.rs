@@ -21,21 +21,30 @@ pub trait Transport: Send + Sync {
     fn send(&self, r: Request) -> Sending<'_>;
 }
 
-pub struct Https(reqwest::Client);
+pub struct Https {
+    read: reqwest::Client,
+    write: reqwest::Client,
+}
 
 impl Https {
-    /// No retries, no redirects and no reused connections: each of them could send an order twice or elsewhere.
+    /// No retries and no redirects. For writing no reused connections either: each of them could send an order twice
+    /// or elsewhere.
     pub fn new() -> Result<Self, String> {
-        reqwest::Client::builder()
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .pool_max_idle_per_host(0)
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map(Self)
-            .map_err(|e| e.to_string())
+        let client = |idle| {
+            reqwest::Client::builder()
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .pool_max_idle_per_host(idle)
+                .connect_timeout(Duration::from_secs(8))
+                .timeout(Duration::from_secs(15))
+                .build()
+                .map_err(|e| e.to_string())
+        };
+        Ok(Self {
+            read: client(8)?,
+            write: client(0)?,
+        })
     }
 }
 
@@ -48,7 +57,12 @@ impl Transport for Https {
                 Method::Put => reqwest::Method::PUT,
                 Method::Delete => reqwest::Method::DELETE,
             };
-            let mut b = self.0.request(method, &r.url);
+            let client = if r.method == Method::Get {
+                &self.read
+            } else {
+                &self.write
+            };
+            let mut b = client.request(method, &r.url);
             for (k, v) in &r.headers {
                 b = b.header(*k, v);
             }

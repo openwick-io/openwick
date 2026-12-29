@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-trusted-save"
+description = "Enables the trusted_save command without any pre-configured scope."
+commands.allow = ["trusted_save"]
+
+[[permission]]
+identifier = "deny-trusted-save"
+description = "Denies the trusted_save command without any pre-configured scope."
+commands.deny = ["trusted_save"]

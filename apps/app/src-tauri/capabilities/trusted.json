@@ -1,0 +1,22 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "trusted",
+  "description": "The window for API keys and confirmations (src/broker.rs). Only this window has these commands, and it has no others.",
+  "windows": [
+    "trusted"
+  ],
+  "platforms": [
+    "linux",
+    "macOS",
+    "windows"
+  ],
+  "permissions": [
+    "allow-trusted-state",
+    "allow-trusted-connect",
+    "allow-trusted-save",
+    "allow-trusted-remove",
+    "allow-trusted-rights",
+    "allow-trusted-answer",
+    "allow-trusted-close"
+  ]
+}

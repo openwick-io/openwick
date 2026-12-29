@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-broker-open"
+description = "Enables the broker_open command without any pre-configured scope."
+commands.allow = ["broker_open"]
+
+[[permission]]
+identifier = "deny-broker-open"
+description = "Denies the broker_open command without any pre-configured scope."
+commands.deny = ["broker_open"]

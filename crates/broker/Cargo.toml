@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 openwick-trade = { path = "../trade" }
 base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 reqwest = { version = "0.12.23", default-features = false, features = ["rustls-tls"] }
 ring = "0.17"
 rust_decimal = { version = "1", default-features = false, features = ["std", "serde-with-str"] }

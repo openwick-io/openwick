@@ -113,6 +113,7 @@ impl Adapter for Bitget {
             leverage: true,
             margin_mode: true,
             pace: 130,
+            serial: false,
             tested: Tested::Docs,
         }
     }

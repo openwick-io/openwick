@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc,
+        Arc, RwLock,
     },
     time::Duration,
 };
@@ -29,7 +29,9 @@ impl Clock for SystemClock {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
 pub struct Options {
+    /// Fixed when the connection is made.
     pub env: Env,
     /// The largest order, in the quote currency. Without it nothing is sent to a real account.
     pub max_value: Option<Decimal>,
@@ -44,12 +46,15 @@ pub(crate) const LOOKUPS: [u64; 4] = [300, 1000, 2500, 5000];
 pub struct Connection {
     pub(crate) adapter: Box<dyn Adapter>,
     keys: Keys,
-    pub(crate) opts: Options,
+    opts: RwLock<Options>,
+    env: Env,
+    /// The keys were replaced or removed. Nothing leaves any more.
+    closed: AtomicBool,
     net: Arc<dyn Transport>,
     pub(crate) clock: Arc<dyn Clock>,
     nonce: AtomicU64,
     markets: Mutex<Vec<Market>>,
-    /// Kept for the whole time of a private request: Kraken wants its nonces to arrive in order.
+    /// Kept for the whole time of a private request where the broker wants them in order.
     private: Mutex<()>,
     pub(crate) journal: Mutex<Journal>,
     /// Our order id to its grid. A copy, readable while orders are being sent.
@@ -74,7 +79,9 @@ impl Connection {
         Ok(Self {
             adapter,
             keys,
-            opts,
+            env: opts.env,
+            opts: RwLock::new(opts),
+            closed: AtomicBool::new(false),
             net,
             clock,
             nonce: AtomicU64::new(0),
@@ -110,7 +117,7 @@ impl Connection {
 
     /// Sends once. An error says whether it can have arrived.
     pub(crate) async fn call(&self, call: &Call) -> Result<Value, Sent> {
-        let _turn = if call.private {
+        let _turn = if call.private && self.info().serial {
             Some(self.private.lock().await)
         } else {
             None
@@ -121,11 +128,11 @@ impl Connection {
                 call,
                 call.private.then_some(&self.keys),
                 self.stamp(),
-                self.opts.env,
+                self.env,
             )
             .map_err(Sent::No)?;
         // The environment is part of the connection, and no request may leave it.
-        if call.private && self.adapter.is_demo(&r) != (self.opts.env == Env::Demo) {
+        if call.private && self.adapter.is_demo(&r) != (self.env == Env::Demo) {
             return Err(Sent::No("Demo and real account do not match.".into()));
         }
         match self.net.send(r).await {
@@ -145,6 +152,10 @@ impl Connection {
     }
 
     async fn read(&self, calls: Vec<Call>) -> Result<Vec<Value>, String> {
+        if !self.info().serial {
+            let all = futures_util::future::join_all(calls.iter().map(|c| self.call(c))).await;
+            return all.into_iter().map(|r| r.map_err(Sent::text)).collect();
+        }
         let mut out = Vec::with_capacity(calls.len());
         for c in &calls {
             out.push(self.call(c).await.map_err(Sent::text)?);
@@ -171,7 +182,7 @@ impl Connection {
         match self.call(&c).await {
             Ok(v) => Ok(self.adapter.read_rights(&v)),
             // Demo accounts often lack this one request.
-            Err(_) if self.opts.env == Env::Demo => Ok(Rights::default()),
+            Err(_) if self.env == Env::Demo => Ok(Rights::default()),
             Err(e) => Err(e.text()),
         }
     }
@@ -231,20 +242,57 @@ impl Connection {
 
     /// Whether this account may be changed at all.
     pub(crate) fn may_send(&self) -> Result<(), String> {
-        if self.opts.env == Env::Live {
-            if !self.opts.live_orders {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err("This account was changed. Try again.".into());
+        }
+        let opts = self.options();
+        if self.env == Env::Live {
+            if !opts.live_orders {
                 return Err("Orders with real money are switched off.".into());
             }
-            if self.opts.max_value.is_none() {
+            if opts.max_value.is_none() {
                 return Err("Set a limit per order first.".into());
             }
         }
         Ok(())
     }
 
+    fn options(&self) -> Options {
+        match self.opts.read() {
+            Ok(o) => *o,
+            Err(e) => *e.into_inner(),
+        }
+    }
+
+    /// The user changed the limit or the switch. Counts from the next order on.
+    pub fn set_options(&self, max_value: Option<Decimal>, live_orders: bool) {
+        let mut o = match self.opts.write() {
+            Ok(o) => o,
+            Err(e) => e.into_inner(),
+        };
+        o.max_value = max_value;
+        o.live_orders = live_orders;
+    }
+
+    /// Waits for a running order, then lets nothing out any more.
+    pub async fn close(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _done = self.journal.lock().await;
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    /// The orders that were sent from here, newest first.
+    pub async fn history(&self, count: usize) -> Vec<Entry> {
+        let j = self.journal.lock().await;
+        let mut all: Vec<Entry> = j.entries().cloned().collect();
+        all.sort_by_key(|e| std::cmp::Reverse(e.at));
+        all.truncate(count);
+        all
+    }
+
     /// The user's own limit. A grid counts as one order.
     pub(crate) fn within_limit(&self, value: Decimal, m: &Market) -> Result<(), String> {
-        match self.opts.max_value {
+        match self.options().max_value {
             Some(max) if value > max => Err(format!(
                 "Your limit per order is {} {}",
                 max.normalize(),
@@ -312,7 +360,7 @@ impl Connection {
         let entry = |state| Entry {
             id: order.id.clone(),
             at: self.clock.now(),
-            env: self.opts.env,
+            env: self.env,
             market: m.key(),
             what: describe(order, m),
             grid: grid.map(Into::into),
@@ -375,6 +423,11 @@ impl Connection {
             }
         }
         Ok(false)
+    }
+
+    /// The same without asking the broker. `None` while an order is on its way.
+    pub fn questions_now(&self) -> Option<Vec<Entry>> {
+        self.journal.try_lock().ok().map(|j| j.open_questions())
     }
 
     /// Orders with an unknown outcome, after looking for them once more.

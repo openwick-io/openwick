@@ -56,6 +56,14 @@ impl Show {
             rungs: vec![],
         }
     }
+    /// The question before an order with an unknown outcome is given up.
+    pub fn unlock(what: &str, broker: &str) -> Self {
+        let mut s = Self::new(format!("Unlock: {what}"), Weight::Order);
+        s.warnings.push(format!(
+            "Look at {broker} first. If this order is there and you send it again, you have it twice."
+        ));
+        s
+    }
     fn line(&mut self, name: &'static str, value: impl Into<String>) {
         self.lines.push((name, value.into()));
     }
