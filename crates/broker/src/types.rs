@@ -92,6 +92,7 @@ pub enum Margin {
 
 /// What the user asks for. No prices or rules of the market: those come from the broker.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)] // "post only" may not get lost on the way
 pub struct Ask {
     pub market: MarketKey,
     pub dir: Dir,

@@ -79,17 +79,18 @@ export function useTrading(o: {
     const onStorage = (e: StorageEvent) => store.onStorage(e.key);
     window.addEventListener('storage', onStorage);
     store.onChanged = (orders) => {
-      const fills = orders.filter((x) => x.state === 'filled');
-      if (fills.length > 3) {
+      // A whole grid can fill in one go: one message for it.
+      const fills = orders.filter((x) => x.state === 'filled' && x.role !== 'liquidation');
+      const many = fills.length > 3;
+      if (many)
         toast.current({
           title: `${fills.length} orders filled · ${displaySymbol(fills[0]!.instrument.id)}`,
           body: 'Paper',
           testId: 'toast-fill',
         });
-        return;
-      }
       for (const x of orders) {
         if (x.state !== 'filled' && x.state !== 'rejected') continue;
+        if (many && fills.includes(x)) continue;
         const what = `${amount(x.qty)} ${x.instrument.base}`;
         if (x.role === 'liquidation') {
           toast.current({

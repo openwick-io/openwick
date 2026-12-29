@@ -69,7 +69,7 @@ export function placeTrades(
   const small = pane.w < SMALL;
   const h = small ? 26 : 20;
   const taken: Rect[] = [];
-  const label = (line: TradeLine, y: number): PlacedTrade['label'] => {
+  const label = (line: TradeLine, y: number, moves: number): PlacedTrade['label'] => {
     const chips = line.chips
       .filter((c) => !(small && c.wide))
       .map((chip) => ({
@@ -80,7 +80,6 @@ export function placeTrades(
     const w = chips.reduce((s, c) => s + c.w, 0);
     if (w === 0) return null;
     let right = pane.x + pane.w - 8;
-    const moves = line.id === active ? Infinity : line.quiet ? 0 : MOVES;
     for (let i = 0; i <= moves; i++) {
       const x = right - w;
       if (x < pane.x + 4) return null;
@@ -104,12 +103,18 @@ export function placeTrades(
   const inside = lines
     .map((line) => ({ line, y: toY(line.price), active: line.id === active }))
     .filter((l) => l.y >= pane.y && l.y <= pane.y + pane.h);
+  // The active line gets no better place than before: a label may not run away from the pointer on it.
   const placed = new Map<string, PlacedTrade>();
-  for (const l of [...inside].sort(
-    (a, b) =>
-      Number(b.active) - Number(a.active) || Number(!!a.line.quiet) - Number(!!b.line.quiet),
-  ))
-    placed.set(l.line.id, { ...l, label: label(l.line, l.y) });
+  for (const l of [...inside].sort((a, b) => Number(!!a.line.quiet) - Number(!!b.line.quiet)))
+    placed.set(l.line.id, { ...l, label: label(l.line, l.y, l.line.quiet ? 0 : MOVES) });
+  const own = active === null ? undefined : placed.get(active);
+  if (own && !own.label) {
+    own.label = label(own.line, own.y, Infinity);
+    if (!own.label) {
+      taken.length = 0; // no room at all: on top of the others
+      own.label = label(own.line, own.y, 0);
+    }
+  }
   // Drawn in the order they came, the active one on top.
   return inside
     .map((l) => placed.get(l.line.id) as PlacedTrade)

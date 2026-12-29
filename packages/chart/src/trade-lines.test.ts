@@ -43,6 +43,16 @@ describe('labels on trade lines', () => {
     expect(again.at(-1)!.label).not.toBeNull();
   });
 
+  it('stay where they are when the pointer comes, so that a button can be clicked', () => {
+    const lines = [line('position', 100), line('order', 110)];
+    const box = place(lines)[1]!.label!;
+    expect(box.x + box.w).toBeLessThan(pane.w - 8);
+    const active = place(lines, 'order');
+    expect(active.at(-1)!.label).toEqual(box);
+    const hit = hitTrade(active, box.x + box.w - 5, 110, false);
+    expect(hit).toMatchObject({ chip: { action: 'cancel' }, trade: { line: { id: 'order' } } });
+  });
+
   it('drop the details on a small chart, and lines outside the pane', () => {
     const l = line('a', 100, { chips: [{ text: 'Long 1' }, { text: '+20 USDT', wide: true }] });
     expect(place([l], null, { ...pane, w: 300 })[0]!.label!.chips).toHaveLength(1);

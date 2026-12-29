@@ -71,6 +71,67 @@ test.describe('paper trading', () => {
     await expect(row).toContainText('short');
   });
 
+  test('two labels side by side: the shifted one can still be closed', async ({ page }) => {
+    await futures(page);
+    await page.getByTestId('ticket-size').fill('0.1');
+    await page.getByTestId('ticket-send').click();
+    await expect(page.getByTestId(`position-${PERP}`)).toBeVisible();
+    const last = await lastPrice(page);
+    await page.getByTestId('ticket-limit').click();
+    await page.getByTestId('ticket-price').fill((last * 0.9985).toFixed(1));
+    await page.getByTestId('ticket-size').fill('0.1');
+    await page.getByTestId('ticket-send').click();
+    await expect(page.getByTestId('trade-orders')).toContainText('1');
+    await page.getByRole('button', { name: 'Watchlist' }).click();
+    const box = (await canvas(page).boundingBox())!;
+    const cursor = () => canvas(page).evaluate((c) => (c as HTMLElement).style.cursor);
+    // The order is the only line that can be dragged where no label is.
+    let y = 0;
+    for (let at = box.y + 20; at < box.y + box.height - 40 && !y; at += 3) {
+      await page.mouse.move(box.x + 120, at);
+      if ((await cursor()) === 'ns-resize') y = at + 2;
+    }
+    expect(y).toBeGreaterThan(0);
+    // From the left: the first button on this line is the cross of the shifted label.
+    let hit = false;
+    for (let x = box.x + 200; x < box.x + box.width - 60 && !hit; x += 4) {
+      await page.mouse.move(x, y);
+      hit = (await cursor()) === 'pointer';
+    }
+    expect(hit).toBe(true);
+    await page.waitForTimeout(300); // the prices go on, the label stays
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(page.getByTestId(`position-${PERP}`)).toBeVisible();
+    await page.getByTestId('trade-orders').click();
+    await expect(page.getByText('No open orders.')).toBeVisible();
+  });
+
+  test('the ticket follows a line that is dragged before the order is sent', async ({ page }) => {
+    await futures(page);
+    const last = await lastPrice(page);
+    await page.getByTestId('ticket-size').fill('0.1');
+    await page.getByTestId('ticket-protect').check();
+    const tp = page.getByTestId('ticket-tp');
+    const price = (last * 1.01).toFixed(1);
+    await tp.fill(price);
+    const box = (await canvas(page).boundingBox())!;
+    const cursor = () => canvas(page).evaluate((c) => (c as HTMLElement).style.cursor);
+    let y = 0;
+    for (let at = box.y + 20; at < box.y + box.height - 40 && !y; at += 3) {
+      await page.mouse.move(box.x + 120, at);
+      if ((await cursor()) === 'ns-resize') y = at + 2;
+    }
+    expect(y).toBeGreaterThan(0);
+    await page.mouse.move(box.x + 120, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 120, y - 30, { steps: 4 });
+    await expect(tp).toHaveValue(price);
+    await page.mouse.up();
+    await expect(tp).not.toHaveValue(price);
+    expect(Number(await tp.inputValue())).toBeGreaterThan(Number(price));
+  });
+
   test('drag an order on the chart, Escape leaves it, the cross cancels it', async ({ page }) => {
     await futures(page);
     const last = await lastPrice(page);

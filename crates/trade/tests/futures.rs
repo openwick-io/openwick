@@ -544,3 +544,34 @@ fn the_books_always_add_up() {
     }
     assert!(liquidated > 0);
 }
+
+/// One slip of the mouse may not close a position.
+#[test]
+fn a_take_profit_cannot_be_dragged_across_the_price() {
+    for perp in [true, false] {
+        let mut a = Desk::new();
+        let mut i = order(Side::Buy, base("0.05"), Kind::Market);
+        i.instrument = ins(perp);
+        i.take_profit = Some(d("55000"));
+        a.place(i, "50000").unwrap();
+        let tp = a.a.open[0].clone();
+        assert_eq!(tp.role, Role::TakeProfit);
+        let mut amend = |to: &str| {
+            a.run(Command::Amend {
+                id: tp.id,
+                price: d(to),
+                market_price: d("50000"),
+                qty: None,
+                now: 2,
+            })
+        };
+        assert_eq!(
+            amend("49000").unwrap_err(),
+            Refused::TakeProfit(Side::Buy),
+            "perp: {perp}"
+        );
+        amend("51000").unwrap();
+        assert_eq!(a.a.open[0].kind, limit("51000"));
+        assert_eq!(a.a.positions.len() + a.a.holdings.len(), 1);
+    }
+}

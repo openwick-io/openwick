@@ -71,6 +71,8 @@ export function Segments<T extends string>(p: {
   /** Adds the option's name as a class to the active button. */
   toned?: boolean;
   testId?(v: T): string;
+  /** Why this option cannot be chosen, or null. */
+  off?(v: T): string | null;
   onChange(v: T): void;
 }) {
   return (
@@ -82,6 +84,8 @@ export function Segments<T extends string>(p: {
           className={p.value === id ? `active ${p.toned ? id : ''}` : ''}
           aria-pressed={p.value === id}
           data-testid={p.testId?.(id)}
+          disabled={!!p.off?.(id)}
+          title={p.off?.(id) ?? undefined}
           onClick={() => p.onChange(id)}
         >
           {label}
