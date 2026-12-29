@@ -59,6 +59,7 @@ impl Adapter for Bitunix {
             leverage: true,
             margin_mode: true,
             pace: 100,
+            serial: false,
             tested: Tested::Docs,
         }
     }

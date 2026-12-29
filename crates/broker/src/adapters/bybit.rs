@@ -63,6 +63,7 @@ impl Adapter for Bybit {
             leverage: true,
             margin_mode: false,
             pace: 130,
+            serial: false,
             tested: Tested::Docs,
         }
     }

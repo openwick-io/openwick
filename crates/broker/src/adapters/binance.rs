@@ -208,6 +208,7 @@ impl Adapter for Binance {
             leverage: false,
             margin_mode: false,
             pace: 120,
+            serial: false,
             tested: Tested::Docs,
         }
     }

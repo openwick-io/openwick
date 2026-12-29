@@ -28,6 +28,7 @@ impl Adapter for BinanceFutures {
             leverage: true,
             margin_mode: true,
             pace: 60,
+            serial: false,
             tested: Tested::Docs,
         }
     }

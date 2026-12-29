@@ -13,6 +13,10 @@ publish = false
 name = "openwick_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Orders with real money. Off until the security review is done.
+live-orders = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -40,10 +44,17 @@ keyring = { version = "3", default-features = false, features = ["windows-native
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 opener = "0.7"
 openwick-mcp = { path = "../../../crates/mcp" }
+# Broker accounts (src/broker.rs).
+openwick-broker = { path = "../../../crates/broker" }
+tokio = { version = "1", features = ["sync", "time"] }
+zeroize = { version = "1", features = ["serde"] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-notification = "2"
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-opener = "2"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 
 [lints]
 workspace = true

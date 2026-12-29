@@ -91,6 +91,10 @@ impl Journal {
         self.last.get(id)
     }
 
+    pub fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.last.values()
+    }
+
     /// Our own ids of the orders that belong to a grid.
     pub fn grids(&self) -> impl Iterator<Item = (&str, &str)> {
         self.last

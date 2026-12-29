@@ -212,7 +212,10 @@ fn binance() -> Arc<Exchange> {
             (_, "/api/v3/openOrders") => json!(b.orders),
             ("DELETE", "/api/v3/order") => {
                 let id = v["orderId"].as_str().unwrap().to_string();
-                let i = b.orders.iter().position(|o| o["orderId"].to_string() == id);
+                let i = b
+                    .orders
+                    .iter()
+                    .position(|o| o["orderId"].as_u64() == id.parse().ok());
                 let mut o = b.orders.remove(i.ok_or("Unknown order sent.")?);
                 if let Some(f) = b.fill {
                     o["executedQty"] = f.into();
@@ -270,7 +273,7 @@ fn binance_futures() -> Arc<Exchange> {
             }
             ("DELETE", "/fapi/v1/algoOrder") => {
                 let id = v["algoId"].as_str().unwrap();
-                b.guards.retain(|o| o["algoId"].to_string() != id);
+                b.guards.retain(|o| o["algoId"].as_u64() != id.parse().ok());
                 json!({ "code": "200" })
             }
             ("POST", "/fapi/v1/algoOrder") => {

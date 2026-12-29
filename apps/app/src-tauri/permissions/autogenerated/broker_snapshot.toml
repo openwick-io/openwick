@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-broker-snapshot"
+description = "Enables the broker_snapshot command without any pre-configured scope."
+commands.allow = ["broker_snapshot"]
+
+[[permission]]
+identifier = "deny-broker-snapshot"
+description = "Denies the broker_snapshot command without any pre-configured scope."
+commands.deny = ["broker_snapshot"]

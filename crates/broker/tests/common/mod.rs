@@ -44,6 +44,7 @@ pub struct FakeBitget {
     lookups: AtomicU32,
     pub hedge: bool,
     pub position: Option<&'static str>,
+    pub permissions: Mutex<&'static [&'static str]>,
 }
 
 impl FakeBitget {
@@ -58,6 +59,7 @@ impl FakeBitget {
             lookups: AtomicU32::new(0),
             hedge,
             position,
+            permissions: Mutex::new(&["uta_trade"]),
         })
     }
     fn answer(&self, r: &Request) -> Result<Reply, SendError> {
@@ -82,6 +84,9 @@ impl FakeBitget {
             "/api/v3/market/instruments" if query.contains("SPOT") => ok(all[0].clone()),
             "/api/v3/market/instruments" => ok(all[1].clone()),
             "/api/v3/market/tickers" => ok(json!([{ "lastPrice": "50000" }])),
+            "/api/v3/account/info" => ok(json!({
+                "permType": "read-and-write", "permissions": *self.permissions.lock().unwrap(),
+            })),
             "/api/v3/account/settings" => ok(json!({
                 "holdMode": if self.hedge { "hedge_mode" } else { "one_way_mode" },
                 "symbolConfigList": [

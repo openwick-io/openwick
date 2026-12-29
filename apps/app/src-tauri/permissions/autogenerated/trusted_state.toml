@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-trusted-state"
+description = "Enables the trusted_state command without any pre-configured scope."
+commands.allow = ["trusted_state"]
+
+[[permission]]
+identifier = "deny-trusted-state"
+description = "Denies the trusted_state command without any pre-configured scope."
+commands.deny = ["trusted_state"]
