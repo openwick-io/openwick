@@ -22,6 +22,7 @@ mod desktop {
     use tauri::{AppHandle, Emitter, Manager, State};
 
     const CALL_EVENT: &str = "openwick://agent-call";
+    const REFUSED_EVENT: &str = "openwick://agent-refused";
     /// Loading 20,000 candles from a slow exchange takes a while.
     const TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -46,6 +47,12 @@ mod desktop {
     fn handle(app: &AppHandle, call: Call) -> Answer {
         let agent = app.state::<Agent>();
         if !tools::is_read_only(&call.tool) && !agent.control.load(Ordering::SeqCst) {
+            // Only for the activity list. The arguments stay here.
+            let call = Call {
+                args: Value::Null,
+                ..call
+            };
+            let _ = app.emit_to("main", REFUSED_EVENT, call);
             return Err(
                 "The user allows AI agents to look only. To let you change things, they can choose \"Look and change\" \
                  in Openwick under Settings, AI agents."

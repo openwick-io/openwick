@@ -9,6 +9,8 @@ import { readJson, writeJson } from '../lib/storage';
  */
 export const AGENT_KEY = 'openwick.agent.v1';
 const CALL_EVENT = 'openwick://agent-call';
+/** A change that the Rust side did not let through in "look only". */
+const REFUSED_EVENT = 'openwick://agent-refused';
 const MAX_LOG = 100;
 const MAX_CREATED = 200;
 
@@ -30,7 +32,7 @@ export interface AgentLogEntry {
   title: string;
   /** The tool changes something. */
   change: boolean;
-  /** Null while it runs. */
+  /** Undefined while it runs, null when it worked. */
   error: string | null | undefined;
 }
 
@@ -48,6 +50,7 @@ export interface AgentShell {
   setMode(mode: AgentMode): Promise<void>;
   command(): Promise<string>;
   onCall(cb: (call: AgentCall) => void): Promise<unknown>;
+  onRefused(cb: (call: { tool: string; client: string }) => void): Promise<unknown>;
   reply(id: number, result: unknown, error: string | null): Promise<void>;
 }
 
@@ -72,6 +75,10 @@ const tauriShell: AgentShell = {
     const { listen } = await import('@tauri-apps/api/event');
     return listen<AgentCall>(CALL_EVENT, (e) => cb(e.payload));
   },
+  async onRefused(cb) {
+    const { listen } = await import('@tauri-apps/api/event');
+    return listen<{ tool: string; client: string }>(REFUSED_EVENT, (e) => cb(e.payload));
+  },
   async reply(id, result, error) {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('agent_reply', { id, result: result ?? null, error });
@@ -91,6 +98,7 @@ export class AgentStore {
   private request = 0;
   /** Changes run one after the other: each one starts from the result of the one before. */
   private queue: Promise<unknown> = Promise.resolve();
+  private entries = 0;
   private readonly known = new Set<string>();
   /** A program called for the first time since the start of the app. */
   onConnect: ((client: string) => void) | null = null;
@@ -132,7 +140,11 @@ export class AgentStore {
     this.patch({ mode, error: null });
     try {
       // Before the port opens, so no call is lost.
-      if (mode !== 'off') await (this.listening ??= this.shell.onCall((c) => void this.call(c)));
+      if (mode !== 'off')
+        await (this.listening ??= Promise.all([
+          this.shell.onCall((c) => void this.call(c)),
+          this.shell.onRefused((c) => void this.log(c, 'not allowed')),
+        ]));
       if (id !== this.request) return;
       await this.shell.setMode(mode);
       if (id === this.request) this.save();
@@ -154,22 +166,8 @@ export class AgentStore {
   }
 
   private async call(c: AgentCall): Promise<void> {
-    const info = this.tools[c.tool];
-    const readOnly = info?.readOnly ?? c.tool.startsWith('_');
-    const client = String(c.client || 'An AI agent').slice(0, 60);
-    const entry: AgentLogEntry = {
-      id: c.id,
-      time: Date.now(),
-      client,
-      title: info?.title ?? 'Load price history',
-      change: !readOnly,
-      error: undefined,
-    };
-    this.patch({ log: [entry, ...this.state.log].slice(0, MAX_LOG) });
-    if (!this.known.has(client)) {
-      this.known.add(client);
-      this.onConnect?.(client);
-    }
+    const entry = this.log(c, undefined);
+    const readOnly = !entry.change;
     let result: unknown = null;
     let error: string | null = null;
     try {
@@ -190,10 +188,30 @@ export class AgentStore {
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
-    this.patch({ log: this.state.log.map((l) => (l === entry ? { ...l, error } : l)) });
+    this.patch({ log: this.state.log.map((l) => (l.id === entry.id ? { ...l, error } : l)) });
     await this.shell
       ?.reply(c.id, result, error)
       .catch((e: unknown) => console.error('agent reply failed', e));
+  }
+
+  private log(c: { tool: string; client: string }, error: string | undefined): AgentLogEntry {
+    const info = this.tools[c.tool];
+    const client = String(c.client || 'An AI agent').slice(0, 60);
+    const entry: AgentLogEntry = {
+      id: ++this.entries,
+      time: Date.now(),
+      client,
+      title:
+        info?.title ?? (c.tool === '_history' ? 'Load prices for a test' : c.tool.slice(0, 40)),
+      change: !(info?.readOnly ?? c.tool.startsWith('_')),
+      error,
+    };
+    this.patch({ log: [entry, ...this.state.log].slice(0, MAX_LOG) });
+    if (!this.known.has(client)) {
+      this.known.add(client);
+      this.onConnect?.(client);
+    }
+    return entry;
   }
 
   private save(): void {

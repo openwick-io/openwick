@@ -7,7 +7,8 @@ use your chart, draw, write and test strategies, and set alerts. They connect ov
 - **On your computer.** The agent talks to the app on your machine. No Openwick account, no limit on requests, and nothing
   is sent to us. What the agent reads goes to the AI service you use with it.
 - **Your real chart.** Drawings, indicators and alerts appear in the app while the agent works, and `Ctrl+Z` takes back
-  drawings, indicators and scripts on the chart.
+  drawings, indicators and scripts on the chart, until you switch to another market or chart. Alerts, saved scripts and
+  the watchlist are not part of undo.
 - **Honest tests.** Backtests count fees and slippage, keep a part of the data unseen, say how many settings were tried,
   and can check whether a result is just luck.
 - **No trading.** There is no tool that can place an order.
@@ -71,7 +72,8 @@ Past results do not predict future results, and nothing here is financial advice
   token that is new at each start and stored in a file only your user can read.
 - "Look only" is enforced in the app, not only by the agent.
 - Agents cannot publish to the Marketplace, sign in, read tokens, or overwrite scripts you wrote: they save a copy.
-- Settings → AI agents lists every call since the app started.
+- Settings → AI agents lists what agents did in the app since it started, also what was refused. Tests show up as "Load
+  prices for a test". Reading the script reference and checking a script happen outside the app and are not listed.
 - Other programs that run under your user can read the same file. Switch it off when you do not need it.
 
 ## For developers

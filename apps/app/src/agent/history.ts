@@ -39,9 +39,10 @@ export async function loadHistory(
     const oldest = lowest(found);
     const pages = Math.min(PARALLEL, Math.ceil((wanted - size) / PAGE));
     const results = await Promise.all(
-      Array.from({ length: pages }, (_, i) =>
-        page(PAGE, oldest - i * PAGE * TIMEFRAME_MS[timeframe]),
-      ),
+      Array.from({ length: pages }, (_, i) => oldest - i * PAGE * TIMEFRAME_MS[timeframe])
+        // Large bars reach back before 1970, which exchanges refuse.
+        .filter((end) => end > 0)
+        .map((end) => page(PAGE, end)),
     );
     for (const r of results) add(r.candles);
     if (found.size === size) break;

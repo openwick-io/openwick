@@ -14,7 +14,7 @@ const MODES: { id: AgentMode; label: string; text: string }[] = [
   {
     id: 'control',
     label: 'Look and change',
-    text: 'Agents can also change charts, draw, add indicators, save scripts and set alerts. Ctrl+Z takes back drawings, indicators and scripts on the chart.',
+    text: 'Agents can also change charts, draw, add indicators, save scripts and set alerts. Ctrl+Z takes back drawings, indicators and scripts on the chart, until you switch to another market or chart.',
   },
 ];
 

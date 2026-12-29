@@ -29,12 +29,14 @@ beforeEach(() => {
 
 function shell() {
   let send: (c: AgentCall) => void = () => undefined;
+  let refuse: (c: { tool: string; client: string }) => void = () => undefined;
   const replies = new Map<number, { result: unknown; error: string | null }>();
   const modes: string[] = [];
   const s: AgentShell = {
     setMode: async (m) => void modes.push(m),
     command: async () => '/opt/openwick',
     onCall: async (cb) => void (send = cb),
+    onRefused: async (cb) => void (refuse = cb),
     reply: async (id, result, error) => void replies.set(id, { result, error }),
   };
   let id = 0;
@@ -44,7 +46,7 @@ function shell() {
     await vi.waitFor(() => expect(replies.has(n)).toBe(true));
     return replies.get(n);
   };
-  return { s, modes, call };
+  return { s, modes, call, refuse: (c: { tool: string; client: string }) => refuse(c) };
 }
 const TOOLS_INFO = {
   look: { title: 'Look', readOnly: true },
@@ -89,6 +91,19 @@ describe('agent store', () => {
     release();
     expect((await first)?.error).toBeNull();
     expect((await second)?.error).toContain('switched this off');
+  });
+
+  it('lists what the desktop side refused', async () => {
+    const a = shell();
+    const store = new AgentStore(a.s);
+    store.attach(async () => null, TOOLS_INFO);
+    await store.setMode('read');
+    a.refuse({ tool: 'change', client: 'Test' });
+    expect(store.get().log[0]).toMatchObject({
+      title: 'Change',
+      change: true,
+      error: 'not allowed',
+    });
   });
 
   it('runs changes one after the other', async () => {
@@ -166,6 +181,12 @@ describe('price history', () => {
   it('stops at the start of the market', async () => {
     const h = await loadHistory(exchange(1500).p, 'S', '1h', 20_000, undefined, NOW + 1);
     expect(h.candles.length).toBe(1499);
+  });
+  it('never asks for a time before 1970', async () => {
+    const { p, calls } = exchange(1500);
+    await loadHistory(p, 'S', '1M', 20_000, undefined, NOW + 1);
+    expect(calls.length).toBeGreaterThan(1);
+    expect(calls.every((c) => c.before === undefined || c.before > 0)).toBe(true);
   });
   it('takes invented prices in one piece', async () => {
     const h = await loadHistory(exchange(20_000, true).p, 'S', '1h', 3000, undefined, NOW + 1);
