@@ -1,0 +1,1049 @@
+//! What can be done with an account, in two steps: [`Connection::plan`] checks a command and says in words what will
+//! happen, [`Connection::run`] does exactly that. Between them the user can be asked.
+
+use crate::{
+    rules::{free, grid, leverage, on_tick, prepare, sides},
+    runtime::{worth, Sent, LOOKUPS},
+    *,
+};
+use openwick_trade::{Kind, Side, Size, Tif};
+use rust_decimal::Decimal;
+use serde::Serialize;
+use std::{sync::atomic::Ordering, time::Duration};
+
+/// How long a plan may wait for the user, in milliseconds.
+const PLAN_AGE: i64 = 60_000;
+
+/// How careful the app has to be with a plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Weight {
+    /// Takes away a waiting order, nothing else.
+    Cancel,
+    /// Moves something that is there already.
+    Move,
+    /// Everything else.
+    Order,
+}
+
+/// What will happen, for the user.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Show {
+    pub title: String,
+    pub lines: Vec<(&'static str, String)>,
+    pub warnings: Vec<String>,
+    pub weight: Weight,
+    pub qty: Option<Decimal>,
+    pub price: Option<Decimal>,
+    pub value: Option<Decimal>,
+    /// Futures: what is put down, when the leverage is known.
+    pub margin: Option<Decimal>,
+    /// Price and size of the orders of a grid.
+    pub rungs: Vec<(Decimal, Decimal)>,
+}
+
+impl Show {
+    fn new(title: String, weight: Weight) -> Self {
+        Self {
+            title,
+            lines: vec![],
+            warnings: vec![],
+            weight,
+            qty: None,
+            price: None,
+            value: None,
+            margin: None,
+            rungs: vec![],
+        }
+    }
+    fn line(&mut self, name: &'static str, value: impl Into<String>) {
+        self.lines.push((name, value.into()));
+    }
+}
+
+/// A checked command. Only this crate can make one, and it is used up by [`Connection::run`].
+pub struct Plan {
+    pub show: Show,
+    at: i64,
+    step: Step,
+}
+
+enum Step {
+    Place(Market, Order),
+    Grid(Market, Vec<Order>),
+    Amend {
+        market: Market,
+        order: OpenOrder,
+        units: Decimal,
+        price: Decimal,
+    },
+    Protect {
+        market: Market,
+        dir: Dir,
+        tp: Option<Decimal>,
+        sl: Option<Decimal>,
+    },
+    Leverage(Market, Decimal, Margin),
+    Reverse {
+        market: Market,
+        close: Order,
+        open: Order,
+    },
+    Cancel(Vec<OpenOrder>),
+}
+
+/// How it ended.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "result", rename_all = "lowercase")]
+pub enum Done {
+    /// `note`: something the user should know all the same.
+    Accepted {
+        note: Option<String>,
+    },
+    Rejected {
+        reason: String,
+    },
+    Unknown {
+        note: String,
+    },
+}
+
+impl Done {
+    fn ok() -> Self {
+        Done::Accepted { note: None }
+    }
+    fn no(reason: impl Into<String>) -> Self {
+        Done::Rejected {
+            reason: reason.into(),
+        }
+    }
+}
+
+impl From<Submit> for Done {
+    fn from(s: Submit) -> Self {
+        match s {
+            Submit::Accepted { .. } => Done::ok(),
+            Submit::Rejected { reason } => Done::Rejected { reason },
+            Submit::Unknown { note } => Done::Unknown { note },
+        }
+    }
+}
+
+fn num(d: Decimal) -> String {
+    d.normalize().to_string()
+}
+
+fn name(o: &Order, m: &Market) -> &'static str {
+    match (m.product, o.action, o.dir) {
+        (Product::Spot, Action::Open, _) => "Buy",
+        (Product::Spot, Action::Reduce, _) => "Sell",
+        (_, Action::Open, Dir::Long) => "Long",
+        (_, Action::Open, Dir::Short) => "Short",
+        (_, Action::Reduce, _) => "Close",
+    }
+}
+
+fn side(s: Side) -> &'static str {
+    match s {
+        Side::Buy => "Buy",
+        Side::Sell => "Sell",
+    }
+}
+
+fn mode(m: Margin) -> &'static str {
+    match m {
+        Margin::Cross => "cross",
+        Margin::Isolated => "isolated",
+    }
+}
+
+fn guards_line(s: &mut Show, tp: Option<Decimal>, sl: Option<Decimal>) {
+    for (n, p) in [("Take profit", tp), ("Stop loss", sl)] {
+        if let Some(p) = p {
+            s.line(n, num(p));
+        }
+    }
+}
+
+/// Opening orders: what they cost, and what is unusual about them.
+fn opening(s: &mut Show, m: &Market, acc: &Snapshot, value: Decimal, sl: Option<Decimal>) {
+    s.value = Some(value);
+    s.line("Value", format!("{} {}", value.round_dp(2), m.quote));
+    let have = free(acc, &m.quote);
+    let mut cost = value;
+    if m.product == Product::Linear {
+        let set = acc.settings.iter().find(|s| s.symbol == m.symbol);
+        if let Some(x) = leverage(acc, &m.symbol) {
+            cost = value / x;
+            s.margin = Some(cost);
+            let kind = set.and_then(|s| s.margin).map_or("", mode);
+            s.line(
+                "Margin",
+                format!("{} {} ({}x {kind})", cost.round_dp(2), m.quote, num(x)),
+            );
+        }
+        if sl.is_none() {
+            s.warnings.push("No stop loss.".into());
+        }
+    }
+    if have > Decimal::ZERO && cost > have / Decimal::TWO {
+        s.warnings
+            .push(format!("More than half of your free {}.", m.quote));
+    }
+}
+
+fn far(s: &mut Show, price: Decimal, last: Decimal) {
+    if (price - last).abs() * Decimal::from(20) > last {
+        s.warnings
+            .push(format!("More than 5% away from {}.", num(last)));
+    }
+}
+
+impl Connection {
+    /// Checks a command. Sends nothing that changes anything.
+    pub async fn plan(&self, c: &Command) -> Result<Plan, String> {
+        let (show, step) = match c {
+            Command::Place { ask } => self.plan_place(ask).await?,
+            Command::Grid { grid } => self.plan_grid(grid).await?,
+            Command::Amend { id, price, qty } => self.plan_amend(id, *price, *qty).await?,
+            Command::Protect {
+                symbol,
+                dir,
+                take_profit,
+                stop_loss,
+            } => {
+                self.plan_protect(symbol, *dir, *take_profit, *stop_loss)
+                    .await?
+            }
+            Command::Leverage {
+                symbol,
+                leverage,
+                margin,
+            } => self.plan_leverage(symbol, *leverage, *margin).await?,
+            Command::Reverse { symbol, dir } => self.plan_reverse(symbol, *dir).await?,
+            Command::Cancel { id } => {
+                self.plan_cancel("Cancel order", |o| o.venue_id == *id)
+                    .await?
+            }
+            Command::CancelGrid { grid } => {
+                self.plan_cancel("Cancel grid", |o| o.grid.as_ref() == Some(grid))
+                    .await?
+            }
+            Command::CancelAll => {
+                // The brokers' own "cancel all" also takes stop losses.
+                self.plan_cancel("Cancel all orders", |o| !o.trigger && !o.reduce)
+                    .await?
+            }
+        };
+        Ok(Plan {
+            show,
+            at: self.clock.now(),
+            step,
+        })
+    }
+
+    /// Does what the plan says. Works on one plan at a time.
+    pub async fn run(&self, plan: Plan) -> Result<Done, String> {
+        self.may_send()?;
+        if self.clock.now() - plan.at > PLAN_AGE {
+            return Err("This took too long. Try again.".into());
+        }
+        if matches!(plan.step, Step::Cancel(_)) {
+            self.stop.store(true, Ordering::SeqCst);
+        }
+        let mut j = self.journal.lock().await;
+        self.stop.store(false, Ordering::SeqCst);
+        match plan.step {
+            Step::Place(m, o) => {
+                self.no_questions(&mut j, &m.key()).await?;
+                Ok(self.send(&mut j, &m, &o, None).await?.into())
+            }
+            Step::Grid(m, orders) => {
+                self.no_questions(&mut j, &m.key()).await?;
+                self.run_grid(&mut j, &m, &orders).await
+            }
+            Step::Amend {
+                market,
+                order,
+                units,
+                price,
+            } => {
+                self.no_questions(&mut j, &market.key()).await?;
+                if self.info().replace {
+                    self.replace(&mut j, &market, &order, units, price).await
+                } else {
+                    self.amend(&market, &order, units, price).await
+                }
+            }
+            Step::Protect {
+                market,
+                dir,
+                tp,
+                sl,
+            } => self.guard(&market, dir, tp, sl).await,
+            Step::Leverage(m, x, mode) => self.set(&m, x, mode).await,
+            Step::Reverse {
+                market,
+                close,
+                open,
+            } => {
+                self.no_questions(&mut j, &market.key()).await?;
+                self.turn(&mut j, &market, &close, &open).await
+            }
+            Step::Cancel(orders) => self.cancel(&orders).await,
+        }
+    }
+
+    async fn plan_place(&self, ask: &Ask) -> Result<(Show, Step), String> {
+        let (m, last, acc) = self.around(&ask.market).await?;
+        let o = prepare(self.info(), &m, ask, last, &acc)?;
+        let open = o.action == Action::Open;
+        if open {
+            self.within_limit(worth(&o), &m)?;
+        }
+        let mut s = Show::new(
+            format!("{} {} {}", name(&o, &m), num(o.qty), m.base),
+            Weight::Order,
+        );
+        s.qty = Some(o.qty);
+        s.price = o.kind.price().or(Some(last));
+        s.line(
+            "Price",
+            match o.kind.price() {
+                Some(p) => num(p),
+                None => format!("Market, now {}", num(last)),
+            },
+        );
+        match o.tif {
+            Tif::Gtc => {}
+            Tif::Ioc => s.line("Waits", "No, fills at once"),
+            Tif::Fok => s.line("Waits", "No, all or nothing"),
+            Tif::Post => s.line("Waits", "Only as maker"),
+        }
+        let value = o.qty * o.kind.price().unwrap_or(last);
+        if open {
+            opening(&mut s, &m, &acc, value, o.stop_loss);
+        } else {
+            s.value = Some(value);
+            s.line("Value", format!("{} {}", value.round_dp(2), m.quote));
+        }
+        guards_line(&mut s, o.take_profit, o.stop_loss);
+        if let Some(p) = o.kind.price() {
+            far(&mut s, p, last);
+        }
+        Ok((s, Step::Place(m, o)))
+    }
+
+    async fn plan_grid(&self, g: &GridAsk) -> Result<(Show, Step), String> {
+        let (m, last, acc) = self.around(&g.market).await?;
+        let orders = grid(self.info(), &m, g, last, &acc)?;
+        let price = |o: &Order| o.kind.price().unwrap_or(last);
+        let value: Decimal = orders.iter().map(|o| o.qty * price(o)).sum();
+        let qty: Decimal = orders.iter().map(|o| o.qty).sum();
+        let first = orders.first().ok_or("Enter a size.")?;
+        let open = g.action == Action::Open;
+        if open {
+            self.within_limit(orders.iter().map(worth).sum(), &m)?;
+        }
+        let mut s = Show::new(
+            format!(
+                "{} {} {} in {} orders",
+                name(first, &m),
+                num(qty),
+                m.base,
+                orders.len()
+            ),
+            Weight::Order,
+        );
+        let ends = (g.from.min(g.to), g.from.max(g.to));
+        s.line("Prices", format!("{} to {}", num(ends.0), num(ends.1)));
+        s.qty = Some(qty);
+        s.price = (!qty.is_zero()).then(|| value / qty);
+        s.rungs = orders.iter().map(|o| (price(o), o.qty)).collect();
+        if open {
+            opening(&mut s, &m, &acc, value, g.stop_loss);
+            let (cost, have) = (s.margin.unwrap_or(value), free(&acc, &m.quote));
+            let known = m.product == Product::Spot || s.margin.is_some();
+            if known && cost > have {
+                return Err(format!("You have {} {} free", have.round_dp(2), m.quote));
+            }
+        } else {
+            s.value = Some(value);
+            s.line("Value", format!("{} {}", value.round_dp(2), m.quote));
+        }
+        guards_line(&mut s, g.take_profit, g.stop_loss);
+        let buy = first.side() == Side::Buy;
+        let now = orders
+            .iter()
+            .filter(|o| {
+                if buy {
+                    price(o) >= last
+                } else {
+                    price(o) <= last
+                }
+            })
+            .count();
+        if now > 0 {
+            s.warnings.push(if g.tif == Tif::Post {
+                format!("{now} would fill at once and be refused.")
+            } else {
+                format!("{now} will fill at once.")
+            });
+        }
+        Ok((s, Step::Grid(m, orders)))
+    }
+
+    async fn plan_amend(
+        &self,
+        id: &str,
+        price: Option<Decimal>,
+        qty: Option<Decimal>,
+    ) -> Result<(Show, Step), String> {
+        let acc = self.snapshot(None).await?;
+        let o = acc.orders.iter().find(|o| o.venue_id == id);
+        let o = o.ok_or("This order is no longer open.")?.clone();
+        let old = match o.price {
+            Some(p) if o.plain => p,
+            _ => return Err("This order can only be cancelled.".into()),
+        };
+        let (m, last, acc) = self.around(&o.market).await?;
+        let price = price.unwrap_or(old);
+        on_tick(&m, price)?;
+        let units = m.to_units(qty.unwrap_or(o.qty));
+        let qty = m.to_base(units);
+        if qty <= o.filled {
+            return Err(format!("{} {} is filled already", num(o.filled), m.base));
+        }
+        if units < m.min_qty || (!o.reduce && qty * price < m.min_value) {
+            return Err("This size is too small.".into());
+        }
+        if let Some(x) = m.max_qty.filter(|x| units > *x) {
+            return Err(format!("Maximum {} {}", num(m.to_base(x)), m.base));
+        }
+        if !o.reduce {
+            self.within_limit(qty * price.max(last), &m)?;
+            // Moving an order may not leave its own protection on the wrong side.
+            let dir = if o.side == Side::Buy {
+                Dir::Long
+            } else {
+                Dir::Short
+            };
+            sides(dir, price, o.take_profit, o.stop_loss)?;
+        }
+        let mut s = Show::new(
+            format!(
+                "Change {} order for {}",
+                side(o.side).to_lowercase(),
+                m.base
+            ),
+            Weight::Move,
+        );
+        let change = |a: Decimal, b: Decimal| {
+            if a == b {
+                num(b)
+            } else {
+                format!("{} to {}", num(a), num(b))
+            }
+        };
+        s.line("Price", change(old, price));
+        s.line("Size", format!("{} {}", change(o.qty, qty), m.base));
+        s.qty = Some(qty);
+        s.price = Some(price);
+        s.value = Some(qty * price);
+        far(&mut s, price, last);
+        let crosses = if o.side == Side::Buy {
+            price >= last
+        } else {
+            price <= last
+        };
+        if crosses {
+            s.warnings.push(if o.post {
+                "This price is not possible for an order that only waits.".into()
+            } else {
+                "This fills at once.".into()
+            });
+        }
+        if acc.partial {
+            s.warnings
+                .push("You have more orders than Openwick can read.".into());
+        }
+        Ok((
+            s,
+            Step::Amend {
+                market: m,
+                order: o,
+                units,
+                price,
+            },
+        ))
+    }
+
+    async fn plan_protect(
+        &self,
+        symbol: &str,
+        dir: Dir,
+        tp: Option<Decimal>,
+        sl: Option<Decimal>,
+    ) -> Result<(Show, Step), String> {
+        let key = MarketKey {
+            symbol: symbol.into(),
+            product: Product::Linear,
+        };
+        let (m, last, acc) = self.around(&key).await?;
+        let p = position(&acc, symbol, dir)?;
+        if self.info().guard == Guard::None {
+            return Err(format!("This is not built for {} yet.", self.info().name));
+        }
+        for p in [tp, sl].into_iter().flatten() {
+            on_tick(&m, p)?;
+        }
+        sides(dir, last, tp, sl)?;
+        let mut s = Show::new(
+            format!(
+                "{} {} {}",
+                if dir == Dir::Long { "Long" } else { "Short" },
+                num(p.qty),
+                m.base
+            ),
+            Weight::Move,
+        );
+        for (n, old, new) in [
+            ("Take profit", p.take_profit, tp),
+            ("Stop loss", p.stop_loss, sl),
+        ] {
+            match (old, new) {
+                (None, None) => {}
+                (Some(o), None) => {
+                    s.line(n, format!("{} removed", num(o)));
+                    if n == "Stop loss" {
+                        s.weight = Weight::Order;
+                        s.warnings.push("No stop loss.".into());
+                    }
+                }
+                (Some(o), Some(x)) if o != x => s.line(n, format!("{} to {}", num(o), num(x))),
+                (_, Some(x)) => s.line(n, num(x)),
+            }
+        }
+        Ok((
+            s,
+            Step::Protect {
+                market: m,
+                dir,
+                tp,
+                sl,
+            },
+        ))
+    }
+
+    async fn plan_leverage(
+        &self,
+        symbol: &str,
+        x: Decimal,
+        margin: Margin,
+    ) -> Result<(Show, Step), String> {
+        let info = self.info();
+        if !info.leverage {
+            return Err(format!("This is not built for {} yet.", info.name));
+        }
+        let key = MarketKey {
+            symbol: symbol.into(),
+            product: Product::Linear,
+        };
+        let (m, _, acc) = self.around(&key).await?;
+        if x < Decimal::ONE || m.max_leverage.is_some_and(|max| x > max) {
+            let max = m.max_leverage.map_or("the maximum".into(), num);
+            return Err(format!("Leverage must be between 1 and {max}"));
+        }
+        let now = acc.settings.iter().find(|s| s.symbol == symbol);
+        // Says no here already when the broker cannot do it.
+        self.adapter.set_leverage(&m, (x, margin), now, acc.hedge)?;
+        let mut s = Show::new(format!("Leverage for {}", m.symbol), Weight::Order);
+        if let Some(n) = now {
+            let old = n.leverage.map_or("?".into(), num);
+            s.line("Now", format!("{old}x {}", n.margin.map_or("", mode)));
+        }
+        s.line("New", format!("{}x {}", num(x), mode(margin)));
+        if acc.positions.iter().any(|p| p.symbol == symbol) {
+            s.warnings
+                .push("This also changes your open position.".into());
+        }
+        Ok((s, Step::Leverage(m, x, margin)))
+    }
+
+    async fn plan_reverse(&self, symbol: &str, dir: Dir) -> Result<(Show, Step), String> {
+        let key = MarketKey {
+            symbol: symbol.into(),
+            product: Product::Linear,
+        };
+        let (m, last, acc) = self.around(&key).await?;
+        let p = position(&acc, symbol, dir)?;
+        let ask = |dir, action, size| Ask {
+            market: key.clone(),
+            dir,
+            action,
+            size,
+            kind: Kind::Market,
+            tif: Tif::Gtc,
+            take_profit: None,
+            stop_loss: None,
+        };
+        let other = if dir == Dir::Long {
+            Dir::Short
+        } else {
+            Dir::Long
+        };
+        let all = Size::Percent(Decimal::ONE_HUNDRED);
+        let close = prepare(self.info(), &m, &ask(dir, Action::Reduce, all), last, &acc)?;
+        let open = prepare(
+            self.info(),
+            &m,
+            &ask(other, Action::Open, Size::Base(p.qty)),
+            last,
+            &acc,
+        )?;
+        self.within_limit(worth(&open), &m)?;
+        let mut s = Show::new(format!("Reverse {} {}", num(p.qty), m.base), Weight::Order);
+        let word = |d| if d == Dir::Long { "Long" } else { "Short" };
+        s.line("Position", format!("{} to {}", word(dir), word(other)));
+        s.line("Price", format!("Market, now {}", num(last)));
+        s.qty = Some(open.qty);
+        s.price = Some(last);
+        opening(&mut s, &m, &acc, open.qty * last, None);
+        Ok((
+            s,
+            Step::Reverse {
+                market: m,
+                close,
+                open,
+            },
+        ))
+    }
+
+    async fn plan_cancel(
+        &self,
+        title: &str,
+        pick: impl Fn(&OpenOrder) -> bool,
+    ) -> Result<(Show, Step), String> {
+        let acc = self.snapshot(None).await?;
+        let orders: Vec<_> = acc.orders.into_iter().filter(pick).collect();
+        if orders.is_empty() {
+            return Err("This order is no longer open.".into());
+        }
+        let mut s = Show::new(title.into(), Weight::Cancel);
+        s.line("Orders", orders.len().to_string());
+        if orders.iter().any(|o| o.trigger && o.stop_loss.is_some()) {
+            s.weight = Weight::Order;
+            s.warnings.push("This removes a stop loss.".into());
+        }
+        Ok((s, Step::Cancel(orders)))
+    }
+
+    /// One after another. The first one that is not accepted ends it.
+    async fn run_grid(
+        &self,
+        j: &mut Journal,
+        m: &Market,
+        orders: &[Order],
+    ) -> Result<Done, String> {
+        let id = sign::random_id()?;
+        for (n, o) in orders.iter().enumerate() {
+            if n > 0 {
+                self.clock
+                    .wait(Duration::from_millis(self.info().pace))
+                    .await;
+            }
+            let so_far = |why: &str| format!("{n} of {} orders placed. {why}", orders.len());
+            if self.stop.load(Ordering::SeqCst) {
+                return Ok(Done::Accepted {
+                    note: Some(so_far("Stopped.")),
+                });
+            }
+            match self.send(j, m, o, Some(&id)).await {
+                Ok(Submit::Accepted { .. }) => {}
+                Ok(Submit::Rejected { reason }) if n == 0 => return Ok(Done::no(reason)),
+                Ok(Submit::Rejected { reason }) => {
+                    return Ok(Done::Accepted {
+                        note: Some(so_far(&reason)),
+                    })
+                }
+                Ok(Submit::Unknown { note }) => {
+                    return Ok(Done::Unknown {
+                        note: so_far(&format!("The next one is not clear: {note}")),
+                    })
+                }
+                Err(e) if n == 0 => return Err(e),
+                Err(e) => {
+                    return Ok(Done::Accepted {
+                        note: Some(so_far(&e)),
+                    })
+                }
+            }
+        }
+        Ok(Done::ok())
+    }
+
+    /// A change says the final state, so repeating it does no harm, and the account itself shows whether it worked.
+    /// `good` answers that; `None` = still the old state.
+    async fn confirm(
+        &self,
+        m: &Market,
+        sent: Result<(), Sent>,
+        good: impl Fn(&Snapshot) -> bool,
+    ) -> Done {
+        // A clear no: one look is enough, because "nothing to change" is an error at some brokers.
+        let (waits, said): (&[u64], _) = match &sent {
+            Err(Sent::No(why)) => (&[0], Some(why.clone())),
+            Err(Sent::Maybe(why)) => (&LOOKUPS, Some(why.clone())),
+            Ok(()) => (&LOOKUPS, None),
+        };
+        let mut read = false;
+        for ms in waits {
+            self.clock.wait(Duration::from_millis(*ms)).await;
+            if let Ok(s) = self.account(Some(m)).await {
+                read = true;
+                if good(&s) {
+                    return Done::ok();
+                }
+            }
+        }
+        let who = self.info().name;
+        match (read, said) {
+            (true, Some(why)) => Done::no(why),
+            (true, None) => Done::no(format!("{who} did not make this change.")),
+            (false, _) => Done::Unknown {
+                note: format!("{who} did not confirm this. Look at your account."),
+            },
+        }
+    }
+
+    async fn amend(
+        &self,
+        m: &Market,
+        o: &OpenOrder,
+        units: Decimal,
+        price: Decimal,
+    ) -> Result<Done, String> {
+        let call = self.adapter.amend(o, units, price, m, self.stamp())?;
+        let sent = match self.call(&call).await {
+            Ok(v) => self.adapter.read_amended(&v).map_err(Sent::No),
+            Err(e) => Err(e),
+        };
+        let qty = m.to_base(units);
+        let refused = matches!(sent, Err(Sent::No(_)));
+        let find = |s: &Snapshot| {
+            // Some brokers give a changed order a new number.
+            let same = |x: &&OpenOrder| {
+                x.venue_id == o.venue_id || (o.client_id.is_some() && x.client_id == o.client_id)
+            };
+            s.orders.iter().find(same).cloned()
+        };
+        let done = self
+            .confirm(m, sent, |s| match find(s) {
+                Some(x) => x.price == Some(price) && x.qty == qty,
+                // Filled, or cancelled by the change. There is nothing left to wait for.
+                None => !refused && !s.partial,
+            })
+            .await;
+        if done == Done::ok() {
+            let s = self.account(Some(m)).await;
+            if s.is_ok_and(|s| find(&s).is_none()) {
+                return Ok(Done::Accepted {
+                    note: Some("The order is no longer open.".into()),
+                });
+            }
+        }
+        Ok(done)
+    }
+
+    /// For brokers that cannot change an order. The new one is only sent when the old one is certainly gone.
+    async fn replace(
+        &self,
+        j: &mut Journal,
+        m: &Market,
+        o: &OpenOrder,
+        units: Decimal,
+        price: Decimal,
+    ) -> Result<Done, String> {
+        let v = match self.call(&self.adapter.cancel(o)).await {
+            Ok(v) => v,
+            Err(Sent::No(why)) => return Ok(Done::no(why)),
+            Err(Sent::Maybe(_)) => {
+                return Ok(Done::Unknown {
+                    note: "Not clear if the old order is cancelled. No new one was sent.".into(),
+                })
+            }
+        };
+        let gone = self.adapter.read_cancelled(&v);
+        let (Ok(()), Some(filled)) = (gone, self.adapter.cancelled_fill(&v)) else {
+            return Ok(Done::Unknown {
+                note: "Not clear if the old order is cancelled. No new one was sent.".into(),
+            });
+        };
+        // It may have filled a bit more on the way.
+        let rest = m.to_units(m.to_base(units) - filled);
+        let lost = |why: &str| Done::no(format!("The old order is cancelled. {why}"));
+        if rest < m.min_qty || m.to_base(rest) * price < m.min_value || rest.is_zero() {
+            return Ok(lost("The rest is too small for a new one."));
+        }
+        let new = Order {
+            id: sign::random_id()?,
+            dir: if m.product == Product::Spot || o.side == Side::Buy {
+                Dir::Long
+            } else {
+                Dir::Short
+            },
+            action: if m.product == Product::Spot && o.side == Side::Sell {
+                Action::Reduce
+            } else {
+                Action::Open
+            },
+            qty: m.to_base(rest),
+            units: rest,
+            kind: Kind::Limit { price },
+            tif: if o.post { Tif::Post } else { Tif::Gtc },
+            take_profit: None,
+            stop_loss: None,
+            last: price,
+            hedge: false,
+            margin: None,
+            position: None,
+        };
+        Ok(match self.send(j, m, &new, o.grid.as_deref()).await? {
+            Submit::Accepted { .. } => Done::ok(),
+            Submit::Rejected { reason } => lost(&format!("The new one was refused: {reason}")),
+            Submit::Unknown { note } => Done::Unknown {
+                note: format!("The old order is cancelled. The new one is not clear: {note}"),
+            },
+        })
+    }
+
+    /// Take profit and stop loss of a position.
+    async fn guard(
+        &self,
+        m: &Market,
+        dir: Dir,
+        tp: Option<Decimal>,
+        sl: Option<Decimal>,
+    ) -> Result<Done, String> {
+        let acc = self.account(Some(m)).await?;
+        let p = position(&acc, &m.symbol, dir)?;
+        let have: Vec<OpenOrder> = acc.orders.iter().filter(|o| o.guards(p)).cloned().collect();
+        let good = |s: &Snapshot| match position(s, &m.symbol, dir) {
+            Ok(p) => {
+                // Every one of them, so that no old one stays behind.
+                let all = || s.orders.iter().filter(|o| o.guards(p));
+                (p.take_profit, p.stop_loss) == (tp, sl)
+                    && all().all(|o| o.take_profit.is_none() || o.take_profit == tp)
+                    && all().all(|o| o.stop_loss.is_none() || o.stop_loss == sl)
+            }
+            Err(_) => true,
+        };
+        if good(&acc) {
+            return Ok(Done::ok());
+        }
+        let calls = |tp, sl, have: &[OpenOrder]| -> Result<Vec<Call>, String> {
+            self.adapter.protect(&Protect {
+                market: m,
+                position: p,
+                hedge: acc.hedge,
+                take_profit: tp,
+                stop_loss: sl,
+                have,
+                id: &sign::random_id()?,
+            })
+        };
+        let sent = match self.info().guard {
+            Guard::None => return Err("This is not built yet.".into()),
+            Guard::Set => self.all(calls(tp, sl, &have)?).await,
+            Guard::Swap => {
+                let new = if tp.is_some() || sl.is_some() {
+                    calls(tp, sl, &have)?
+                } else {
+                    vec![]
+                };
+                match self.all(new).await {
+                    // Not certain that the new one is there, so the old one stays.
+                    Err(e) => Err(e),
+                    Ok(()) => {
+                        self.all(have.iter().map(|o| self.adapter.cancel(o)).collect())
+                            .await
+                    }
+                }
+            }
+            Guard::Replace => {
+                let mut sent = Ok(());
+                // The stop loss first: if something fails, it fails while the rest is still as it was.
+                for (is_sl, want) in [(true, sl), (false, tp)] {
+                    let of = |o: &&OpenOrder| {
+                        if is_sl {
+                            o.stop_loss.is_some()
+                        } else {
+                            o.take_profit.is_some()
+                        }
+                    };
+                    let old: Vec<&OpenOrder> = have.iter().filter(of).collect();
+                    let was = old
+                        .first()
+                        .and_then(|o| if is_sl { o.stop_loss } else { o.take_profit });
+                    if was == want && old.len() < 2 {
+                        continue;
+                    }
+                    let put = |x: Option<Decimal>| match (x, is_sl) {
+                        (None, _) => Ok(vec![]),
+                        (x, true) => calls(None, x, &[]),
+                        (x, false) => calls(x, None, &[]),
+                    };
+                    let (new, back) = (put(want)?, put(was)?);
+                    sent = self
+                        .all(old.iter().map(|o| self.adapter.cancel(o)).collect())
+                        .await;
+                    if sent.is_ok() {
+                        sent = self.all(new).await;
+                        if matches!(sent, Err(Sent::No(_))) {
+                            // Better the old one than none.
+                            let _ = self.all(back).await;
+                        }
+                    }
+                    if sent.is_err() {
+                        break;
+                    }
+                }
+                sent
+            }
+        };
+        let done = self.confirm(m, sent, good).await;
+        if done == Done::ok() || (sl.is_none() && p.stop_loss.is_none()) {
+            return Ok(done);
+        }
+        // The one thing nobody may overlook.
+        let now = self.account(Some(m)).await;
+        Ok(match now {
+            Ok(s) if position(&s, &m.symbol, dir).is_ok_and(|p| p.stop_loss.is_none()) => {
+                let why = match done {
+                    Done::Rejected { reason } => reason,
+                    Done::Unknown { note } => note,
+                    Done::Accepted { note } => note.unwrap_or_default(),
+                };
+                Done::no(format!("This position has no stop loss now. {why}"))
+            }
+            _ => done,
+        })
+    }
+
+    async fn all(&self, calls: Vec<Call>) -> Result<(), Sent> {
+        for c in &calls {
+            self.call(c).await?;
+        }
+        Ok(())
+    }
+
+    async fn set(&self, m: &Market, x: Decimal, margin: Margin) -> Result<Done, String> {
+        let acc = self.account(Some(m)).await?;
+        let of = |s: &Snapshot| s.settings.iter().find(|s| s.symbol == m.symbol).cloned();
+        let good =
+            |s: &Snapshot| of(s).is_some_and(|s| s.leverage == Some(x) && s.margin == Some(margin));
+        if good(&acc) {
+            return Ok(Done::ok());
+        }
+        let calls = self
+            .adapter
+            .set_leverage(m, (x, margin), of(&acc).as_ref(), acc.hedge)?;
+        let sent = self.all(calls).await;
+        Ok(self.confirm(m, sent, good).await)
+    }
+
+    async fn turn(
+        &self,
+        j: &mut Journal,
+        m: &Market,
+        close: &Order,
+        open: &Order,
+    ) -> Result<Done, String> {
+        match self.send(j, m, close, None).await? {
+            Submit::Accepted { .. } => {}
+            other => return Ok(other.into()),
+        }
+        let mut flat = None;
+        for ms in LOOKUPS {
+            self.clock.wait(Duration::from_millis(ms)).await;
+            if let Ok(s) = self.account(Some(m)).await {
+                if position(&s, &m.symbol, close.dir).is_err() {
+                    flat = Some(s);
+                    break;
+                }
+            }
+        }
+        let Some(acc) = flat else {
+            return Ok(Done::no(
+                "The position is not fully closed, so no new one was opened.",
+            ));
+        };
+        // A take profit or stop loss that was left behind would hit a later position.
+        let left = acc
+            .orders
+            .iter()
+            .filter(|o| o.trigger && o.whole && o.market == m.key() && o.side == close.side());
+        for o in left {
+            let _ = self.call(&self.adapter.cancel(o)).await;
+        }
+        let closed = |why: String| format!("The position is closed. {why}");
+        Ok(match self.send(j, m, open, None).await? {
+            Submit::Accepted { .. } => Done::ok(),
+            Submit::Rejected { reason } => {
+                Done::no(closed(format!("The new one was refused: {reason}")))
+            }
+            Submit::Unknown { note } => Done::Unknown {
+                note: closed(format!("The new one is not clear: {note}")),
+            },
+        })
+    }
+
+    async fn cancel(&self, orders: &[OpenOrder]) -> Result<Done, String> {
+        let mut failed = vec![];
+        for (n, o) in orders.iter().enumerate() {
+            if n > 0 {
+                self.clock
+                    .wait(Duration::from_millis(self.info().pace))
+                    .await;
+            }
+            let sent = match self.call(&self.adapter.cancel(o)).await {
+                Ok(v) => self.adapter.read_cancelled(&v).map_err(Sent::No),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = sent {
+                failed.push((o, e.text()));
+            }
+        }
+        let Some((_, why)) = failed.first() else {
+            return Ok(Done::ok());
+        };
+        // An order that is gone cannot be cancelled, which is just as good.
+        let still = match self.snapshot(None).await {
+            Ok(s) => failed
+                .iter()
+                .filter(|(o, _)| {
+                    s.orders
+                        .iter()
+                        .any(|x| x.venue_id == o.venue_id && x.trigger == o.trigger)
+                })
+                .count(),
+            Err(_) => {
+                return Ok(Done::Unknown {
+                    note: format!("{} did not confirm this.", self.info().name),
+                })
+            }
+        };
+        Ok(match (still, orders.len()) {
+            (0, _) => Done::ok(),
+            (_, 1) => Done::no(why.clone()),
+            (n, all) => Done::no(format!("{n} of {all} orders are still open. {why}")),
+        })
+    }
+}
+
+fn position<'a>(s: &'a Snapshot, symbol: &str, dir: Dir) -> Result<&'a Position, String> {
+    s.positions
+        .iter()
+        .find(|p| p.symbol == symbol && p.dir == dir)
+        .ok_or_else(|| "This position is no longer open.".into())
+}

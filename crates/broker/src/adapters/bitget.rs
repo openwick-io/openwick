@@ -2,7 +2,7 @@
 //! are turned away instead of guessed at.
 
 use crate::*;
-use openwick_trade::{Kind, Side};
+use openwick_trade::{Kind, Side, Tif};
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde_json::{json, Value};
 
@@ -108,6 +108,11 @@ impl Adapter for Bitget {
             spot: true,
             futures: true,
             protect: true,
+            guard: Guard::Swap,
+            replace: false,
+            leverage: true,
+            margin_mode: true,
+            pace: 130,
             tested: Tested::Docs,
         }
     }
@@ -201,6 +206,7 @@ impl Adapter for Bitget {
                 max_qty: some(&v["maxOrderQty"]),
                 max_market_qty: some(&v["maxMarketOrderQty"]),
                 min_value: some(&v["minOrderAmount"]).unwrap_or_default(),
+                max_leverage: some(&v["maxLeverage"]),
                 open: v["status"] == "online",
             })
         };
@@ -276,8 +282,13 @@ impl Adapter for Bitget {
         };
         for v in list(&settings["symbolConfigList"], "settings")? {
             if v["category"] == FUTURES {
-                let mode = margin(&v["marginMode"]);
-                out.margins.extend(mode.map(|m| (text(&v["symbol"]), m)));
+                // Documented as a list, shown as text.
+                let lev = &v["leverage"];
+                out.settings.push(Setting {
+                    symbol: text(&v["symbol"]),
+                    leverage: some(lev).or_else(|| some(&lev[0])),
+                    margin: margin(&v["marginMode"]),
+                });
             }
         }
         for v in list(&assets["assets"], "balances")? {
@@ -307,6 +318,8 @@ impl Adapter for Bitget {
                 leverage: some(&v["leverage"]),
                 margin: margin(&v["marginMode"]),
                 liquidation: some(&v["liquidationPrice"]),
+                take_profit: None,
+                stop_loss: None,
             });
         }
         for (page, trigger) in normal
@@ -320,22 +333,34 @@ impl Adapter for Bitget {
                 let Some(product) = product(&v["category"]) else {
                     continue;
                 };
+                let symbol = text(&v["symbol"]);
+                let qty = dec(&v["qty"]).unwrap_or_default();
+                let (tp, sl) = (some(&v["takeProfit"]), some(&v["stopLoss"]));
+                // Bitget does not say whether one belongs to the whole position, so the size decides.
+                let held = |p: &Position| p.symbol == symbol && (qty.is_zero() || qty >= p.qty);
+                let whole = trigger
+                    && product == Product::Linear
+                    && some(&v["triggerPrice"]).is_none()
+                    && (tp.is_some() || sl.is_some())
+                    && out.positions.iter().any(held);
+                let reduce = v["reduceOnly"]
+                    .as_str()
+                    .is_some_and(|r| r.eq_ignore_ascii_case("yes"));
                 out.orders.push(OpenOrder {
+                    plain: !trigger && some(&v["price"]).is_some(),
+                    post: v["timeInForce"] == "post_only",
+                    whole,
+                    grid: None,
                     venue_id: text(&v["orderId"]),
                     client_id: v["clientOid"].as_str().map(Into::into),
-                    market: MarketKey {
-                        symbol: text(&v["symbol"]),
-                        product,
-                    },
+                    market: MarketKey { symbol, product },
                     side: side(&v["side"]).ok_or_else(|| bad("orders"))?,
-                    qty: dec(&v["qty"]).unwrap_or_default(),
+                    qty,
                     filled: dec(&v["cumExecQty"]).unwrap_or_default(),
                     price: some(&v["price"]).or_else(|| some(&v["triggerPrice"])),
-                    take_profit: some(&v["takeProfit"]),
-                    stop_loss: some(&v["stopLoss"]),
-                    reduce: v["reduceOnly"]
-                        .as_str()
-                        .is_some_and(|r| r.eq_ignore_ascii_case("yes")),
+                    take_profit: tp,
+                    stop_loss: sl,
+                    reduce: reduce || whole,
                     trigger,
                 });
             }
@@ -365,7 +390,13 @@ impl Adapter for Bitget {
         });
         if let Kind::Limit { price } = o.kind {
             b["orderType"] = "limit".into();
-            b["timeInForce"] = "gtc".into();
+            b["timeInForce"] = match o.tif {
+                Tif::Gtc => "gtc",
+                Tif::Ioc => "ioc",
+                Tif::Fok => "fok",
+                Tif::Post => "post_only",
+            }
+            .into();
             b["price"] = price.normalize().to_string().into();
         }
         if !spot {
@@ -427,5 +458,89 @@ impl Adapter for Bitget {
         Call::post(path, &[])
             .json(json!({ "orderId": o.venue_id }))
             .private()
+    }
+
+    fn amend(
+        &self,
+        o: &OpenOrder,
+        units: Decimal,
+        price: Decimal,
+        m: &Market,
+        _: Stamp,
+    ) -> Result<Call, String> {
+        Ok(Call::post("/api/v3/trade/modify-order", &[])
+            .json(json!({
+                "category": category(m.product),
+                "symbol": m.symbol,
+                "orderId": o.venue_id,
+                "qty": units.normalize().to_string(),
+                "price": price.normalize().to_string(),
+                // A change that fails must not take the order with it.
+                "autoCancel": "no",
+            }))
+            .private())
+    }
+
+    fn set_leverage(
+        &self,
+        m: &Market,
+        (leverage, margin): (Decimal, Margin),
+        _: Option<&Setting>,
+        _: bool,
+    ) -> Result<Vec<Call>, String> {
+        let call = |side: Option<&str>| {
+            let mut b = json!({
+                "category": FUTURES,
+                "symbol": m.symbol,
+                "leverage": leverage.normalize().to_string(),
+                // Left out, Bitget would use cross.
+                "marginMode": if margin == Margin::Cross { "crossed" } else { "isolated" },
+            });
+            if let Some(s) = side {
+                b["posSide"] = s.into();
+            }
+            Call::post("/api/v3/account/set-leverage", &[])
+                .json(b)
+                .private()
+        };
+        // Isolated is set for each side.
+        Ok(match margin {
+            Margin::Cross => vec![call(None)],
+            Margin::Isolated => vec![call(Some("long")), call(Some("short"))],
+        })
+    }
+
+    fn protect(&self, p: &Protect) -> Result<Vec<Call>, String> {
+        let long = p.position.dir == Dir::Long;
+        let mut b = json!({
+            "category": FUTURES,
+            "symbol": p.market.symbol,
+            "clientOid": p.id,
+            "type": "tpsl",
+            "tpslMode": "full",
+            "side": if long { "sell" } else { "buy" },
+        });
+        if p.hedge {
+            b["posSide"] = if long { "long" } else { "short" }.into();
+        } else {
+            b["reduceOnly"] = "yes".into();
+        }
+        b["marginMode"] = match p.position.margin {
+            Some(Margin::Isolated) => "isolated".into(),
+            Some(Margin::Cross) => "crossed".into(),
+            None => return Err("Bitget did not say which margin mode is on.".into()),
+        };
+        for (field, kind, price) in [
+            ("takeProfit", "tpOrderType", p.take_profit),
+            ("stopLoss", "slOrderType", p.stop_loss),
+        ] {
+            if let Some(x) = price {
+                b[field] = x.normalize().to_string().into();
+                b[kind] = "market".into();
+            }
+        }
+        Ok(vec![Call::post("/api/v3/trade/place-strategy-order", &[])
+            .json(b)
+            .private()])
     }
 }

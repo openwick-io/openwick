@@ -7,4 +7,5 @@ pub mod grid;
 pub mod paper;
 pub mod types;
 
-pub use types::{Kind, Side, Size};
+pub use grid::{Grid, Rung, Total};
+pub use types::{Instrument, Kind, Side, Size, Tif};

@@ -1,7 +1,7 @@
 //! Bitunix futures. Its spot API has no order id of our own, so a lost answer could never be cleared up: left out.
 
 use crate::*;
-use openwick_trade::{Kind, Side};
+use openwick_trade::{Kind, Side, Tif};
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
 
@@ -36,6 +36,14 @@ fn dir(v: &Value) -> Option<Dir> {
     }
 }
 
+fn margin(v: &Value) -> Option<Margin> {
+    match v.as_str()? {
+        "ISOLATION" => Some(Margin::Isolated),
+        "CROSS" => Some(Margin::Cross),
+        _ => None,
+    }
+}
+
 impl Adapter for Bitunix {
     fn info(&self) -> Info {
         Info {
@@ -46,6 +54,11 @@ impl Adapter for Bitunix {
             spot: false,
             futures: true,
             protect: true,
+            guard: Guard::Set,
+            replace: false,
+            leverage: true,
+            margin_mode: true,
+            pace: 100,
             tested: Tested::Docs,
         }
     }
@@ -116,6 +129,7 @@ impl Adapter for Bitunix {
                 max_qty: some(&v["maxLimitOrderVolume"]),
                 max_market_qty: some(&v["maxMarketOrderVolume"]),
                 min_value: Decimal::ZERO,
+                max_leverage: some(&v["maxLeverage"]),
                 open: v["symbolStatus"] == "OPEN" && v["isApiSupported"] == true,
             })
         };
@@ -140,17 +154,22 @@ impl Adapter for Bitunix {
         Rights::default()
     }
 
-    fn account(&self, _: Option<&Market>) -> Vec<Call> {
-        vec![
+    fn account(&self, m: Option<&Market>) -> Vec<Call> {
+        let mut calls = vec![
             Call::get("/account", &[("marginCoin", "USDT")]).private(),
             Call::get("/position/get_pending_positions", &[]).private(),
             Call::get("/trade/get_pending_orders", &[]).private(),
             Call::get("/tpsl/get_pending_orders", &[]).private(),
-        ]
+        ];
+        if let Some(m) = m {
+            let p = [("symbol", m.symbol.as_str()), ("marginCoin", &m.quote)];
+            calls.push(Call::get("/account/get_leverage_margin_mode", &p).private());
+        }
+        calls
     }
     fn read_account(&self, a: &[Value], _: &[Market]) -> Result<Snapshot, String> {
         let bad = |what: &str| format!("Bitunix sent unreadable {what}.");
-        let [account, positions, orders, protect] = a else {
+        let [account, positions, orders, protect, focus @ ..] = a else {
             return Err(bad("answers"));
         };
         // The documentation shows a list with one entry; a plain object would do as well.
@@ -189,12 +208,10 @@ impl Adapter for Bitunix {
                 mark: None,
                 pnl: dec(&v["unrealizedPNL"]),
                 leverage: some(&v["leverage"]),
-                margin: match v["marginMode"].as_str() {
-                    Some("ISOLATION") => Some(Margin::Isolated),
-                    Some("CROSS") => Some(Margin::Cross),
-                    _ => None,
-                },
+                margin: margin(&v["marginMode"]),
                 liquidation: some(&v["liqPrice"]),
+                take_profit: None,
+                stop_loss: None,
             });
         }
         let market = |v: &Value| MarketKey {
@@ -221,6 +238,10 @@ impl Adapter for Bitunix {
                 stop_loss: some(&v["slPrice"]),
                 reduce: v["reduceOnly"] == true,
                 trigger: false,
+                plain: some(&v["price"]).is_some(),
+                post: v["effect"] == "POST_ONLY",
+                whole: false,
+                grid: None,
             });
         }
         for v in list(protect, "orders")? {
@@ -249,6 +270,20 @@ impl Adapter for Bitunix {
                 stop_loss: sl,
                 reduce: true,
                 trigger: true,
+                plain: false,
+                post: false,
+                // Only partial ones have a size.
+                whole: some(&v["slQty"]).is_none() && some(&v["tpQty"]).is_none(),
+                grid: None,
+            });
+        }
+        if let Some(v) = focus.first() {
+            // Like the account: an object, or a list with one.
+            let v = if v.is_array() { &v[0] } else { v };
+            out.settings.push(Setting {
+                symbol: text(&v["symbol"]),
+                leverage: some(&v["leverage"]),
+                margin: margin(&v["marginMode"]),
             });
         }
         Ok(out)
@@ -271,7 +306,13 @@ impl Adapter for Bitunix {
         });
         if let Kind::Limit { price } = o.kind {
             b["orderType"] = "LIMIT".into();
-            b["effect"] = "GTC".into();
+            b["effect"] = match o.tif {
+                Tif::Gtc => "GTC",
+                Tif::Ioc => "IOC",
+                Tif::Fok => "FOK",
+                Tif::Post => "POST_ONLY",
+            }
+            .into();
             b["price"] = price.normalize().to_string().into();
         }
         if o.hedge {
@@ -327,5 +368,104 @@ impl Adapter for Bitunix {
             Some(why) => Err(why.into()),
             None => Ok(()),
         }
+    }
+
+    fn amend(
+        &self,
+        o: &OpenOrder,
+        units: Decimal,
+        price: Decimal,
+        _: &Market,
+        _: Stamp,
+    ) -> Result<Call, String> {
+        if !o.filled.is_zero() {
+            // Not documented: whether the size then means all of it or the rest.
+            return Err("A partly filled order cannot be changed at Bitunix. Cancel it.".into());
+        }
+        let mut b = json!({
+            "orderId": o.venue_id,
+            "qty": units.normalize().to_string(),
+            "price": price.normalize().to_string(),
+        });
+        // Not documented: whether they stay when left out.
+        for (p, price, stop, kind) in [
+            (o.take_profit, "tpPrice", "tpStopType", "tpOrderType"),
+            (o.stop_loss, "slPrice", "slStopType", "slOrderType"),
+        ] {
+            if let Some(p) = p {
+                b[price] = p.normalize().to_string().into();
+                b[stop] = "LAST_PRICE".into();
+                b[kind] = "MARKET".into();
+            }
+        }
+        Ok(Call::post("/trade/modify_order", &[]).json(b).private())
+    }
+
+    fn set_leverage(
+        &self,
+        m: &Market,
+        (leverage, want): (Decimal, Margin),
+        now: Option<&Setting>,
+        _: bool,
+    ) -> Result<Vec<Call>, String> {
+        let mut out = vec![];
+        if now.and_then(|n| n.margin) != Some(want) {
+            let b = json!({
+                "symbol": m.symbol,
+                "marginCoin": m.quote,
+                "marginMode": if want == Margin::Cross { "CROSS" } else { "ISOLATION" },
+            });
+            out.push(
+                Call::post("/account/change_margin_mode", &[])
+                    .json(b)
+                    .private(),
+            );
+        }
+        if now.and_then(|n| n.leverage) != Some(leverage) {
+            let x: u32 = leverage
+                .normalize()
+                .to_string()
+                .parse()
+                .map_err(|_| "Bitunix only takes whole numbers.")?;
+            let b = json!({ "symbol": m.symbol, "marginCoin": m.quote, "leverage": x });
+            out.push(
+                Call::post("/account/change_leverage", &[])
+                    .json(b)
+                    .private(),
+            );
+        }
+        Ok(out)
+    }
+
+    fn protect(&self, p: &Protect) -> Result<Vec<Call>, String> {
+        if p.take_profit.is_none() && p.stop_loss.is_none() {
+            return Ok(p.have.iter().map(|o| self.cancel(o)).collect());
+        }
+        let has = |f: fn(&OpenOrder) -> Option<Decimal>| p.have.iter().any(|o| f(o).is_some());
+        if (p.take_profit.is_none() && has(|o| o.take_profit))
+            || (p.stop_loss.is_none() && has(|o| o.stop_loss))
+        {
+            return Err("Bitunix keeps both together. Remove both, then set one again.".into());
+        }
+        let id = p.position.venue_id.as_deref();
+        let mut b = json!({
+            "symbol": p.market.symbol,
+            "positionId": id.ok_or("There is no position.")?,
+        });
+        for (price, field, stop) in [
+            (p.take_profit, "tpPrice", "tpStopType"),
+            (p.stop_loss, "slPrice", "slStopType"),
+        ] {
+            if let Some(x) = price {
+                b[field] = x.normalize().to_string().into();
+                b[stop] = "LAST_PRICE".into();
+            }
+        }
+        let path = if p.have.is_empty() {
+            "/tpsl/position/place_order"
+        } else {
+            "/tpsl/position/modify_order"
+        };
+        Ok(vec![Call::post(path, &[]).json(b).private()])
     }
 }

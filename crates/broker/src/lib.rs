@@ -4,13 +4,16 @@
 
 mod adapter;
 pub mod adapters;
+mod change;
 mod http;
 mod journal;
+mod rules;
 mod runtime;
 pub mod sign;
 mod types;
 
 pub use adapter::*;
+pub use change::{Done, Plan, Show, Weight};
 pub use http::{Https, Reply, SendError, Sending, Transport};
 pub use journal::{Entry, Journal, State};
 pub use runtime::{Clock, Connection, Options, SystemClock};

@@ -1,7 +1,7 @@
 //! Bybit, unified account (API v5). Accounts of bybit.eu cannot use a key made by the user, so only bybit.com works.
 
 use crate::*;
-use openwick_trade::{Kind, Side};
+use openwick_trade::{Kind, Side, Tif};
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
 
@@ -58,6 +58,11 @@ impl Adapter for Bybit {
             spot: true,
             futures: true,
             protect: true,
+            guard: Guard::Set,
+            replace: false,
+            leverage: true,
+            margin_mode: false,
+            pace: 130,
             tested: Tested::Docs,
         }
     }
@@ -143,6 +148,7 @@ impl Adapter for Bybit {
                 min_value: some(&lot["minNotionalValue"])
                     .or_else(|| some(&lot["minOrderAmt"]))
                     .unwrap_or_default(),
+                max_leverage: some(&v["leverageFilter"]["maxLeverage"]),
                 open: v["status"] == "Trading",
             })
         };
@@ -257,6 +263,8 @@ impl Adapter for Bybit {
                     leverage: some(&v["leverage"]),
                     margin,
                     liquidation: some(&v["liqPrice"]),
+                    take_profit: None,
+                    stop_loss: None,
                 });
             }
         }
@@ -269,6 +277,15 @@ impl Adapter for Bybit {
             out.partial |= l.len() >= 50;
             for v in l {
                 let trigger = some(&v["triggerPrice"]);
+                let stop = text(&v["stopOrderType"]);
+                let (tp, sl) = (stop.ends_with("TakeProfit"), stop.ends_with("StopLoss"));
+                let of = |on: bool, field: &str| {
+                    if on {
+                        trigger
+                    } else {
+                        some(&v[field])
+                    }
+                };
                 out.orders.push(OpenOrder {
                     venue_id: text(&v["orderId"]),
                     client_id: v["orderLinkId"].as_str().map(Into::into),
@@ -280,8 +297,12 @@ impl Adapter for Bybit {
                     qty: dec(&v["qty"]).ok_or_else(|| bad("orders"))?,
                     filled: dec(&v["cumExecQty"]).unwrap_or_default(),
                     price: some(&v["price"]).or(trigger),
-                    take_profit: some(&v["takeProfit"]),
-                    stop_loss: some(&v["stopLoss"]),
+                    take_profit: of(tp, "takeProfit"),
+                    stop_loss: of(sl, "stopLoss"),
+                    plain: trigger.is_none() && v["orderType"] == "Limit",
+                    post: v["timeInForce"] == "PostOnly",
+                    whole: (tp || sl) && v["tpslMode"] == "Full",
+                    grid: None,
                     reduce: v["reduceOnly"] == true,
                     trigger: trigger.is_some(),
                 });
@@ -289,8 +310,16 @@ impl Adapter for Bybit {
         }
         if let Some(f) = focus.first() {
             let l = list(f, "positions")?;
-            let first = l.first().and_then(|v| v["positionIdx"].as_i64());
-            out.hedge = first.ok_or_else(|| bad("settings"))? != 0;
+            let first = l.first().ok_or_else(|| bad("settings"))?;
+            out.hedge = first["positionIdx"]
+                .as_i64()
+                .ok_or_else(|| bad("settings"))?
+                != 0;
+            out.settings.push(Setting {
+                symbol: text(&first["symbol"]),
+                leverage: some(&first["leverage"]),
+                margin,
+            });
         }
         Ok(out)
     }
@@ -310,7 +339,13 @@ impl Adapter for Bybit {
         });
         if let Kind::Limit { price } = o.kind {
             b["orderType"] = "Limit".into();
-            b["timeInForce"] = "GTC".into();
+            b["timeInForce"] = match o.tif {
+                Tif::Gtc => "GTC",
+                Tif::Ioc => "IOC",
+                Tif::Fok => "FOK",
+                Tif::Post => "PostOnly",
+            }
+            .into();
             b["price"] = price.normalize().to_string().into();
         }
         if spot {
@@ -365,5 +400,64 @@ impl Adapter for Bybit {
                 "orderId": o.venue_id,
             }))
             .private()
+    }
+
+    fn amend(
+        &self,
+        o: &OpenOrder,
+        units: Decimal,
+        price: Decimal,
+        m: &Market,
+        _: Stamp,
+    ) -> Result<Call, String> {
+        Ok(Call::post("/v5/order/amend", &[])
+            .json(json!({
+                "category": category(m.product),
+                "symbol": m.symbol,
+                "orderId": o.venue_id,
+                "qty": units.normalize().to_string(),
+                "price": price.normalize().to_string(),
+            }))
+            .private())
+    }
+
+    fn set_leverage(
+        &self,
+        m: &Market,
+        (leverage, margin): (Decimal, Margin),
+        now: Option<&Setting>,
+        _: bool,
+    ) -> Result<Vec<Call>, String> {
+        if now.and_then(|n| n.margin) != Some(margin) {
+            return Err("Bybit has one margin mode for the whole account. Change it there.".into());
+        }
+        let x = leverage.normalize().to_string();
+        Ok(vec![Call::post("/v5/position/set-leverage", &[])
+            .json(json!({
+                "category": "linear",
+                "symbol": m.symbol,
+                "buyLeverage": x,
+                "sellLeverage": x,
+            }))
+            .private()])
+    }
+
+    fn protect(&self, p: &Protect) -> Result<Vec<Call>, String> {
+        // "0" removes one.
+        let price = |x: Option<Decimal>| x.unwrap_or_default().normalize().to_string();
+        Ok(vec![Call::post("/v5/position/trading-stop", &[])
+            .json(json!({
+                "category": "linear",
+                "symbol": p.market.symbol,
+                "tpslMode": "Full",
+                "positionIdx": match (p.hedge, p.position.dir) {
+                    (false, _) => 0,
+                    (true, Dir::Long) => 1,
+                    (true, Dir::Short) => 2,
+                },
+                "takeProfit": price(p.take_profit),
+                "stopLoss": price(p.stop_loss),
+            }))
+            .private()])
     }
 }

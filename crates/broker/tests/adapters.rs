@@ -2,7 +2,7 @@
 mod common;
 use common::params;
 use openwick_broker::{adapters::*, *};
-use openwick_trade::{Kind, Side};
+use openwick_trade::{Kind, Side, Tif};
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
 
@@ -41,6 +41,7 @@ fn order(dir: Dir, action: Action, hedge: bool) -> Order {
         qty: d("0.1"),
         units: d("0.1"),
         kind: Kind::Market,
+        tif: Tif::Gtc,
         take_profit: None,
         stop_loss: None,
         last: d("50000"),
@@ -307,6 +308,7 @@ fn kraken_accounts_are_read() {
                 json!({ "accounts": { "flex": { "portfolioValue": 1000.5, "availableMargin": 900 } } }),
                 json!({ "openPositions": [{ "side": "short", "symbol": "PF_XBTUSD", "price": 48000.5, "size": 0.25 }] }),
                 json!({ "openOrders": [] }),
+                json!({ "leveragePreferences": [] }),
             ],
             &markets,
         )

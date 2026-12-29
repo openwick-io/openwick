@@ -1,4 +1,4 @@
-use openwick_trade::{Kind, Side, Size};
+use openwick_trade::{Kind, Side, Size, Tif, Total};
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -36,6 +36,8 @@ pub struct Market {
     pub max_market_qty: Option<Decimal>,
     /// In the quote currency.
     pub min_value: Decimal,
+    /// `None`: the broker says so only in another place.
+    pub max_leverage: Option<Decimal>,
     pub open: bool,
 }
 
@@ -100,9 +102,79 @@ pub struct Ask {
     pub size: Size,
     pub kind: Kind,
     #[serde(default)]
+    pub tif: Tif,
+    #[serde(default)]
     pub take_profit: Option<Decimal>,
     #[serde(default)]
     pub stop_loss: Option<Decimal>,
+}
+
+fn one() -> Decimal {
+    Decimal::ONE
+}
+
+/// One amount spread over many limit orders in a price range.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridAsk {
+    pub market: MarketKey,
+    pub dir: Dir,
+    pub action: Action,
+    pub from: Decimal,
+    pub to: Decimal,
+    pub count: u32,
+    pub total: Total,
+    #[serde(default = "one")]
+    pub skew: Decimal,
+    #[serde(default)]
+    pub tif: Tif,
+    #[serde(default)]
+    pub take_profit: Option<Decimal>,
+    #[serde(default)]
+    pub stop_loss: Option<Decimal>,
+}
+
+/// Everything that can be done with an account.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Command {
+    Place {
+        ask: Ask,
+    },
+    Grid {
+        grid: GridAsk,
+    },
+    /// Of a waiting limit order. `qty` is the whole size, in the base currency.
+    Amend {
+        id: String,
+        price: Option<Decimal>,
+        qty: Option<Decimal>,
+    },
+    /// Take profit and stop loss of a whole position. `None` removes one.
+    Protect {
+        symbol: String,
+        dir: Dir,
+        take_profit: Option<Decimal>,
+        stop_loss: Option<Decimal>,
+    },
+    Leverage {
+        symbol: String,
+        leverage: Decimal,
+        margin: Margin,
+    },
+    /// From long to short or back, same size.
+    Reverse {
+        symbol: String,
+        dir: Dir,
+    },
+    Cancel {
+        id: String,
+    },
+    CancelGrid {
+        grid: String,
+    },
+    /// Not the take profits and stop losses.
+    CancelAll,
 }
 
 /// A checked order, ready for an adapter.
@@ -117,6 +189,7 @@ pub struct Order {
     /// In the broker's unit.
     pub units: Decimal,
     pub kind: Kind,
+    pub tif: Tif,
     pub take_profit: Option<Decimal>,
     pub stop_loss: Option<Decimal>,
     /// The broker's last price.
@@ -180,6 +253,17 @@ pub struct Position {
     pub leverage: Option<Decimal>,
     pub margin: Option<Margin>,
     pub liquidation: Option<Decimal>,
+    /// Of the whole position. Filled in from the open orders.
+    pub take_profit: Option<Decimal>,
+    pub stop_loss: Option<Decimal>,
+}
+
+/// What the user set for one futures market.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Setting {
+    pub symbol: String,
+    pub leverage: Option<Decimal>,
+    pub margin: Option<Margin>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -197,6 +281,29 @@ pub struct OpenOrder {
     pub reduce: bool,
     /// Kept in the broker's separate list for take profit, stop loss and trigger orders.
     pub trigger: bool,
+    /// A waiting limit order, so its price and size can be changed.
+    pub plain: bool,
+    pub post: bool,
+    /// Closes the whole position when triggered.
+    pub whole: bool,
+    /// The grid it belongs to. Filled in from the journal.
+    pub grid: Option<String>,
+}
+
+impl OpenOrder {
+    /// Whether this is the take profit or stop loss of that position.
+    pub fn guards(&self, p: &Position) -> bool {
+        let closing = if p.dir == Dir::Long {
+            Side::Sell
+        } else {
+            Side::Buy
+        };
+        self.trigger
+            && self.whole
+            && self.market.product == Product::Linear
+            && self.market.symbol == p.symbol
+            && self.side == closing
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -206,8 +313,8 @@ pub struct Snapshot {
     pub orders: Vec<OpenOrder>,
     /// Two positions (long and short) per market are possible.
     pub hedge: bool,
-    /// The margin mode the user set per futures market, where the broker reports it.
-    pub margins: Vec<(String, Margin)>,
+    /// Per futures market, where the broker reports it.
+    pub settings: Vec<Setting>,
     /// The broker has more open orders than were read.
     pub partial: bool,
 }

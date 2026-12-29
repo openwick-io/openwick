@@ -1,7 +1,7 @@
 //! Binance spot, and what Binance Futures has in common with it.
 
 use crate::*;
-use openwick_trade::{Kind, Side};
+use openwick_trade::{Kind, Side, Tif};
 use rust_decimal::Decimal;
 use serde_json::Value;
 
@@ -97,6 +97,7 @@ pub(super) fn markets(v: &Value, product: Product) -> Vec<Market> {
                 .and_then(|f| some(&f["minNotional"]))
                 .or_else(|| filter("MIN_NOTIONAL").and_then(|f| some(&f["notional"])))
                 .unwrap_or_default(),
+            max_leverage: None,
             open: v["status"] == "TRADING" && v["isSpotTradingAllowed"] != false,
         })
     };
@@ -131,6 +132,10 @@ pub(super) fn order(v: &Value, product: Product) -> Option<OpenOrder> {
         stop_loss: stop.filter(|_| !tp),
         reduce: v["reduceOnly"] == true || v["closePosition"] == true,
         trigger: false,
+        plain: kind == "LIMIT" || kind == "LIMIT_MAKER",
+        post: kind == "LIMIT_MAKER" || v["timeInForce"] == "GTX",
+        whole: false,
+        grid: None,
     })
 }
 
@@ -165,10 +170,17 @@ pub(super) fn place(path: &str, o: &Order, m: &Market) -> Call {
         .with("newClientOrderId", &o.id)
         .with("newOrderRespType", "ACK");
     match o.kind {
-        Kind::Limit { price } => c
-            .with("type", "LIMIT")
-            .with("timeInForce", "GTC")
-            .with("price", price.normalize().to_string()),
+        Kind::Limit { price } => {
+            let c = c.with("price", price.normalize().to_string());
+            let limit = |tif: &str| c.clone().with("type", "LIMIT").with("timeInForce", tif);
+            match (o.tif, m.product) {
+                (Tif::Gtc, _) => limit("GTC"),
+                (Tif::Ioc, _) => limit("IOC"),
+                (Tif::Fok, _) => limit("FOK"),
+                (Tif::Post, Product::Spot) => c.with("type", "LIMIT_MAKER"),
+                (Tif::Post, Product::Linear) => limit("GTX"),
+            }
+        }
         _ => c.with("type", "MARKET"),
     }
     .private()
@@ -191,6 +203,11 @@ impl Adapter for Binance {
             spot: true,
             futures: false,
             protect: false,
+            guard: Guard::None,
+            replace: true,
+            leverage: false,
+            margin_mode: false,
+            pace: 120,
             tested: Tested::Docs,
         }
     }
@@ -281,5 +298,15 @@ impl Adapter for Binance {
     }
     fn cancel(&self, o: &OpenOrder) -> Call {
         delete("/api/v3/order", o, "orderId")
+    }
+    fn read_cancelled(&self, v: &Value) -> Result<(), String> {
+        if v["status"] == "CANCELED" {
+            Ok(())
+        } else {
+            Err("Binance did not confirm the cancellation.".into())
+        }
+    }
+    fn cancelled_fill(&self, v: &Value) -> Option<Decimal> {
+        dec(&v["executedQty"])
     }
 }

@@ -1,4 +1,7 @@
-use crate::{Env, Fault, Found, Keys, Market, OpenOrder, Order, Rights, Snapshot, Submit};
+use crate::{
+    Env, Fault, Found, Keys, Margin, Market, OpenOrder, Order, Position, Rights, Setting, Snapshot,
+    Submit,
+};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use serde_json::Value;
@@ -15,6 +18,19 @@ pub enum Tested {
     Live,
 }
 
+/// How the take profit and stop loss of an open position are changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Guard {
+    None,
+    /// One request replaces both.
+    Set,
+    /// The new one can stand next to the old one, so the old one goes last.
+    Swap,
+    /// Only one of each kind may exist: the old one goes first, and comes back when the new one is refused.
+    Replace,
+}
+
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Info {
     pub id: &'static str,
@@ -25,6 +41,15 @@ pub struct Info {
     pub futures: bool,
     /// Take profit and stop loss can go with the order itself, so no moment without protection.
     pub protect: bool,
+    pub guard: Guard,
+    /// The broker cannot change an order: it is cancelled, then a new one is placed.
+    pub replace: bool,
+    /// Leverage can be set from here.
+    pub leverage: bool,
+    /// Cross or isolated can be set per market.
+    pub margin_mode: bool,
+    /// Between the orders of a grid, in milliseconds.
+    pub pace: u64,
     pub tested: Tested,
 }
 
@@ -32,6 +57,7 @@ pub struct Info {
 pub enum Method {
     Get,
     Post,
+    Put,
     Delete,
 }
 
@@ -40,6 +66,7 @@ impl Method {
         match self {
             Method::Get => "GET",
             Method::Post => "POST",
+            Method::Put => "PUT",
             Method::Delete => "DELETE",
         }
     }
@@ -149,6 +176,54 @@ pub trait Adapter: Send + Sync {
     fn read_cancelled(&self, _: &Value) -> Result<(), String> {
         Ok(())
     }
+    /// How much had been filled when the order was cancelled, in the base currency. For `Info::replace`.
+    fn cancelled_fill(&self, _: &Value) -> Option<Decimal> {
+        None
+    }
+
+    /// `units` is the whole size, including what is filled already.
+    fn amend(
+        &self,
+        _: &OpenOrder,
+        _units: Decimal,
+        _price: Decimal,
+        _: &Market,
+        _: Stamp,
+    ) -> Result<Call, String> {
+        Err(not_yet(self.info()))
+    }
+    fn read_amended(&self, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
+    /// What leads from `now` to `want`. Afterwards the account is read again and compared.
+    fn set_leverage(
+        &self,
+        _: &Market,
+        _want: (Decimal, Margin),
+        _now: Option<&Setting>,
+        _hedge: bool,
+    ) -> Result<Vec<Call>, String> {
+        Err(not_yet(self.info()))
+    }
+    fn protect(&self, _: &Protect) -> Result<Vec<Call>, String> {
+        Err(not_yet(self.info()))
+    }
+}
+
+/// Take profit and stop loss for a whole position.
+pub struct Protect<'a> {
+    pub market: &'a Market,
+    pub position: &'a Position,
+    pub hedge: bool,
+    pub take_profit: Option<Decimal>,
+    pub stop_loss: Option<Decimal>,
+    /// The ones it has now.
+    pub have: &'a [OpenOrder],
+    pub id: &'a str,
+}
+
+fn not_yet(i: Info) -> String {
+    format!("This is not built for {} yet.", i.name)
 }
 
 /// A number that may arrive as text or as a JSON number.

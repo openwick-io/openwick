@@ -33,6 +33,9 @@ pub struct Entry {
     pub market: MarketKey,
     /// For the user, for example "Buy 0.1 BTC".
     pub what: String,
+    /// The grid this order is part of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<String>,
     #[serde(flatten)]
     pub state: State,
 }
@@ -86,6 +89,13 @@ impl Journal {
 
     pub fn get(&self, id: &str) -> Option<&Entry> {
         self.last.get(id)
+    }
+
+    /// Our own ids of the orders that belong to a grid.
+    pub fn grids(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.last
+            .values()
+            .filter_map(|e| Some((e.id.as_str(), e.grid.as_deref()?)))
     }
 
     /// Orders whose outcome nobody knows.
