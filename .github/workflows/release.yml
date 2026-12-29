@@ -109,5 +109,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: openwick-${{ runner.os }}-${{ runner.arch }}-${{ strategy.job-index }}
-          path: ${{ join(fromJSON(steps.tauri.outputs.artifactPaths), '\n') }}
+          # One path per line. '\n' in an expression is not a line break, so it comes from fromJSON.
+          path: ${{ join(fromJSON(steps.tauri.outputs.artifactPaths), fromJSON('"\n"')) }}
           if-no-files-found: error
