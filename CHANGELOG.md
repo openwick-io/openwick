@@ -16,7 +16,8 @@ All notable changes to Openwick are documented here. The format follows
   money. No account needed.
   - Spot and perpetual futures: long and short, leverage up to 125x, isolated or cross margin, liquidation price.
   - Market, limit, stop, stop limit and trailing stop orders, take profit and stop loss as prices or in percent, post
-    only, immediate or cancel, fill or kill, reduce only.
+    only, immediate or cancel, fill or kill. Open and close with one click for
+    long and one for short, the size by quantity, cost or nominal value, or with a slider.
   - Grid: one amount as 2 to 100 limit orders across a price range, for example 1,000 USDT short from 50,000 to 60,000.
     See the average entry, margin and liquidation price before you send it, and cancel it as one.
   - On the chart: drag orders to another price, pull take profit and stop loss out of a position, close or cancel with

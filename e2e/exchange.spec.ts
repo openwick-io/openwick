@@ -297,13 +297,14 @@ test.describe('exchange accounts', () => {
 
   test('an order goes to the exchange, without a guess about fees', async ({ page }) => {
     await open(page, { accounts: [DEMO], chosen: 'a1' });
-    await expect(page.getByTestId('ticket-send')).toContainText('Exchange demo');
-    await expect(page.getByTestId('ticket-liquidation')).toHaveCount(0);
+    await expect(page.getByTestId('ticket')).toContainText('Exchange demo');
+    await expect(page.getByTestId('ticket-long-liquidation')).toHaveCount(0);
     await page.getByTestId('ticket-limit').click();
     await page.getByTestId('ticket-price').fill('49000');
-    await page.getByTestId('ticket-unit').selectOption('base');
+    await page.getByTestId('ticket-unit').click();
+    await page.getByTestId('ticket-unit-base').click();
     await page.getByTestId('ticket-size').fill('0.01');
-    await page.getByTestId('ticket-send').click();
+    await page.getByTestId('ticket-long').click();
     await expect(page.getByTestId('toast-exchange')).toContainText('Exchange demo');
     expect(await commands(page)).toEqual([
       {
@@ -324,15 +325,14 @@ test.describe('exchange accounts', () => {
 
   test('a short grid goes to the exchange as one command', async ({ page }) => {
     await open(page, { accounts: [DEMO], chosen: 'a1' });
-    await page.getByTestId('ticket-sell').click();
     await page.getByTestId('ticket-grid').click();
     await page.getByTestId('ticket-from').fill('51000');
     await page.getByTestId('ticket-to').fill('60000');
     await page.getByTestId('ticket-count').fill('8');
-    await page.getByTestId('ticket-unit').selectOption('quote');
+    await page.getByTestId('ticket-unit').click();
+    await page.getByTestId('ticket-unit-quote').click();
     await page.getByTestId('ticket-size').fill('1000');
-    await expect(page.getByTestId('ticket-send')).toContainText('in 8 orders');
-    await page.getByTestId('ticket-send').click();
+    await page.getByTestId('ticket-short').click();
     await expect.poll(() => commands(page)).toHaveLength(1);
     expect((await commands(page))[0]).toMatchObject({
       do: 'grid',
@@ -402,7 +402,7 @@ test.describe('exchange accounts', () => {
     await open(page, { accounts: [LIVE], chosen: 'a2' });
     await expect(page.getByTestId('account-menu').first()).toContainText('Real money');
     await expect(page.getByText('This account is view only.')).toBeVisible();
-    await expect(page.getByTestId('ticket-send')).toBeDisabled();
+    await expect(page.getByTestId('ticket-long')).toBeDisabled();
     await expect(page.getByTestId(`position-${PERP}`)).toBeVisible();
     await expect(page.getByTestId(`close-${PERP}`)).toBeHidden();
     await page.getByTestId('trade-orders').click();
@@ -452,6 +452,10 @@ test.describe('exchange accounts', () => {
       chosen: 'a1',
       snapshot: { positions: [], orders: [], settings: [] },
     });
+    // A cost says nothing without the leverage.
+    await page.getByTestId('ticket-size').fill('100');
+    await expect(page.getByTestId('ticket-long')).toBeDisabled();
+    await expect(page.getByTestId('ticket-long-why')).toContainText('leverage first');
     await expect(page.getByTestId('ticket-margin-mode')).toHaveValue('');
     await expect(page.getByTestId('ticket-leverage')).toHaveValue('');
     await page.getByTestId('ticket-margin-mode').selectOption('cross');
@@ -476,7 +480,7 @@ test.describe('exchange accounts', () => {
     await open(page, { accounts: [DEMO], chosen: 'a1' }, 'bybit:BTCUSDT.P');
     await page.getByTestId('ticket-elsewhere').click();
     await expect(page.locator('.symbol-btn')).toContainText('Bitget');
-    await expect(page.getByTestId('ticket-send')).toBeVisible();
+    await expect(page.getByTestId('ticket-long')).toBeVisible();
   });
 
   test('two buttons to begin with, and connecting happens in the app', async ({ page }) => {

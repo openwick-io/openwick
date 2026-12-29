@@ -274,7 +274,7 @@ test.describe('phone layout', () => {
     await page.getByTestId('ph-menu-trade').tap();
     await page.getByTestId('paper-start-ticket').tap();
     await page.getByTestId('ticket-pct-25').tap();
-    await page.getByTestId('ticket-send').tap();
+    await page.getByTestId('ticket-long').tap();
     await expect(page.getByTestId('position-binance:BTCUSDT')).toBeVisible();
   });
 });
