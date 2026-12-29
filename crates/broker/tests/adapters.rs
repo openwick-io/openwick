@@ -18,6 +18,10 @@ fn fixture(id: &str) -> Vec<Value> {
     let one = |s: &str| vec![serde_json::from_str(s).unwrap()];
     match id {
         "bitget" => serde_json::from_str(include_str!("fixtures/bitget_markets.json")).unwrap(),
+        "binance" => one(include_str!("fixtures/binance_markets.json")),
+        "binance-futures" => one(include_str!("fixtures/binance_futures_markets.json")),
+        "bybit" => serde_json::from_str(include_str!("fixtures/bybit_markets.json")).unwrap(),
+        "bitunix" => one(include_str!("fixtures/bitunix_markets.json")),
         "kraken" => one(include_str!("fixtures/kraken_markets.json")),
         "kraken-futures" => one(include_str!("fixtures/kraken_futures_markets.json")),
         _ => panic!("Add the recorded markets of {id}."),
@@ -42,6 +46,7 @@ fn order(dir: Dir, action: Action, hedge: bool) -> Order {
         last: d("50000"),
         hedge,
         margin: Some(Margin::Isolated),
+        position: Some("555".into()),
     }
 }
 const ALL: [(Dir, Action, Side); 4] = [
@@ -95,22 +100,24 @@ fn every_adapter_keeps_the_common_rules() {
         ] {
             for status in [200, 400, 500, 503] {
                 let r = a.open(status, body);
-                assert!(
-                    matches!(r, Err(Fault::Unclear(_))),
-                    "{} {status} {body}",
-                    info.id
-                );
+                let calm = match r {
+                    Err(Fault::Unclear(_)) => true,
+                    // An empty list can be a good answer, but never one that confirms an order.
+                    Ok(v) => status == 200 && matches!(a.read_placed(&v), Submit::Unknown { .. }),
+                    Err(Fault::Refused(_)) => false,
+                };
+                assert!(calm, "{} {status} {body}", info.id);
             }
         }
         // An unreadable account is an error, never an empty account.
-        let blank = vec![json!({}); a.account().len()];
+        let blank = vec![json!({}); a.account(markets.first()).len()];
         assert!(a.read_account(&blank, &markets).is_err(), "{}", info.id);
         assert!(matches!(a.read_placed(&json!({})), Submit::Unknown { .. }));
 
         for m in &markets {
             let o = order(Dir::Long, Action::Open, false);
             let place = a.place(&o, m, AT).unwrap();
-            let mut calls = a.account();
+            let mut calls = a.account(markets.first());
             calls.extend(a.find(&o.id, m));
             calls.extend(a.rights());
             calls.push(place.clone());
@@ -315,4 +322,222 @@ fn dates_are_written_as_iso() {
     assert_eq!(sign::iso(0), "1970-01-01T00:00:00.000Z");
     assert_eq!(sign::iso(1_709_210_096_789), "2024-02-29T12:34:56.789Z");
     assert_eq!(sign::iso(1_798_761_599_999), "2026-12-31T23:59:59.999Z");
+}
+
+#[test]
+fn binance_and_bitunix_sign_like_their_official_examples() {
+    // Binance prints the whole parameter string; the order of the fields is ours, so only the last step is compared.
+    let sig =
+        |secret: &str, text: &str| sign::hex(&sign::hmac256(secret.as_bytes(), text.as_bytes()));
+    assert_eq!(
+        sig(
+            "NhqPtmdSJYdKjVHjA7PZj4Mge3R5YNiP1e3UZjInClVN65XAbvqqM6A7H5fATj0j",
+            "symbol=LTCBTC&side=BUY&type=LIMIT&timeInForce=GTC&quantity=1&price=0.1&recvWindow=5000&timestamp=1499827319559"
+        ),
+        "c8db56825ae71d6d79447849e617115f4a920fa2acdcab2b053c4b2838bd6b71"
+    );
+    let call = Call::get("/api/v3/order", &[("symbol", "LTCBTC")]).private();
+    let at = Stamp {
+        ms: 1499827319559,
+        nonce: 0,
+    };
+    let r = Binance
+        .request(&call, Some(&Keys::new("k", "s", "")), at, Env::Live)
+        .unwrap();
+    let text = "symbol=LTCBTC&recvWindow=5000&timestamp=1499827319559";
+    assert_eq!(
+        r.url,
+        format!(
+            "https://api.binance.com/api/v3/order?{text}&signature={}",
+            sig("s", text)
+        )
+    );
+
+    let keys = Keys::new("11111111111111111", "22222222222222222", "");
+    assert_eq!(
+        bitunix_signature(
+            &keys,
+            "33333333333333333",
+            "1747104711262",
+            "marginCoinUSDT",
+            ""
+        ),
+        "40e87256554e263e39201a3979469b7fbb640d1c7c41759abf5c6a18f937f922"
+    );
+}
+
+#[test]
+fn binance_futures_never_sends_reduce_only_in_hedge_mode() {
+    let m = btc(&BinanceFutures, Product::Linear);
+    for (dir, action, side) in ALL {
+        let send = |hedge| {
+            let c = BinanceFutures
+                .place(&order(dir, action, hedge), &m, AT)
+                .unwrap();
+            params(&encode(&c.params))
+        };
+        let (one, two) = (send(false), send(true));
+        let want = if side == Side::Buy { "BUY" } else { "SELL" };
+        assert_eq!((one["side"].as_str(), two["side"].as_str()), (want, want));
+        assert_eq!(one.contains_key("reduceOnly"), action == Action::Reduce);
+        assert!(!one.contains_key("positionSide") && !two.contains_key("reduceOnly"));
+        assert_eq!(
+            two["positionSide"],
+            if dir == Dir::Long { "LONG" } else { "SHORT" }
+        );
+    }
+}
+
+#[test]
+fn bybit_names_the_position_it_means() {
+    let m = btc(&Bybit, Product::Linear);
+    for (dir, action, side) in ALL {
+        let send = |hedge| {
+            Bybit
+                .place(&order(dir, action, hedge), &m, AT)
+                .unwrap()
+                .json
+                .unwrap()
+        };
+        let (one, two) = (send(false), send(true));
+        let want = if side == Side::Buy { "Buy" } else { "Sell" };
+        assert_eq!((&one["side"], &two["side"]), (&json!(want), &json!(want)));
+        assert_eq!(one["positionIdx"], 0);
+        assert_eq!(two["positionIdx"], if dir == Dir::Long { 1 } else { 2 });
+        assert_eq!(one["reduceOnly"], action == Action::Reduce);
+        assert_eq!(two["reduceOnly"], action == Action::Reduce);
+    }
+    let spot = btc(&Bybit, Product::Spot);
+    let mut o = order(Dir::Long, Action::Open, false);
+    let b = Bybit.place(&o, &spot, AT).unwrap().json.unwrap();
+    assert_eq!(
+        (&b["marketUnit"], &b["qty"]),
+        (&json!("baseCoin"), &json!("0.1"))
+    );
+    o.stop_loss = Some(d("40000"));
+    assert!(Bybit.place(&o, &spot, AT).is_err());
+}
+
+#[test]
+fn bitunix_side_is_the_position_in_hedge_mode() {
+    let m = btc(&Bitunix, Product::Linear);
+    for (dir, action, side) in ALL {
+        let send = |hedge| {
+            Bitunix
+                .place(&order(dir, action, hedge), &m, AT)
+                .unwrap()
+                .json
+                .unwrap()
+        };
+        let (one, two) = (send(false), send(true));
+        assert_eq!(one["side"], if side == Side::Buy { "BUY" } else { "SELL" });
+        assert_eq!(one["reduceOnly"] == true, action == Action::Reduce);
+        assert!(one["tradeSide"].is_null());
+        assert_eq!(two["side"], if dir == Dir::Long { "BUY" } else { "SELL" });
+        assert_eq!(
+            two["tradeSide"],
+            if action == Action::Open {
+                "OPEN"
+            } else {
+                "CLOSE"
+            }
+        );
+        assert_eq!(two["positionId"] == "555", action == Action::Reduce);
+    }
+    let all = Bitunix.read_markets(&fixture("bitunix"));
+    assert!(all.iter().any(|m| m.base == "1000PEPE"));
+    assert!(Bitunix
+        .read_cancelled(&json!({ "failureList": [{ "errorMsg": "no" }] }))
+        .is_err());
+    assert!(Bitunix
+        .read_cancelled(&json!({ "failureList": [] }))
+        .is_ok());
+}
+
+#[test]
+fn duplicates_and_timeouts_are_never_a_no() {
+    let refused = |a: &dyn Adapter, status, body: Value| match a.open(status, &body.to_string()) {
+        Err(Fault::Refused(_)) => true,
+        Err(Fault::Unclear(_)) => false,
+        Ok(v) => panic!("{v}"),
+    };
+    let binance =
+        |code: i64, msg: &str| refused(&Binance, 400, json!({ "code": code, "msg": msg }));
+    assert!(binance(
+        -2010,
+        "Account has insufficient balance for requested action."
+    ));
+    assert!(binance(-2019, "Margin is insufficient."));
+    assert!(!binance(-2010, "Duplicate order sent."));
+    for code in [-1000, -1001, -1006, -1007, -4116] {
+        assert!(!binance(code, "x"), "{code}");
+    }
+    let bybit = |code: i64| refused(&Bybit, 200, json!({ "retCode": code, "retMsg": "x" }));
+    assert!(bybit(110007) && bybit(170131));
+    for code in [10000, 10014, 10016, 110072, 110079, 170007, 170032] {
+        assert!(!bybit(code), "{code}");
+    }
+    let bitunix = |code: i64| refused(&Bitunix, 200, json!({ "code": code, "msg": "x" }));
+    assert!(bitunix(20003));
+    for code in [10001, 10009, 30042] {
+        assert!(!bitunix(code), "{code}");
+    }
+}
+
+#[test]
+fn futures_accounts_are_read() {
+    let s = BinanceFutures
+        .read_account(
+            &[
+                json!({ "dualSidePosition": false }),
+                json!({ "assets": [{ "asset": "USDT", "walletBalance": "100", "availableBalance": "80" }] }),
+                json!([{ "symbol": "BTCUSDT", "positionSide": "BOTH", "positionAmt": "-0.2", "entryPrice": "48000",
+                    "markPrice": "47000", "unRealizedProfit": "200", "liquidationPrice": "0" }]),
+                json!([{ "symbol": "BTCUSDT", "marginType": "CROSSED", "leverage": 20 }]),
+                json!([]),
+                json!([{ "algoId": 9, "symbol": "BTCUSDT", "side": "BUY", "orderType": "STOP_MARKET",
+                    "triggerPrice": "50000", "closePosition": true }]),
+            ],
+            &[],
+        )
+        .unwrap();
+    let p = &s.positions[0];
+    assert_eq!(
+        (p.dir, p.qty, p.leverage),
+        (Dir::Short, d("0.2"), Some(d("20")))
+    );
+    assert_eq!((p.margin, p.liquidation), (Some(Margin::Cross), None));
+    assert_eq!(
+        (s.orders[0].stop_loss, s.orders[0].trigger),
+        (Some(d("50000")), true)
+    );
+
+    let empty = json!({ "list": [] });
+    let mut a = vec![
+        json!({ "marginMode": "ISOLATED_MARGIN" }),
+        empty.clone(),
+        empty.clone(),
+    ];
+    a.push(json!({ "list": [{ "symbol": "BTCUSDT", "side": "Buy", "size": "0.1", "avgPrice": "48000", "liqPrice": "" }] }));
+    a.extend([empty.clone(), empty.clone(), empty]);
+    a.push(
+        json!({ "list": [{ "positionIdx": 1, "size": "0.1" }, { "positionIdx": 2, "size": "0" }] }),
+    );
+    let s = Bybit.read_account(&a, &[]).unwrap();
+    assert!(s.hedge && s.positions[0].margin == Some(Margin::Isolated));
+
+    // The examples of the Bitunix documentation.
+    let s = Bitunix
+        .read_account(
+            &[
+                json!([{ "marginCoin": "USDT", "available": "1000", "frozen": "0", "margin": "10", "positionMode": "HEDGE" }]),
+                json!([{ "positionId": "12345678", "symbol": "BTCUSDT", "qty": "0.5", "side": "LONG", "marginMode": "ISOLATION",
+                    "leverage": 100, "unrealizedPNL": "1.5", "liqPrice": "22209", "avgOpenPrice": "1.0" }]),
+                json!({ "orderList": [], "total": 0 }),
+                json!([{ "id": "123", "positionId": "12345678", "symbol": "BTCUSDT", "tpPrice": "70000", "slPrice": "50000", "slQty": "0.01" }]),
+            ],
+            &[],
+        )
+        .unwrap();
+    assert!(s.hedge && s.orders[0].side == Side::Sell && s.orders[0].stop_loss == Some(d("50000")));
 }

@@ -185,7 +185,7 @@ impl Adapter for Kraken {
         }
     }
 
-    fn account(&self) -> Vec<Call> {
+    fn account(&self, _: Option<&Market>) -> Vec<Call> {
         vec![
             Call::post("/0/private/BalanceEx", &[]).private(),
             Call::post("/0/private/OpenOrders", &[]).private(),
