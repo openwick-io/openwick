@@ -1,18 +1,18 @@
 import { useRef, useState } from 'react';
-import { accountWord } from '../../trade/broker';
+import { accountWord } from '../../trade/exchange';
 import type { Trading } from '../../trade/useTrading';
 import { Icon } from '../icons';
 import { useDismiss } from '../ui';
 
-/** Which account is traded with: paper, or one at a broker. */
+/** Which account is traded with: paper, or one at an exchange. */
 export function AccountMenu({ t }: { t: Trading }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, () => setOpen(false), open);
-  const { broker } = t;
-  const now = broker.account;
-  /** Only the desktop app knows brokers: not the website, and not the Android app. */
-  const desktop = broker.overview !== null;
+  const { exchange } = t;
+  const now = exchange.account;
+  /** Only the desktop app knows exchanges: not the website, and not the Android app. */
+  const desktop = exchange.overview !== null;
   const pick = (fn: () => void) => () => {
     setOpen(false);
     fn();
@@ -25,7 +25,7 @@ export function AccountMenu({ t }: { t: Trading }) {
       aria-checked={(now?.id ?? null) === id}
       className={(now?.id ?? null) === id ? 'active' : ''}
       data-testid={`account-${id ?? 'paper'}`}
-      onClick={pick(() => broker.choose(id))}
+      onClick={pick(() => exchange.choose(id))}
     >
       <span>{name}</span>
       <small className={live ? 'down' : ''}>{note}</small>
@@ -48,7 +48,7 @@ export function AccountMenu({ t }: { t: Trading }) {
       {open && (
         <div className="acc-list" role="menu">
           {item(null, 'Paper', 'Invented money')}
-          {broker.overview?.accounts.map((a) =>
+          {exchange.overview?.accounts.map((a) =>
             item(a.id, a.name, accountWord(a), a.env === 'live'),
           )}
           <hr />
@@ -57,7 +57,7 @@ export function AccountMenu({ t }: { t: Trading }) {
               type="button"
               role="menuitem"
               data-testid="account-settings"
-              onClick={pick(() => broker.open(now.id))}
+              onClick={pick(() => exchange.open(now.id))}
             >
               Account settings
             </button>
@@ -67,9 +67,9 @@ export function AccountMenu({ t }: { t: Trading }) {
             role="menuitem"
             disabled={!desktop || t.demo}
             data-testid="account-connect"
-            onClick={pick(() => broker.open())}
+            onClick={pick(() => exchange.open())}
           >
-            <span>Connect broker</span>
+            <span>Connect exchange</span>
             {!desktop && <small>Desktop app</small>}
           </button>
         </div>
@@ -79,33 +79,33 @@ export function AccountMenu({ t }: { t: Trading }) {
 }
 
 /** What the user has to know or do before trading goes on. */
-export function BrokerNotes({ t }: { t: Trading }) {
-  const { broker } = t;
-  const { account: a, info } = broker;
+export function ExchangeNotes({ t }: { t: Trading }) {
+  const { exchange } = t;
+  const { account: a, info } = exchange;
   if (!a || !info) return null;
   return (
     <>
-      {broker.questions.map((q) => (
-        <div key={q.id} className="acc-note warn" role="alert" data-testid="broker-question">
+      {exchange.questions.map((q) => (
+        <div key={q.id} className="acc-note warn" role="alert" data-testid="exchange-question">
           <span>
             Not confirmed: <b>{q.what}</b>. Look at {info.name}.
           </span>
-          <button type="button" className="btn small" onClick={broker.checkAgain}>
+          <button type="button" className="btn small" onClick={exchange.checkAgain}>
             Check again
           </button>
           <button
             type="button"
             className="btn small"
-            data-testid="broker-unlock"
-            onClick={() => broker.dismiss(q.id)}
+            data-testid="exchange-unlock"
+            onClick={() => exchange.dismiss(q.id)}
           >
             It is not there
           </button>
         </div>
       ))}
-      {broker.problem && broker.state.status === 'ready' && (
+      {exchange.problem && exchange.state.status === 'ready' && (
         <div className="acc-note" role="status">
-          <span>Not up to date: {broker.problem}</span>
+          <span>Not up to date: {exchange.problem}</span>
         </div>
       )}
     </>
@@ -114,14 +114,14 @@ export function BrokerNotes({ t }: { t: Trading }) {
 
 /** An account that may only be looked at: leads to where that is changed. */
 export function ViewOnly({ t }: { t: Trading }) {
-  const a = t.broker.account;
-  if (!a || a.trading || (a.env === 'live' && !t.broker.overview?.live_orders)) return null;
+  const a = t.exchange.account;
+  if (!a || a.trading || (a.env === 'live' && !t.exchange.overview?.live_orders)) return null;
   return (
     <button
       type="button"
       className="btn"
-      data-testid="broker-view-only"
-      onClick={() => t.broker.open(a.id)}
+      data-testid="exchange-view-only"
+      onClick={() => t.exchange.open(a.id)}
     >
       Turn on trading
     </button>

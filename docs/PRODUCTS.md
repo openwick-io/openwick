@@ -382,7 +382,7 @@ or image.
 - **Creators:** marketplace terms (IP ownership, takedown, no front-running, KYC via Stripe Connect), independent-contractor status.
 - **Data licensing** (§7.2) and **GDPR** (account data minimal, delete-account endpoint, DPA with processors).
 - **No custody, no brokerage, no advice** stays a product rule. The app only sends the user's own orders from their
-  device to their own broker.
+  device to their own exchange.
 
 ## 10. Phases and exit criteria
 

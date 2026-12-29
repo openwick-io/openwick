@@ -1,19 +1,19 @@
 /**
- * The window for API keys and confirmations (`apps/app/src-tauri/src/broker.rs`). On purpose without React, without
+ * The window for API keys and confirmations (`apps/app/src-tauri/src/exchange.rs`). On purpose without React, without
  * the app's code and without anything from the internet: what this page shows comes from the Rust side only.
  */
 import { invoke } from '@tauri-apps/api/core';
 import '../styles.css';
 import './trusted.css';
-import type { Account, BrokerInfo, Show } from '../trade/broker-types';
+import type { Account, ExchangeInfo, Show } from '../trade/exchange-types';
 
 type Page =
-  | { page: 'connect'; broker: string | null; account: string | null }
+  | { page: 'connect'; exchange: string | null; account: string | null }
   | { page: 'account'; account: string }
-  | { page: 'confirm'; id: string; account: Account; broker: string; show: Show };
+  | { page: 'confirm'; id: string; account: Account; exchange: string; show: Show };
 interface State {
   page: Page | null;
-  brokers: BrokerInfo[];
+  exchanges: ExchangeInfo[];
   accounts: Account[];
   live_orders: boolean;
 }
@@ -56,7 +56,7 @@ const mode = (env: Account['env'], ...rest: string[]) =>
     { className: 'mode' },
     el('b', {
       className: env,
-      textContent: env === 'live' ? 'Real money' : 'Broker demo',
+      textContent: env === 'live' ? 'Real money' : 'Exchange demo',
     }),
     rest.filter(Boolean).join(' · '),
   );
@@ -81,8 +81,8 @@ const problem = () => {
 };
 
 function pick(s: State) {
-  const list = el('div', { className: 'brokers' });
-  for (const b of s.brokers) {
+  const list = el('div', { className: 'exchanges' });
+  for (const b of s.exchanges) {
     const tags = [b.spot && 'Spot', b.futures && 'Futures', b.demo && 'Demo'].filter(Boolean);
     const item = el(
       'button',
@@ -91,10 +91,10 @@ function pick(s: State) {
       el('span', { className: 'tags', textContent: tags.join(' · ') }),
     );
     item.onclick = () => connect(s, b, null);
-    list.append(id(item, `broker-${b.id}`));
+    list.append(id(item, `exchange-${b.id}`));
   }
   show(
-    el('h1', { textContent: 'Connect broker' }),
+    el('h1', { textContent: 'Connect exchange' }),
     list,
     el('p', {
       className: 'note',
@@ -103,7 +103,7 @@ function pick(s: State) {
   );
 }
 
-function connect(s: State, b: BrokerInfo, account: Account | null) {
+function connect(s: State, b: ExchangeInfo, account: Account | null) {
   let env: Account['env'] = account?.env ?? (b.demo ? 'demo' : 'live');
   const secret = { type: 'password' } as const;
   const key = text('trusted-key');
@@ -114,7 +114,7 @@ function connect(s: State, b: BrokerInfo, account: Account | null) {
   const seg = el('div', { className: 'seg' });
   const hint = el('p', { className: 'note' });
   const kinds = [
-    ['demo', 'Broker demo'],
+    ['demo', 'Exchange demo'],
     ['live', 'Real money'],
   ] as const;
   const draw = () => {
@@ -147,7 +147,7 @@ function connect(s: State, b: BrokerInfo, account: Account | null) {
     busy(send, error, async () => {
       await invoke('trusted_connect', {
         entered: {
-          broker: b.id,
+          exchange: b.id,
           env,
           name: name.value.trim() || b.name,
           key: key.value,
@@ -183,7 +183,7 @@ function connect(s: State, b: BrokerInfo, account: Account | null) {
 }
 
 function account(s: State, a: Account) {
-  const b = s.brokers.find((x) => x.id === a.broker) as BrokerInfo;
+  const b = s.exchanges.find((x) => x.id === a.exchange) as ExchangeInfo;
   const live = a.env === 'live';
   const locked = live && !s.live_orders;
   const name = text('account-name', { value: a.name, maxLength: 40 });
@@ -286,7 +286,7 @@ function confirm(p: Extract<Page, { page: 'confirm' }>) {
   yes.disabled = true;
   setTimeout(() => (yes.disabled = false), 700);
   show(
-    mode(p.account.env, p.broker, p.account.name === p.broker ? '' : p.account.name),
+    mode(p.account.env, p.exchange, p.account.name === p.exchange ? '' : p.account.name),
     id(el('h1', { textContent: p.show.title }), 'confirm-title'),
     p.show.lines.length > 0 && lines,
     ...p.show.warnings.map((w) => el('p', { className: 'warn', textContent: w })),
@@ -304,7 +304,7 @@ async function load() {
     const a = s.accounts.find((x) => x.id === p.account);
     return a ? account(s, a) : close();
   }
-  const b = s.brokers.find((x) => x.id === p.broker);
+  const b = s.exchanges.find((x) => x.id === p.exchange);
   return b ? connect(s, b, null) : pick(s);
 }
 

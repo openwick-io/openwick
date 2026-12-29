@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-exchange-run"
+description = "Enables the exchange_run command without any pre-configured scope."
+commands.allow = ["exchange_run"]
+
+[[permission]]
+identifier = "deny-exchange-run"
+description = "Denies the exchange_run command without any pre-configured scope."
+commands.deny = ["exchange_run"]

@@ -9,4 +9,4 @@ vendor
 openwick-engine
 apps/app/src/generated
 apps/app/src/trade/wasm
-crates/broker/tests/fixtures/
+crates/exchange/tests/fixtures/

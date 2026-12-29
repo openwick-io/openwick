@@ -58,7 +58,7 @@ export interface GridQuote {
   liquidation: string | null;
   at_once: number;
 }
-/** Null: the broker does not say. Never filled with a guess, because it is sent back when one of the two changes. */
+/** Null: the exchange does not say. Never filled with a guess, because it is sent back when one of the two changes. */
 export interface Margin {
   leverage: string | null;
   cross: boolean | null;
@@ -74,7 +74,7 @@ export interface Position {
 }
 
 export interface Order {
-  /** A number in the paper account, text at a broker. */
+  /** A number in the paper account, text at an exchange. */
   id: number | string;
   instrument: Instrument;
   side: Side;
@@ -92,7 +92,7 @@ export interface Order {
   reduce_only?: boolean;
   tif?: Tif;
   grid?: number | string | null;
-  /** At a broker: how much of it is filled, and whether it can only be cancelled. */
+  /** At an exchange: how much of it is filled, and whether it can only be cancelled. */
   filled?: string;
   fixed?: boolean;
   /** For a futures entry: placed when it fills. */

@@ -3391,8 +3391,8 @@ version = "0.6.0"
 dependencies = [
  "keyring",
  "opener",
- "openwick-broker",
  "openwick-core",
+ "openwick-exchange",
  "openwick-mcp",
  "openwick-script",
  "serde",
@@ -3416,7 +3416,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "openwick-broker"
+name = "openwick-core"
+version = "0.6.0"
+dependencies = [
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "openwick-exchange"
 version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
@@ -3429,17 +3440,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "zeroize",
-]
-
-[[package]]
-name = "openwick-core"
-version = "0.6.0"
-dependencies = [
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]

@@ -2,7 +2,7 @@ mod agent;
 mod auth;
 mod background;
 #[cfg(desktop)]
-mod broker;
+mod exchange;
 mod script;
 
 use openwick_core::{binance::BinanceClient, Candle, CoreError, Interval};
@@ -55,7 +55,7 @@ pub fn run() {
     // the app's loopback server while the browser is in front).
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
-    let builder = background::install(builder).manage(broker::Broker::default());
+    let builder = background::install(builder).manage(exchange::Exchange::default());
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_opener::init());
@@ -78,35 +78,35 @@ pub fn run() {
             agent::agent_reply,
             agent::agent_command,
             #[cfg(desktop)]
-            broker::broker_overview,
+            exchange::exchange_overview,
             #[cfg(desktop)]
-            broker::broker_open,
+            exchange::exchange_open,
             #[cfg(desktop)]
-            broker::broker_snapshot,
+            exchange::exchange_snapshot,
             #[cfg(desktop)]
-            broker::broker_markets,
+            exchange::exchange_markets,
             #[cfg(desktop)]
-            broker::broker_history,
+            exchange::exchange_history,
             #[cfg(desktop)]
-            broker::broker_questions,
+            exchange::exchange_questions,
             #[cfg(desktop)]
-            broker::broker_run,
+            exchange::exchange_run,
             #[cfg(desktop)]
-            broker::broker_dismiss,
+            exchange::exchange_dismiss,
             #[cfg(desktop)]
-            broker::trusted_state,
+            exchange::trusted_state,
             #[cfg(desktop)]
-            broker::trusted_connect,
+            exchange::trusted_connect,
             #[cfg(desktop)]
-            broker::trusted_save,
+            exchange::trusted_save,
             #[cfg(desktop)]
-            broker::trusted_remove,
+            exchange::trusted_remove,
             #[cfg(desktop)]
-            broker::trusted_rights,
+            exchange::trusted_rights,
             #[cfg(desktop)]
-            broker::trusted_answer,
+            exchange::trusted_answer,
             #[cfg(desktop)]
-            broker::trusted_close
+            exchange::trusted_close
         ])
         .build(tauri::generate_context!())
         .expect("error while running Openwick")
@@ -132,7 +132,7 @@ mod tests {
         Manager, WebviewWindowBuilder,
     };
 
-    /// The most important rule of the broker windows: a page that got into the main window cannot read keys, switch
+    /// The most important rule of the exchange windows: a page that got into the main window cannot read keys, switch
     /// trading on or confirm an order.
     #[test]
     fn each_window_only_has_its_own_commands() {
@@ -181,8 +181,8 @@ mod tests {
             assert!(!allowed("main", cmd) && !allowed("other", cmd), "{cmd}");
         }
         for cmd in [
-            "broker_run",
-            "broker_snapshot",
+            "exchange_run",
+            "exchange_snapshot",
             "keychain_get",
             "public_get",
         ] {
