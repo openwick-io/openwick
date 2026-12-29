@@ -18,27 +18,33 @@ const futures = async (page: Page) => {
 const number = async (page: Page, id: string) =>
   Number((await page.getByTestId(id).innerText()).replace(/[^\d.]/g, ''));
 const lastPrice = async (page: Page) =>
-  Number((await page.locator('.tk-market .num').innerText()).replace(/,/g, ''));
+  Number((await page.getByTestId('ticket-last').innerText()).replace(/,/g, ''));
+/** What the number in the size field means. */
+const sizeBy = async (page: Page, unit: 'base' | 'margin' | 'quote') => {
+  await page.getByTestId('ticket-unit').click();
+  await page.getByTestId(`ticket-unit-${unit}`).click();
+};
 const canvas = (page: Page) => page.getByLabel('Price chart').first();
 
 test.describe('paper trading', () => {
   test('a short grid: 1,000 across a range with 10x', async ({ page }) => {
     await futures(page);
     const last = await lastPrice(page);
-    await page.getByTestId('ticket-sell').click();
     await page.getByTestId('ticket-grid').click();
     await page.getByTestId('ticket-from').fill((last * 1.01).toFixed(1));
     await page.getByTestId('ticket-to').fill((last * 1.2).toFixed(1));
     await page.getByTestId('ticket-count').fill('8');
-    await page.getByTestId('ticket-unit').selectOption('quote');
+    await sizeBy(page, 'quote');
     await page.getByTestId('ticket-size').fill('1000');
-    await expect(page.getByTestId('ticket-send')).toContainText('in 8 orders');
+    // Buying the same range would be one market order, so that button says no.
+    await expect(page.getByTestId('ticket-long')).toBeDisabled();
+    await expect(page.getByTestId('ticket-long-why')).toContainText('below the price');
     expect(await number(page, 'ticket-value')).toBeGreaterThan(990);
-    expect(await number(page, 'ticket-margin')).toBeLessThan(101);
+    expect(await number(page, 'ticket-short-cost')).toBeLessThan(101);
     const average = await number(page, 'ticket-average');
     expect(average).toBeGreaterThan(last * 1.01);
-    expect(await number(page, 'ticket-liquidation')).toBeGreaterThan(average);
-    await page.getByTestId('ticket-send').click();
+    expect(await number(page, 'ticket-short-liquidation')).toBeGreaterThan(average);
+    await page.getByTestId('ticket-short').click();
     await page.getByTestId('trade-orders').click();
     const row = page.locator('[data-testid^="grid-"]').first();
     await expect(row).toContainText('Grid, 8 orders');
@@ -48,11 +54,58 @@ test.describe('paper trading', () => {
     await expect(page.getByText('No open orders.')).toBeVisible();
   });
 
+  test('by cost, by nominal value and by quantity mean the same order', async ({ page }) => {
+    await futures(page);
+    // By cost at first: 100 of margin with 10x is a position of 1,000.
+    await page.getByTestId('ticket-size').fill('100');
+    expect(await number(page, 'ticket-value')).toBeGreaterThan(985);
+    expect(await number(page, 'ticket-value')).toBeLessThanOrEqual(1000);
+    const qty = await number(page, 'ticket-qty');
+    await sizeBy(page, 'quote');
+    await expect(page.getByTestId('ticket-size')).toHaveValue('');
+    await page.getByTestId('ticket-size').fill('1000');
+    expect(await number(page, 'ticket-long-cost')).toBeLessThan(102);
+    expect(Math.abs((await number(page, 'ticket-qty')) - qty)).toBeLessThan(qty * 0.02);
+    await sizeBy(page, 'base');
+    await page.getByTestId('ticket-size').fill(String(qty));
+    expect(await number(page, 'ticket-value')).toBeGreaterThan(980);
+    // The choice is kept.
+    await page.reload();
+    await page.getByTestId('ticket-unit').click();
+    await expect(page.getByTestId('ticket-unit-base')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test('the slider, then close half of a short from the ticket', async ({ page }) => {
+    await futures(page);
+    await page.getByTestId('ticket-close').click();
+    await expect(page.getByTestId('ticket-available')).toHaveText('Nothing to close');
+    await page.getByTestId('ticket-open').click();
+    await page.getByTestId('ticket-pct-25').click();
+    await expect(page.getByTestId('ticket-slider')).toHaveValue('25');
+    const cost = await number(page, 'ticket-short-cost');
+    expect(cost).toBeGreaterThan(2400);
+    expect(cost).toBeLessThan(2510);
+    await page.getByTestId('ticket-short').click();
+    const row = page.getByTestId(`position-${PERP}`);
+    await expect(row).toContainText('short');
+    await page.getByTestId('ticket-close').click();
+    await expect(page.getByTestId('ticket-available')).toContainText('BTC short');
+    const all = await number(page, 'ticket-available');
+    await page.getByTestId('ticket-pct-50').click();
+    await expect(page.getByTestId('ticket-long')).toBeDisabled();
+    await page.getByTestId('ticket-short').click();
+    await expect
+      .poll(async () => (await number(page, 'ticket-available')) / all)
+      .toBeCloseTo(0.5, 1);
+    await expect(row).toContainText('short');
+  });
+
   test('a position: stop loss, close a part, reverse', async ({ page }) => {
     await futures(page);
     const last = await lastPrice(page);
+    await sizeBy(page, 'base');
     await page.getByTestId('ticket-size').fill('0.4');
-    await page.getByTestId('ticket-send').click();
+    await page.getByTestId('ticket-long').click();
     const row = page.getByTestId(`position-${PERP}`);
     await expect(row).toContainText('long');
     await expect(row).toContainText('10x isolated');
@@ -73,14 +126,15 @@ test.describe('paper trading', () => {
 
   test('two labels side by side: the shifted one can still be closed', async ({ page }) => {
     await futures(page);
+    await sizeBy(page, 'base');
     await page.getByTestId('ticket-size').fill('0.1');
-    await page.getByTestId('ticket-send').click();
-    await expect(page.getByTestId(`position-${PERP}`)).toBeVisible();
     const last = await lastPrice(page);
+    await page.getByTestId('ticket-long').click();
+    await expect(page.getByTestId(`position-${PERP}`)).toBeVisible();
     await page.getByTestId('ticket-limit').click();
     await page.getByTestId('ticket-price').fill((last * 0.9985).toFixed(1));
     await page.getByTestId('ticket-size').fill('0.1');
-    await page.getByTestId('ticket-send').click();
+    await page.getByTestId('ticket-long').click();
     await expect(page.getByTestId('trade-orders')).toContainText('1');
     await page.getByRole('button', { name: 'Watchlist' }).click();
     const box = (await canvas(page).boundingBox())!;
@@ -110,6 +164,7 @@ test.describe('paper trading', () => {
   test('the ticket follows a line that is dragged before the order is sent', async ({ page }) => {
     await futures(page);
     const last = await lastPrice(page);
+    await sizeBy(page, 'base');
     await page.getByTestId('ticket-size').fill('0.1');
     await page.getByTestId('ticket-protect').check();
     const tp = page.getByTestId('ticket-tp');
@@ -135,10 +190,11 @@ test.describe('paper trading', () => {
   test('drag an order on the chart, Escape leaves it, the cross cancels it', async ({ page }) => {
     await futures(page);
     const last = await lastPrice(page);
+    await sizeBy(page, 'base');
     await page.getByTestId('ticket-limit').click();
     await page.getByTestId('ticket-price').fill((last * 0.998).toFixed(1));
     await page.getByTestId('ticket-size').fill('0.1');
-    await page.getByTestId('ticket-send').click();
+    await page.getByTestId('ticket-long').click();
     await page.getByTestId('trade-orders').click();
     const cell = page.locator('[data-testid^="order-price-"]');
     await expect(cell).toHaveCount(1);
@@ -182,10 +238,10 @@ test.describe('paper trading', () => {
 
   test('buy, see the position, close it', async ({ page }) => {
     await start(page);
-    await expect(page.getByTestId('ticket-send')).toBeDisabled();
+    await expect(page.getByTestId('ticket-long')).toBeDisabled();
     await page.getByTestId('ticket-size').fill('0,5');
-    await expect(page.getByTestId('ticket-send')).toHaveText('Buy 0.5 BTC · Paper');
-    await page.getByTestId('ticket-send').click();
+    await expect(page.getByTestId('ticket-long')).toHaveText('Buy');
+    await page.getByTestId('ticket-long').click();
     await expect(page.getByTestId('toast-fill')).toContainText('Bought 0.5 BTC');
     await expect(position(page)).toContainText('0.5');
     await expect(page.getByTestId('ticket-size')).toHaveValue('');
@@ -203,10 +259,12 @@ test.describe('paper trading', () => {
     await page.getByTestId('ticket-protect').check();
     await page.getByTestId('ticket-tp').fill('90000');
     await page.getByTestId('ticket-sl').fill('99999');
-    await expect(page.getByTestId('ticket-error')).toHaveText('Stop loss must be below the price');
-    await expect(page.getByTestId('ticket-send')).toBeDisabled();
+    await expect(page.getByTestId('ticket-long-why')).toHaveText(
+      'Stop loss must be below the price',
+    );
+    await expect(page.getByTestId('ticket-long')).toBeDisabled();
     await page.getByTestId('ticket-sl').fill('100');
-    await page.getByTestId('ticket-send').click();
+    await page.getByTestId('ticket-long').click();
     await page.getByTestId('trade-orders').click();
     const rows = page.getByTestId('trade-panel').locator('tbody tr');
     await expect(rows).toHaveCount(2);
@@ -235,6 +293,6 @@ test.describe('paper trading', () => {
       .first()
       .click();
     await expect(page.getByTestId('ticket-error')).toHaveText('Replay is on.');
-    await expect(page.getByTestId('ticket-send')).toBeDisabled();
+    await expect(page.getByTestId('ticket-long')).toBeDisabled();
   });
 });

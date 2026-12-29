@@ -86,7 +86,9 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
 - **Paper trading** (Trade tab, order ticket, lines on the chart). Runs in the app; the rules are in `crates/trade`.
   Orders are filled only while Openwick is open, and nothing is sent anywhere.
   - Spot, and perpetual futures on `.P` markets: one position per market, isolated or cross margin, leverage 1 to 125.
-  - Market, limit, stop, stop limit, trailing stop; GTC, IOC, FOK, post only; reduce only; take profit and stop loss.
+  - Market, limit, stop, stop limit, trailing stop; GTC, IOC, FOK, post only; take profit and stop loss. Open and close are
+    separate, and long and short are one click each, with cost, maximum and liquidation price below.
+  - The size by quantity, by cost (margin) or by nominal value, or with a slider as a part of what is available.
   - **Grid:** a price range, 2 to 100 orders and a total in coins, value or margin. Same size everywhere, or larger at
     the top or bottom of the range.
   - On the chart: drag orders and the prices of an order that is not sent yet, pull TP and SL out of a position, × to
