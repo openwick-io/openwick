@@ -33,6 +33,7 @@ use your chart, draw, write and test strategies, and set alerts. They connect ov
 3. Start a new session in your agent, with Openwick open, and ask for example:
    - _Look at my chart and mark the levels that matter._
    - _Build a strategy that buys pullbacks in an uptrend, test it with fees, and tell me if it is just luck._
+   - _Open a Studio project for this strategy, split it into files, and fix the errors._
    - _Tell me when RSI on the 4 hour ETH chart falls below 30._
 
 Agents that support prompts also offer `read_my_chart`, `build_strategy`, `check_my_strategy` and `watch_market`.
@@ -49,7 +50,18 @@ it is enough that Openwick is in the system tray.
 | Drawings | `list_drawing_tools`, `list_drawings`, `add_drawings`, `update_drawing`, `remove_drawings`                |
 | Alerts   | `list_alerts`, `create_alert`, `update_alert`, `remove_alert`                                             |
 | Scripts  | `script_reference`, `check_script`, `list_scripts`, `get_script`, `save_script`, `add_script`             |
+| Studio   | `studio_list`, `studio_read`, `studio_write`, `studio_open`                                               |
 | Tests    | `backtest`, `optimize_strategy`, `luck_check`                                                             |
+
+### Studio
+
+Agents work in the same Studio projects as you, also with several files. You see a change at once when the project is open,
+and the test tools take a Studio project as well as a single script.
+
+- Before the first change to a project you made, the app keeps your version as a copy named "(backup)".
+- If you type while the agent works, its next change is refused until it has read your version.
+- `Ctrl+Z` in the editor does not go back past a change by an agent.
+- Agents cannot delete projects or publish them.
 
 ### Backtests
 

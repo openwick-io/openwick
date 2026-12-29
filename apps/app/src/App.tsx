@@ -685,6 +685,10 @@ export function App() {
     draft: () => draftRef.current,
     patchDraft,
     demo: () => forceDemoRef.current,
+    openStudio: () => {
+      setDialog(null);
+      setStudioOpen(true);
+    },
   };
   useEffect(() => {
     if (!agentStore.supported) return;

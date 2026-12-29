@@ -792,6 +792,123 @@
     }
   },
   {
+    "name": "studio_list",
+    "title": "List Studio projects",
+    "description": "The user's projects in the Studio, the code editor of Openwick, with their files, and the templates for new ones. A project can have several files; use it for bigger scripts. For a small script that goes on the chart use save_script.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_read",
+    "title": "Read a Studio project",
+    "description": "The source files of a Studio project. Keep updated_at: studio_write needs it.",
+    "where": "app",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id from studio_list, for example studio:abc"
+        },
+        "path": {
+          "type": "string",
+          "description": "Only this file"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["id"]
+    }
+  },
+  {
+    "name": "studio_write",
+    "title": "Write code in the Studio",
+    "description": "Create or change a Studio project. Without id it makes a new project (name, and files or a template). With id it changes that project, and updated_at from studio_read is required, so that nothing the user typed is lost. files replaces or adds whole files, null deletes one; edits replaces a piece of text. The entry file is main.star; it loads others with load(\"lib/x.star\", \"name\"), always with the path from the project root. The user sees the change at once if the project is open. Before the first change to a project the user made, a backup copy is kept. Then run check_script with the id as script_id.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id from studio_list. Leave out for a new project."
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the project",
+          "maxLength": 80
+        },
+        "updated_at": {
+          "type": "integer",
+          "description": "From studio_read or the last studio_write"
+        },
+        "template": {
+          "type": "string",
+          "description": "Start a new project from this template"
+        },
+        "files": {
+          "type": "object",
+          "description": "Path to source text, for example {\"main.star\": \"...\", \"lib/filters.star\": \"...\"}. null deletes a file.",
+          "additionalProperties": {
+            "type": ["string", "null"],
+            "maxLength": 65536
+          }
+        },
+        "edits": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "File, default main.star"
+              },
+              "old_text": {
+                "type": "string",
+                "description": "Exact text that is in the file once"
+              },
+              "new_text": {
+                "type": "string",
+                "description": "Text to put there"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["old_text", "new_text"]
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_open",
+    "title": "Open the Studio",
+    "description": "Show a project in the Studio to the user.",
+    "where": "app",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id from studio_list"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["id"]
+    }
+  },
+  {
     "name": "script_reference",
     "title": "Read the script language",
     "description": "The Openwick script language: a safe Python-like language for indicators and strategies. Read this before you write a script. Without topic you get the full reference; with example you get a working script.",
@@ -812,7 +929,7 @@
   {
     "name": "check_script",
     "title": "Check a script",
-    "description": "Compile a script and run it once on test data. Returns errors with line numbers, its settings, and how many signals and plots it makes. Works without the app.",
+    "description": "Compile a script and run it once on test data. Returns errors with line numbers, its settings, and how many signals and plots it makes. With source it works without the app.",
     "where": "server",
     "readOnly": true,
     "destructive": false,
@@ -821,12 +938,15 @@
       "properties": {
         "source": {
           "type": "string",
-          "description": "Openwick script source. Give either source or script_id.",
+          "description": "Openwick script source, one file. Give either source or script_id.",
           "maxLength": 65536
+        },
+        "script_id": {
+          "type": "string",
+          "description": "Id of a saved script from list_scripts (my:...), or of a Studio project from studio_list (studio:...)"
         }
       },
-      "additionalProperties": false,
-      "required": ["source"]
+      "additionalProperties": false
     }
   },
   {
@@ -841,12 +961,12 @@
       "properties": {
         "source": {
           "type": "string",
-          "description": "Openwick script source. Give either source or script_id.",
+          "description": "Openwick script source, one file. Give either source or script_id.",
           "maxLength": 65536
         },
         "script_id": {
           "type": "string",
-          "description": "Id of a saved script from list_scripts"
+          "description": "Id of a saved script from list_scripts (my:...), or of a Studio project from studio_list (studio:...)"
         },
         "symbol": {
           "type": "string",
@@ -996,12 +1116,12 @@
       "properties": {
         "source": {
           "type": "string",
-          "description": "Openwick script source. Give either source or script_id.",
+          "description": "Openwick script source, one file. Give either source or script_id.",
           "maxLength": 65536
         },
         "script_id": {
           "type": "string",
-          "description": "Id of a saved script from list_scripts"
+          "description": "Id of a saved script from list_scripts (my:...), or of a Studio project from studio_list (studio:...)"
         },
         "symbol": {
           "type": "string",
@@ -1172,12 +1292,12 @@
       "properties": {
         "source": {
           "type": "string",
-          "description": "Openwick script source. Give either source or script_id.",
+          "description": "Openwick script source, one file. Give either source or script_id.",
           "maxLength": 65536
         },
         "script_id": {
           "type": "string",
-          "description": "Id of a saved script from list_scripts"
+          "description": "Id of a saved script from list_scripts (my:...), or of a Studio project from studio_list (studio:...)"
         },
         "symbol": {
           "type": "string",

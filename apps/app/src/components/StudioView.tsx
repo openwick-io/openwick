@@ -210,7 +210,7 @@ export function StudioView(p: {
   return (
     <div className="studio-view" data-testid="studio-view" onKeyDown={(e) => e.stopPropagation()}>
       <LocalWorkspace
-        key={st.project.id}
+        key={`${st.project.id}:${st.revision}`}
         id={st.project.id}
         name={st.project.name}
         files={st.project.files}
