@@ -147,7 +147,7 @@ function Leverage({ t, symbol }: { t: Trading; symbol: string }) {
     send({ leverage: text, cross });
   };
   return (
-    <div className="tk-pair">
+    <div className="tk-lev">
       {t.can.marginMode && (
         <Choice
           label="Margin mode"
@@ -416,8 +416,10 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
         <SourceTag id={symbol} />
         <span className="num">{priceText(last, ins)}</span>
       </div>
-      <Markets symbol={symbol} onSymbol={onSymbol} demo={t.demo} />
-      {perp && t.can.leverage && <Leverage t={t} symbol={symbol} />}
+      <div className="tk-top">
+        <Markets symbol={symbol} onSymbol={onSymbol} demo={t.demo} />
+        {perp && t.can.leverage && <Leverage t={t} symbol={symbol} />}
+      </div>
       <Segments
         label="Side"
         className="tk-side"
@@ -432,6 +434,7 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
       />
       <Segments
         label="Order type"
+        className="tk-types"
         value={type}
         options={TYPES.filter(([v]) => v !== 'stop' || t.can.stops)}
         testId={(v) => `ticket-${v}`}
