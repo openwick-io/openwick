@@ -35,7 +35,8 @@ import { useAndroidExitConfirm } from './lib/androidBack';
 import { DrawingOverlay } from './components/DrawingOverlay';
 import { DrawingToolbar } from './components/DrawingToolbar';
 import { useDrawingPrefs } from './state/drawingPrefs';
-import { LayoutGrid, LayoutMenu } from './components/Layouts';
+import { LayoutMenu } from './components/Layouts';
+import { ChartTools, LayoutGrid, canSplit } from './components/LayoutGrid';
 import { ReplayBar, ReplayButton } from './components/Replay';
 import { DataWindow, ObjectTree, SidebarTabs, SignalsPanel, Watchlist } from './components/Sidebar';
 import { Toasts, useToasts } from './components/Toasts';
@@ -73,21 +74,27 @@ import { addProjectToStore } from './studio/store';
 import { newScriptId, scriptStore, useScriptStore } from './scripts/store';
 import { STARTER_SCRIPT } from './scripts/template';
 import type { MyScript } from './scripts/types';
-import { setSyncedCrosshair } from './state/crosshair';
+import { clearSyncedCrosshair, setSyncedCrosshair } from './state/crosshair';
 import {
+  addChart,
   applyCellPatch,
   applyPatch,
+  canAddChart,
+  closeChart,
   deletePreset,
   focusCell,
   loadPreset,
+  moveChart,
   renamePreset,
   savePreset,
   setLayoutId,
-  setSplits,
   setSync,
+  setTree,
 } from './state/layouts';
+import { MAX_CELLS, sameTree } from './state/layoutTree';
+import { timeSync } from './state/timeSync';
 import { History } from './state/history';
-import { useCell, type Cell } from './state/useCell';
+import { useCells, type Cell, type UseCellOpts } from './state/useCell';
 import { useMarketplace } from './state/useMarketplace';
 import {
   WORKSPACE_KEY,
@@ -114,7 +121,7 @@ const StudioView = lazy(() =>
   import('./components/StudioView').then((m) => ({ default: m.StudioView })),
 );
 
-type CellTick = NonNullable<Parameters<typeof useCell>[0]['onTick']>;
+type CellTick = NonNullable<UseCellOpts['onTick']>;
 
 interface Snapshot {
   drawings: Drawing[];
@@ -184,8 +191,6 @@ export function App() {
   focusedRef.current = ws.focused;
   const syncRef = useRef(ws.sync);
   syncRef.current = ws.sync;
-  /** The cell the pointer is in: only its pan / zoom is mirrored when the time range is synced. */
-  const leaderRef = useRef(ws.focused);
   const tickRef = useRef<CellTick | null>(null);
 
   const pushHistory = useCallback(() => {
@@ -234,13 +239,7 @@ export function App() {
     extras: i === ws.focused ? marketExtras : null,
     ...cellHandlers,
   });
-  // A fixed number of slots (hook order must be stable); slots outside the layout have no chart and stay idle.
-  const cells: [Cell, Cell, Cell, Cell] = [
-    useCell(cellOpts(0)),
-    useCell(cellOpts(1)),
-    useCell(cellOpts(2)),
-    useCell(cellOpts(3)),
-  ];
+  const cells = useCells(cellOpts);
   const fc = cells[ws.focused] as Cell;
   const fcRef = useRef(fc);
   fcRef.current = fc;
@@ -288,23 +287,9 @@ export function App() {
   }, [ws.focused]);
 
   // Layout "sync time range": the cell under the pointer drives the others.
-  const [c0, c1, c2, c3] = [cells[0].chart, cells[1].chart, cells[2].chart, cells[3].chart];
-  useEffect(() => {
-    if (!ws.sync.time) return;
-    const charts = [c0, c1, c2, c3];
-    const offs = charts.map((c, i) =>
-      c?.on('view', (r) => {
-        if (leaderRef.current !== i) return;
-        charts.forEach((o, j) => j !== i && o?.setVisibleTimeRange(r));
-      }),
-    );
-    const lead = charts[ws.focused];
-    if (lead) {
-      const r = lead.getVisibleTimeRange();
-      charts.forEach((o, j) => j !== ws.focused && o?.setVisibleTimeRange(r));
-    }
-    return () => offs.forEach((off) => off?.());
-  }, [ws.sync.time, ws.focused, c0, c1, c2, c3]);
+  useEffect(() => timeSync.enable(ws.sync.time, fcRef.current.chart), [ws.sync.time]);
+  // The chart under the pointer may be the one that was just closed.
+  useEffect(clearSyncedCrosshair, [ws.tree]);
 
   // Replay keys (capture phase: they win over the chart's own arrow-key handling while replaying).
   useEffect(() => {
@@ -326,6 +311,7 @@ export function App() {
         e.stopPropagation();
       };
       if (e.key === 'Escape') {
+        if (document.querySelector('.layout-grid.dragging')) return; // cancels the drag
         const tl = c.chart?.getTool();
         if (tl && tl !== 'crosshair' && tl !== 'cursor') return; // first Esc leaves the drawing tool
         stop();
@@ -962,6 +948,23 @@ export function App() {
     />
   );
 
+  const multi = !('slot' in ws.tree);
+  const closeCell = (slot: number) => {
+    const { tree } = closeChart(ws, slot);
+    setWs((w) => closeChart(w, slot));
+    toast({
+      title: 'Chart closed',
+      body: 'Click to undo.',
+      testId: 'toast-chart-closed',
+      onClick: () => setWs((w) => (sameTree(w.tree, tree) ? setTree(w, ws.tree) : w)),
+    });
+  };
+  const noSplit = (side: 'right' | 'bottom') =>
+    !canAddChart(ws)
+      ? `Up to ${MAX_CELLS} charts`
+      : canSplit(fc, side)
+        ? null
+        : 'This chart is too small to split';
   const chartGrid = (
     <>
       <DrawingOverlay
@@ -974,10 +977,10 @@ export function App() {
         }
       />
       <LayoutGrid
-        layoutId={ws.layoutId}
-        splits={ws.splits}
-        onSplits={(sp) => setWs((w) => setSplits(w, sp))}
-        render={(i) => {
+        tree={ws.tree}
+        onTree={(t) => setWs((w) => setTree(w, t))}
+        onMove={(slot, target, zone) => setWs((w) => moveChart(w, slot, target, zone))}
+        render={(i, grip) => {
           const c = cells[i] as Cell;
           const cf = ws.cells[i] as CellConfig;
           const isFocus = i === ws.focused;
@@ -988,16 +991,24 @@ export function App() {
               tfLabel={TF_LABEL[cf.timeframe]}
               showVolume={ws.showVolume}
               focused={isFocus}
-              multi={ws.layoutId !== '1'}
+              multi={multi}
+              tools={
+                // Not in the way of the clicks that draw.
+                (tool === 'crosshair' || tool === 'cursor') && (
+                  <ChartTools
+                    cell={c}
+                    symbol={cf.symbol}
+                    multi={multi}
+                    full={!canAddChart(ws)}
+                    grip={grip}
+                    onSplit={(side) => setWs((w) => addChart(w, i, side))}
+                    onClose={() => closeCell(i)}
+                  />
+                )
+              }
               legendStudies={isFocus ? allStudies : c.studies}
               syncCrosshair={ws.sync.crosshair}
-              onFocus={() => {
-                leaderRef.current = i;
-                setWs((w) => focusCell(w, i));
-              }}
-              onHover={() => {
-                leaderRef.current = i;
-              }}
+              onFocus={() => setWs((w) => focusCell(w, i))}
               onToggle={toggleStudy}
               onSettings={studySettings}
               onRemove={removeStudy}
@@ -1031,7 +1042,11 @@ export function App() {
   );
   const layoutMenu = (
     <LayoutMenu
-      layoutId={ws.layoutId}
+      tree={ws.tree}
+      noRight={noSplit('right')}
+      noBelow={noSplit('bottom')}
+      onAdd={(side) => setWs((w) => addChart(w, w.focused, side))}
+      onClose={() => closeCell(ws.focused)}
       sync={ws.sync}
       presets={ws.presets}
       onLayout={(id) => setWs((w) => setLayoutId(w, id))}

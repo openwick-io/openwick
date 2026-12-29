@@ -5,6 +5,18 @@ All notable changes to Openwick are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Build your own chart layout: split any chart to the right or below, drag the dividers to resize, drag a chart next to
+  another one or onto it to swap, and close the ones you do not need. Up to 8 charts, saved with your layouts. Agents can
+  add and close charts through `set_chart`.
+
+### Fixed
+
+- Two charts of the same market no longer overwrite each other's drawings.
+- "Sync time range": the other charts follow the one you move, also with the keyboard, and no longer jump when a chart
+  is opened or loads another market.
+
 ### Security
 
 - Updated `serde_json` (RUSTSEC-2026-0649, RUSTSEC-2026-0650): crafted JSON could crash the program.

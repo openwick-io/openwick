@@ -5,6 +5,14 @@ import { coerceParams } from '../scripts/params';
 import type { ParamDef, ParamValue, ScriptKind } from '../scripts/types';
 import { THEME_ID } from '../theme/format';
 import {
+  MAX_CELLS,
+  isLayoutId,
+  leaves,
+  sanitizeTree,
+  template,
+  type LayoutTree,
+} from './layoutTree';
+import {
   DEFAULT_FAVOURITE_TIMEFRAMES,
   DEFAULT_WATCHLIST,
   coerceTimeframe,
@@ -70,39 +78,29 @@ export const CELL_KEYS = [
   'paneWeights',
 ] as const satisfies readonly (keyof CellConfig)[];
 
-export const LAYOUT_IDS = ['1', '2v', '2h', '3', '4'] as const;
-export type LayoutId = (typeof LAYOUT_IDS)[number];
-export const MAX_CELLS = 4;
 export interface LayoutSync {
   crosshair: boolean;
   time: boolean;
   symbol: boolean;
   timeframe: boolean;
 }
-/** Divider positions as fractions (0..1) of the width / height. */
-export interface LayoutSplits {
-  col: number;
-  row: number;
-}
-/** A named, saved arrangement (cells, sync and splits; not the global theme etc.). */
+/** A named, saved arrangement (charts and sync; not the global theme etc.). */
 export interface LayoutPreset {
   id: string;
   name: string;
-  layoutId: LayoutId;
+  tree: LayoutTree;
   cells: CellConfig[];
   sync: LayoutSync;
-  splits: LayoutSplits;
 }
 
 export interface Workspace {
-  /** Active layout; cells beyond its cell count stay stored but are not shown. */
-  layoutId: LayoutId;
+  /** Which cells are shown and where; the others stay stored. */
+  tree: LayoutTree;
   /** Always MAX_CELLS entries. */
   cells: CellConfig[];
   /** Index of the focused cell: the toolbar, sidebar and bottom panel act on it. */
   focused: number;
   sync: LayoutSync;
-  splits: LayoutSplits;
   presets: LayoutPreset[];
   // Mirror of cells[focused]; kept in sync by layouts.ts (applyPatch).
   symbol: string;
@@ -197,7 +195,9 @@ export const DEFAULT_SYNC: LayoutSync = {
   symbol: false,
   timeframe: false,
 };
-export const DEFAULT_SPLITS: LayoutSplits = { col: 0.5, row: 0.5 };
+
+/** Every slot but the first. */
+const otherSlots = Array.from({ length: MAX_CELLS - 1 }, (_, i) => i + 1);
 
 export const cellOf = (w: CellConfig): CellConfig => ({
   symbol: w.symbol,
@@ -238,11 +238,10 @@ export function defaultWorkspace(): Workspace {
   const c0 = cellOf(top);
   return {
     ...top,
-    layoutId: '1',
-    cells: [c0, ...[1, 2, 3].map((i) => freshCell(i, c0))],
+    tree: { slot: 0 },
+    cells: [c0, ...otherSlots.map((i) => freshCell(i, c0))],
     focused: 0,
     sync: { ...DEFAULT_SYNC },
-    splits: { ...DEFAULT_SPLITS },
     presets: [],
     watchlist: migrateSymbolList(DEFAULT_WATCHLIST),
     // phones start with the chart alone; the sidebar and bottom panel are one tap away
@@ -260,12 +259,6 @@ export function defaultWorkspace(): Workspace {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
 const defaultCell = (d: Workspace): CellConfig => cellOf(d);
-
-export const isLayoutId = (v: unknown): v is LayoutId =>
-  typeof v === 'string' && (LAYOUT_IDS as readonly string[]).includes(v);
-export function layoutCellCount(id: LayoutId): number {
-  return id === '1' ? 1 : id === '2v' || id === '2h' ? 2 : id === '3' ? 3 : 4;
-}
 
 function sanitizeStudies(raw: unknown): StudyConfig[] | null {
   if (!Array.isArray(raw)) return null;
@@ -323,33 +316,31 @@ export function sanitizeSync(raw: unknown): LayoutSync {
   };
 }
 
-export function sanitizeSplits(raw: unknown): LayoutSplits {
-  const o = isObj(raw) ? raw : {};
+/** The stored arrangement; before 0.7 it was one of five fixed layouts with two divider positions. */
+function readTree(raw: Record<string, unknown>): LayoutTree | null {
+  const tree = sanitizeTree(raw.tree);
+  if (tree || !isLayoutId(raw.layoutId)) return tree;
+  const o = isObj(raw.splits) ? raw.splits : {};
   const f = (v: unknown) =>
     typeof v === 'number' && Number.isFinite(v) ? Math.min(0.85, Math.max(0.15, v)) : 0.5;
-  return { col: f(o.col), row: f(o.row) };
+  return template(raw.layoutId, undefined, { col: f(o.col), row: f(o.row) });
 }
 
 export function sanitizePresets(raw: unknown): LayoutPreset[] {
   if (!Array.isArray(raw)) return [];
   const out: LayoutPreset[] = [];
   for (const p of raw.slice(0, 50)) {
-    if (
-      !isObj(p) ||
-      typeof p.id !== 'string' ||
-      typeof p.name !== 'string' ||
-      !isLayoutId(p.layoutId)
-    )
-      continue;
+    if (!isObj(p) || typeof p.id !== 'string' || typeof p.name !== 'string') continue;
+    const tree = readTree(p);
+    if (!tree) continue;
     const rc = Array.isArray(p.cells) ? p.cells : [];
     const c0 = sanitizeCell(rc[0], cellOf(defaultWorkspace()));
     out.push({
       id: p.id.slice(0, 64),
       name: p.name.trim().slice(0, 60) || 'Layout',
-      layoutId: p.layoutId,
-      cells: [c0, ...[1, 2, 3].map((i) => sanitizeCell(rc[i], freshCell(i, c0)))],
+      tree,
+      cells: [c0, ...otherSlots.map((i) => sanitizeCell(rc[i], freshCell(i, c0)))],
       sync: sanitizeSync(p.sync),
-      splits: sanitizeSplits(p.splits),
     });
   }
   return out;
@@ -371,23 +362,19 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
   // Layout state. A workspace saved before layouts existed has none: its single chart becomes cell 0 of layout '1'.
   const rawCells = Array.isArray(raw.cells) ? raw.cells : null;
   const c0 = rawCells ? sanitizeCell(rawCells[0], cellFields) : cellFields;
-  const cells = [c0, ...[1, 2, 3].map((i) => sanitizeCell(rawCells?.[i], freshCell(i, c0)))];
-  const layoutId = isLayoutId(raw.layoutId) && rawCells ? raw.layoutId : '1';
-  const cellCount = layoutCellCount(layoutId);
+  const cells = [c0, ...otherSlots.map((i) => sanitizeCell(rawCells?.[i], freshCell(i, c0)))];
+  const tree = (rawCells && readTree(raw)) ?? { slot: 0 };
+  const shown = leaves(tree);
   const rf = raw.focused;
-  const focused =
-    rawCells && typeof rf === 'number' && Number.isInteger(rf) && rf >= 0 && rf < cellCount
-      ? rf
-      : 0;
+  const focused = typeof rf === 'number' && shown.includes(rf) ? rf : (shown[0] as number);
   // The top-level fields mirror the focused cell (they are what the rest of the app reads).
   const fc = cells[focused] as CellConfig;
   return {
     ...fc,
-    layoutId,
+    tree,
     cells,
     focused,
     sync: sanitizeSync(raw.sync),
-    splits: sanitizeSplits(raw.splits),
     presets: sanitizePresets(raw.presets),
     favouriteTimeframes: sanitizeFavourites(raw.favouriteTimeframes),
     theme: typeof raw.theme === 'string' && THEME_ID.test(raw.theme) ? raw.theme : 'dark',

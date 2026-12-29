@@ -83,8 +83,10 @@ export interface ChartEvents {
   paneWeights: Record<string, number>;
   scale: { mode: ScaleMode; auto: boolean };
   markerHover: Marker | null;
-  /** The visible time window changed (pan, zoom, new data). Used to sync several charts. */
+  /** The visible time window changed (pan, zoom, new data). */
   view: TimeRange;
+  /** The user moved the time window: pan, zoom or back to the latest bars. Used to sync several charts. */
+  navigate: TimeRange;
   /** Right-click on a drawing (selected first). Client px; `id` null never fires (native menu is kept). */
   drawingMenu: { id: string; x: number; y: number };
 }
@@ -361,6 +363,7 @@ export class Chart {
 
   /** Set the visible time window (clamped like a user pan/zoom). No-op when unchanged. */
   setVisibleTimeRange(range: TimeRange): void {
+    this.stopFling();
     const v = this.clampView(range.from, range.to);
     if (v.from === this.view.from && v.to === this.view.to) return;
     this.view = v;
@@ -803,14 +806,19 @@ export class Chart {
     const [f, t] = panRange(this.view.from, this.view.to, dt);
     this.view = this.clampView(f, t);
     this.emitCrosshair();
-    this.invalidate();
+    this.navigated();
   }
 
   private zoomAt(factor: number, anchorX: number): void {
     const anchor = this.view.from + (anchorX / this.plotWidth()) * (this.view.to - this.view.from);
     const [f, t] = zoomRange(this.view.from, this.view.to, anchor, factor);
     this.view = this.clampView(f, t);
+    this.navigated();
+  }
+
+  private navigated(): void {
     this.invalidate();
+    this.emit('navigate', { ...this.view });
   }
 
   private paneState(id: string): PaneState {
@@ -1867,6 +1875,7 @@ export class Chart {
     this.touchCrosshair = 'off';
     this.pointer = null;
     this.fitContent();
+    this.navigated();
     this.setAutoScale(true);
     this.emitCrosshair();
   }
@@ -1876,6 +1885,7 @@ export class Chart {
     if (!s) return;
     if (p.y >= s.timeAxis.y) {
       this.fitContent();
+      this.navigated();
       return;
     }
     if (p.x >= s.axisX) {

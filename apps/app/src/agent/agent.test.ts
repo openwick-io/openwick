@@ -6,6 +6,9 @@ import { setupText } from '../components/AgentSettings';
 import type { DataProvider, KlinesRequest } from '../data';
 import { loadHistory } from './history';
 import { AGENT_KEY, AgentStore, type AgentCall, type AgentShell } from './store';
+import type { Cell } from '../state/useCell';
+import { applyPatch, focusCell, setLayoutId } from '../state/layouts';
+import { defaultWorkspace, type Workspace } from '../state/workspace';
 import { TOOL_INFO, createRunner, makeDrawing, type AgentHost } from './tools';
 
 const HOUR = 3_600_000;
@@ -211,6 +214,74 @@ describe('tools', () => {
     }
     await expect(run('constructor', {})).rejects.toThrow('Unknown tool');
     expect(TOOL_INFO.add_drawings?.readOnly).toBe(false);
+  });
+
+  describe('set_chart', () => {
+    const setup = (ws: Workspace) => {
+      const cell = {
+        chart: { getVisibleTimeRange: () => ({ from: 0, to: 1 }) },
+        data: { state: { status: 'ready', source: 'demo', synthetic: true } },
+        candlesRef: { current: [] },
+        replay: { view: null },
+        studies: [],
+        runs: {},
+        drawings: [],
+      } as unknown as Cell;
+      const h = {
+        ws: () => ws,
+        cell: () => cell,
+        change: (fn: (w: Workspace) => Workspace) => void (ws = fn(ws)),
+        patch: (p: Partial<Workspace>) => void (ws = applyPatch(ws, p)),
+        demo: () => true,
+      } as unknown as AgentHost;
+      const run = createRunner(h);
+      return {
+        ws: () => ws,
+        user: h.change,
+        set: async (a: Record<string, unknown>) =>
+          (await run('set_chart', a)) as { chart: number; symbol: string },
+      };
+    };
+    const three = () => setLayoutId(defaultWorkspace(), '3');
+
+    it('returns the number that selects the same chart again', async () => {
+      const calls = [{ add: 'below' }, { close: true }, { layout: '4' }, { focus: 2 }];
+      for (const args of calls.map((c) => ({ focus: 1, ...c }))) {
+        const t = setup(three());
+        const { chart } = await t.set(args);
+        const slot = t.ws().focused;
+        await t.set({ focus: chart });
+        expect(t.ws().focused, JSON.stringify(args)).toBe(slot);
+      }
+    });
+
+    it('changes nothing when the call is not valid', async () => {
+      const t = setup(three());
+      const before = t.ws();
+      for (const bad of [
+        { focus: 4 },
+        { focus: 0 },
+        { close: 'true' },
+        { add: 'left' },
+        { add: 'right', close: true },
+        { add: 'right', timeframe: '7x' },
+        { layout: '1', close: true },
+      ])
+        await expect(t.set(bad), JSON.stringify(bad)).rejects.toThrow();
+      expect(t.ws()).toBe(before);
+    });
+
+    it('stops when the user picks or closes another chart while a market is looked up', async () => {
+      const change = [(w: Workspace) => focusCell(w, 2), (w: Workspace) => setLayoutId(w, '1')];
+      for (const fn of change) {
+        const t = setup(three());
+        const call = t.set({ focus: 3, close: true, symbol: 'binance:DOGEUSDT' });
+        t.user(fn);
+        const after = t.ws();
+        await expect(call).rejects.toThrow('in the meantime');
+        expect(t.ws()).toBe(after);
+      }
+    });
   });
 
   it('makes every drawing from the number of points it asks for', () => {

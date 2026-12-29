@@ -37,9 +37,11 @@ import { coerceParams } from '../scripts/params';
 import { scriptStore } from '../scripts/store';
 import type { ParamDef, ScriptKind } from '../scripts/types';
 import type { AddScriptSpec } from '../components/Library';
-import { focusCell, layoutCellCount, setLayoutId } from '../state/layouts';
+import { addChart, canAddChart, closeChart, focusCell, setLayoutId } from '../state/layouts';
+import { MAX_CELLS, isLayoutId, leaves, templateOf } from '../state/layoutTree';
+import { timeSync } from '../state/timeSync';
 import type { Cell } from '../state/useCell';
-import { isLayoutId, makeStudy, type CellConfig, type Workspace } from '../state/workspace';
+import { makeStudy, type CellConfig, type Workspace } from '../state/workspace';
 import definitions from '../../../../crates/mcp/tools.json';
 import { loadHistory } from './history';
 import { agentStore, type AgentRunner, type ToolInfo } from './store';
@@ -193,7 +195,7 @@ function chartState(h: AgentHost) {
   const range = cell.chart?.getVisibleTimeRange();
   const replay = cell.replay.view;
   return {
-    chart: ws.focused + 1,
+    chart: leaves(ws.tree).indexOf(ws.focused) + 1,
     symbol: ws.symbol,
     timeframe: ws.timeframe,
     chart_type: ws.chartType,
@@ -216,12 +218,15 @@ function getWorkspace(h: AgentHost) {
   return {
     now: Date.now(),
     can_change_things: agentStore.get().mode === 'control',
-    layout: ws.layoutId,
+    layout: templateOf(ws.tree) ?? 'custom',
     focused: chartState(h),
-    other_charts: ws.cells
-      .slice(0, layoutCellCount(ws.layoutId))
-      .map((c, i) => ({ chart: i + 1, symbol: c.symbol, timeframe: c.timeframe }))
-      .filter((c) => c.chart !== ws.focused + 1),
+    other_charts: leaves(ws.tree)
+      .map((slot, i) => ({ slot, chart: i + 1 }))
+      .filter((c) => c.slot !== ws.focused)
+      .map(({ slot, chart }) => {
+        const c = ws.cells[slot] as CellConfig;
+        return { chart, symbol: c.symbol, timeframe: c.timeframe };
+      }),
     watchlist: ws.watchlist,
     active_alerts: active.length,
   };
@@ -435,11 +440,31 @@ async function setChart(h: AgentHost, a: Args) {
   const to = time(num(a, 'to'), 'to');
   if ((from === undefined) !== (to === undefined) || (from ?? 0) > (to ?? 0))
     fail('from and to belong together, and from must be earlier.');
-  const nextLayout = isLayoutId(layout) ? layout : h.ws().layoutId;
-  if (focus !== undefined && (focus < 1 || focus > layoutCellCount(nextLayout)))
-    fail(`This layout has ${layoutCellCount(nextLayout)} chart(s).`);
+  const add = oneOf(a, 'add', ['right', 'below'] as const);
+  const close = bool(a, 'close');
+  if (add && close) fail('Add a chart or close one, not both in one call.');
+  /** The charts as they will be: another arrangement, then the focus, then one chart more or less. */
+  const arrange = (w: Workspace): Workspace => {
+    let n = isLayoutId(layout) && layout !== templateOf(w.tree) ? setLayoutId(w, layout) : w;
+    const shown = leaves(n.tree);
+    if (focus !== undefined) {
+      const slot = shown[focus - 1];
+      if (slot === undefined) fail(`This layout has ${shown.length} chart(s).`);
+      n = focusCell(n, slot as number);
+    }
+    if (add) {
+      if (!canAddChart(n)) fail(`There can be up to ${MAX_CELLS} charts.`);
+      n = addChart(n, n.focused, add === 'right' ? 'right' : 'bottom');
+    }
+    if (close) {
+      if (shown.length === 1) fail('The last chart cannot be closed.');
+      n = closeChart(n, n.focused);
+    }
+    return n;
+  };
   // What the chart that will be in focus shows now; everything is checked before anything changes.
-  const base = h.ws().cells[focus === undefined ? h.ws().focused : focus - 1] ?? h.ws();
+  const before = h.ws();
+  const base = arrange(before);
   const target =
     a.symbol === undefined && a.timeframe === undefined
       ? null
@@ -447,8 +472,11 @@ async function setChart(h: AgentHost, a: Args) {
   // A market that does not exist would leave the user with an empty chart.
   if (target && target.symbol !== base.symbol) await provider(h).getKlines({ ...target, limit: 2 });
 
-  if (nextLayout !== h.ws().layoutId) h.change((w) => setLayoutId(w, nextLayout));
-  if (focus !== undefined) h.change((w) => focusCell(w, focus - 1));
+  // The user may have worked on during that request: never change or close another chart than the one meant.
+  if (h.ws().tree !== before.tree || h.ws().focused !== before.focused)
+    fail('The user changed the charts in the meantime. Look at get_workspace and try again.');
+  const next = arrange(h.ws());
+  h.change(() => next);
   const patch: Partial<Workspace> = {};
   if (target) Object.assign(patch, target);
   if (type) patch.chartType = type;
@@ -460,7 +488,11 @@ async function setChart(h: AgentHost, a: Args) {
     20_000,
   );
   if (!loaded) fail('The chart was changed, but the data is still loading.');
-  if (from !== undefined && to !== undefined) chartOf(h).setVisibleTimeRange({ from, to });
+  if (from !== undefined && to !== undefined) {
+    const chart = chartOf(h);
+    chart.setVisibleTimeRange({ from, to });
+    timeSync.moved(chart);
+  }
   return chartState(h);
 }
 
