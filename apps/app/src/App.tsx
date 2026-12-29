@@ -907,7 +907,7 @@ export function App() {
       case 'order':
         return (
           <Panel title="Order">
-            <OrderTicket t={trading} symbol={ws.symbol} />
+            <OrderTicket t={trading} symbol={ws.symbol} onSymbol={setSymbol} />
           </Panel>
         );
       case 'objects':
@@ -1141,7 +1141,7 @@ export function App() {
           }
           tradeView={
             <>
-              <OrderTicket t={trading} symbol={ws.symbol} />
+              <OrderTicket t={trading} symbol={ws.symbol} onSymbol={setSymbol} />
               {trading.state.status === 'ready' && tradePanel}
             </>
           }

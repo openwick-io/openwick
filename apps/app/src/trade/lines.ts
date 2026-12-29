@@ -1,0 +1,187 @@
+import type { TradeChip, TradeLine } from '@openwick/chart';
+import { onTick } from './instrument';
+import { orderPrice, type Account, type Instrument, type Order } from './types';
+
+export interface LineColors {
+  up: string;
+  down: string;
+}
+
+/** Shorten for people: `0.0100` to `0.01`, thousands separated. */
+export const amount = (v: string | number, digits = 8): string =>
+  Number(v).toLocaleString('en-US', { maximumFractionDigits: digits });
+
+/** A price with as many digits as the market has. */
+export const priceText = (v: string | number, ins: Instrument): string => {
+  const digits = (ins.tick.split('.')[1] ?? '').length;
+  return Number(v).toLocaleString('en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+};
+export const signed = (v: number, digits = 2): string => {
+  const t = Math.abs(v).toLocaleString('en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${t}`;
+};
+
+const KIND = {
+  market: 'Market',
+  limit: 'Limit',
+  stop: 'Stop',
+  stop_limit: 'Stop limit',
+  trail: 'Trailing stop',
+} as const;
+export const orderName = (o: Order): string =>
+  o.role === 'takeprofit'
+    ? 'TP'
+    : o.role === 'stoploss'
+      ? 'SL'
+      : o.role === 'liquidation'
+        ? 'Liquidation'
+        : o.kind.type === 'trail'
+          ? `Trailing ${amount(o.kind.by)}%`
+          : KIND[o.kind.type];
+
+/** Spot holdings and futures positions, seen the same way. */
+export interface Held {
+  id: string;
+  instrument: Instrument;
+  side: 'buy' | 'sell';
+  qty: number;
+  cost: number;
+  entry: number;
+  /** Null for spot. */
+  margin: number | null;
+  /** Result at a price, before the fee for closing. */
+  profit(price: number): number;
+}
+export function held(a: Account): Held[] {
+  const spot = Object.entries(a.holdings).map(([id, h]) => ({
+    id,
+    h,
+    side: 'buy' as const,
+    m: null,
+  }));
+  const perps = Object.entries(a.positions).map(([id, p]) => ({
+    id,
+    h: p,
+    side: p.side,
+    m: Number(p.margin),
+  }));
+  return [...perps, ...spot].map(({ id, h, side, m }) => {
+    const qty = Number(h.qty);
+    const cost = Number(h.cost);
+    return {
+      id,
+      instrument: h.instrument,
+      side,
+      qty,
+      cost,
+      entry: cost / qty,
+      margin: m,
+      profit: (price) => (side === 'buy' ? price * qty - cost : cost - price * qty),
+    };
+  });
+}
+
+const CROSS: TradeChip = { text: '×' };
+const result = (v: number, quote: string, c: LineColors): TradeChip => ({
+  text: `${signed(v)} ${quote}`,
+  color: v >= 0 ? c.up : c.down,
+});
+
+/** The share of a result that belongs to `qty` of a position. */
+const share = (h: Held, price: number, qty: number) => (h.profit(price) * qty) / h.qty;
+
+export function orderLine(o: Order, a: Account, c: LineColors, at?: string): TradeLine {
+  const price = Number(at ?? orderPrice(o.kind) ?? 0);
+  const buy = o.side === 'buy';
+  const color = buy ? c.up : c.down;
+  const line = { id: `order:${o.id}`, price, draggable: true };
+  const cancel = { ...CROSS, action: 'cancel' };
+  const protects = o.role === 'takeprofit' || o.role === 'stoploss';
+  // What closes a position shows what it would bring.
+  const h = held(a).find((x) => x.id === o.instrument.id && x.side !== o.side);
+  if (h && (protects || o.reduce_only)) {
+    const v = share(h, price, Math.min(Number(o.qty), h.qty));
+    const tone = o.role === 'takeprofit' ? c.up : o.role === 'stoploss' ? c.down : color;
+    return {
+      ...line,
+      color: tone,
+      quiet: o.grid != null,
+      chips: [
+        { text: `${orderName(o)} ${amount(o.qty)}`, fill: tone },
+        result(v, o.instrument.quote, c),
+        cancel,
+      ],
+    };
+  }
+  return {
+    ...line,
+    color,
+    quiet: o.grid != null,
+    chips: [
+      { text: `${buy ? 'Buy' : 'Sell'} ${amount(o.qty)}`, fill: color },
+      ...(o.grid == null ? [{ text: orderName(o), wide: true }] : []),
+      cancel,
+    ],
+  };
+}
+
+/** A take profit or stop loss that is pulled out of a position. */
+export function protectLine(
+  kind: 'tp' | 'sl',
+  market: string,
+  price: number,
+  a: Account,
+  c: LineColors,
+): TradeLine | null {
+  const h = held(a).find((x) => x.id === market);
+  if (!h) return null;
+  const at = Number(onTick(price, h.instrument));
+  const color = kind === 'tp' ? c.up : c.down;
+  return {
+    id: `${kind}:${market}`,
+    price: at,
+    color,
+    chips: [
+      { text: `${kind.toUpperCase()} ${amount(h.qty)}`, fill: color },
+      result(h.profit(at), h.instrument.quote, c),
+    ],
+  };
+}
+
+/** Everything that is open, by market. */
+export function tradeLines(
+  a: Account,
+  prices: Readonly<Record<string, number>>,
+  c: LineColors,
+): Record<string, TradeLine[]> {
+  const out: Record<string, TradeLine[]> = {};
+  for (const h of held(a)) {
+    const color = h.side === 'buy' ? c.up : c.down;
+    const price = prices[h.id];
+    const has = (role: Order['role']) =>
+      a.open.some((o) => o.instrument.id === h.id && o.role === role);
+    const word = h.margin === null ? '' : h.side === 'buy' ? 'Long ' : 'Short ';
+    (out[h.id] ??= []).push({
+      id: `position:${h.id}`,
+      price: h.entry,
+      color,
+      solid: true,
+      chips: [
+        { text: `${word}${amount(h.qty)}`, fill: color },
+        ...(price === undefined ? [] : [result(h.profit(price), h.instrument.quote, c)]),
+        { text: 'Paper', wide: true },
+        ...(has('takeprofit') ? [] : [{ text: 'TP', color: c.up, drag: `tp:${h.id}` }]),
+        ...(has('stoploss') ? [] : [{ text: 'SL', color: c.down, drag: `sl:${h.id}` }]),
+        { ...CROSS, action: 'close' },
+      ],
+    });
+  }
+  for (const o of a.open) (out[o.instrument.id] ??= []).push(orderLine(o, a, c));
+  return out;
+}

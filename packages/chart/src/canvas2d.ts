@@ -1,3 +1,5 @@
+import type { Rect } from './renderer';
+import type { PlacedTrade } from './trade-lines';
 import type { AxisTag, MarkerGeom, PaneScene, Renderer, Scene } from './renderer';
 import type { Candle, PlotSpec, StudySpec } from './types';
 import type { DrawingGeom } from './drawings';
@@ -210,19 +212,20 @@ export class Canvas2DRenderer implements Renderer {
       if (s.overlayLines?.length) {
         ctx.lineWidth = 1 / this.dpr;
         for (const o of s.overlayLines) {
-          ctx.setLineDash(o.solid ? [] : [6, 4]);
+          ctx.setLineDash([6, 4]);
           ctx.strokeStyle = o.color;
           ctx.beginPath();
           const y = this.snap(o.y);
           ctx.moveTo(r.x, y);
           ctx.lineTo(r.x + r.w, y);
           ctx.stroke();
-          if (o.label && r.w >= 200) this.lineLabel(s, o.label, r.x + r.w - 8, y, o.color);
         }
         ctx.setLineDash([]);
       }
       for (const g of s.drawings) this.drawDrawing(s, g);
       for (const m of s.markers) this.drawMarker(s, m);
+      for (const p of s.trades ?? []) this.drawTradeLine(r, p);
+      for (const p of s.trades ?? []) this.drawTradeLabel(s, p);
     } else {
       // pane title watermark-ish is rendered by the host legend
     }
@@ -230,20 +233,66 @@ export class Canvas2DRenderer implements Renderer {
     ctx.restore();
   }
 
-  /** A small tag on a price line, right-aligned at `right`. */
-  private lineLabel(s: Scene, text: string, right: number, y: number, color: string): void {
-    const ctx = this.ctx;
-    ctx.save();
+  private drawTradeLine(r: Rect, p: PlacedTrade): void {
+    const { ctx } = this;
+    const { line } = p;
+    const y = this.snap(p.y);
+    ctx.lineWidth = p.active ? 1.5 : 1 / this.dpr;
+    ctx.strokeStyle = line.color;
+    ctx.globalAlpha = line.quiet && !p.active ? 0.55 : 1;
+    ctx.setLineDash(line.solid ? [] : [5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(r.x, y);
+    ctx.lineTo(r.x + r.w, y);
+    ctx.stroke();
     ctx.setLineDash([]);
-    ctx.font = `11px ${s.theme.fontFamily}`;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    const w = ctx.measureText(text).width + 12;
+    ctx.globalAlpha = 1;
+  }
+
+  private drawTradeLabel(s: Scene, { line, label }: PlacedTrade): void {
+    const { ctx } = this;
+    if (!label) return;
+    const top = Math.round(label.y * this.dpr) / this.dpr;
+    ctx.save();
+    this.roundRect(label.x, top, label.w, label.h, 4);
     ctx.fillStyle = s.theme.background;
-    ctx.fillRect(right - w, y - 9, w, 18);
-    ctx.strokeRect(right - w, y - 9, w, 18);
-    ctx.fillStyle = color;
-    ctx.fillText(text, right - w + 6, y + 0.5);
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    label.chips.forEach((c, i) => {
+      const { chip } = c;
+      const mid = top + label.h / 2;
+      if (chip.fill) {
+        ctx.fillStyle = chip.fill;
+        ctx.fillRect(c.x, top, c.w, label.h);
+      } else if (i > 0 && !label.chips[i - 1]?.chip.fill) {
+        ctx.fillStyle = line.color;
+        ctx.globalAlpha = 0.35;
+        ctx.fillRect(c.x, top + 4, 1, label.h - 8);
+        ctx.globalAlpha = 1;
+      }
+      const color = chip.fill ? '#ffffff' : (chip.color ?? line.color);
+      if (chip.text === '×') {
+        const x = c.x + c.w / 2;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x - 3.5, mid - 3.5);
+        ctx.lineTo(x + 3.5, mid + 3.5);
+        ctx.moveTo(x + 3.5, mid - 3.5);
+        ctx.lineTo(x - 3.5, mid + 3.5);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = color;
+        ctx.textAlign = 'left';
+        ctx.fillText(chip.text, c.x + 7, mid + 0.5);
+      }
+    });
+    ctx.restore();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = line.color;
+    this.roundRect(label.x + 0.5, top + 0.5, label.w - 1, label.h - 1, 4);
+    ctx.stroke();
     ctx.restore();
   }
 

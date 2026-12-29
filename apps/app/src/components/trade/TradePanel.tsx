@@ -1,8 +1,9 @@
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { SourceTag } from '../DataSourceSearch';
-import { useState } from 'react';
 import { displaySymbol } from '../../data';
-import { orderPrice, type Order } from '../../trade/types';
-import { amount, orderName, priceText, type Trading } from '../../trade/useTrading';
+import { amount, held, orderName, priceText, signed, type Held } from '../../trade/lines';
+import { orderPrice, type Instrument, type Order } from '../../trade/types';
+import type { Trading } from '../../trade/useTrading';
 import { Icon } from '../icons';
 import { Modal } from '../ui';
 import './trade.css';
@@ -10,50 +11,66 @@ import './trade.css';
 type Tab = 'positions' | 'orders' | 'history' | 'balances';
 
 const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
-const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${amount(Math.abs(v), 2)}`;
 const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+const point = (v: string) => v.replace(',', '.').trim();
 
-function SideChip({ side }: { side: Order['side'] }) {
-  return <span className={`side-chip ${side === 'buy' ? 'up' : 'down'}`}>{side}</span>;
+function SideChip({ side, perp }: { side: Order['side']; perp?: boolean }) {
+  const word = perp ? (side === 'buy' ? 'long' : 'short') : side;
+  return <span className={`side-chip ${side === 'buy' ? 'up' : 'down'}`}>{word}</span>;
+}
+function Market({ id }: { id: string }) {
+  return (
+    <td>
+      {displaySymbol(id)}
+      <SourceTag id={id} />
+    </td>
+  );
 }
 
-/** Click the price to change it. */
-function PriceCell({ o, t }: { o: Order; t: Trading }) {
-  const now = orderPrice(o.kind) ?? '';
-  const [draft, setDraft] = useState<string | null>(null);
-  if (draft === null)
+/** A value in a table that turns into fields when it is clicked. */
+function Editable(p: {
+  text: ReactNode;
+  label: string;
+  testId: string;
+  fields: { label: string; value: string }[];
+  save(values: string[]): Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState<string[] | null>(null);
+  if (!draft)
     return (
       <button
         type="button"
-        className="link num"
-        aria-label={`Change price ${now}`}
-        data-testid={`order-price-${o.id}`}
+        className="tp-value num"
+        aria-label={p.label}
+        data-testid={p.testId}
         onClick={(e) => {
           e.stopPropagation();
-          setDraft(now);
+          setDraft(p.fields.map((f) => f.value));
         }}
       >
-        {priceText(now, o.instrument)}
+        {p.text}
+        <Icon name="pencil" size={11} />
       </button>
     );
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void p.save(draft.map(point)).then((ok) => ok && setDraft(null));
+  };
   return (
-    <form
-      className="tp-edit"
-      onClick={(e) => e.stopPropagation()}
-      onSubmit={(e) => {
-        e.preventDefault();
-        void t.amend(o, draft.replace(',', '.')).then((ok) => ok && setDraft(null));
-      }}
-    >
-      <input
-        autoFocus
-        className="num"
-        inputMode="decimal"
-        aria-label="New price"
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => e.key === 'Escape' && setDraft(null)}
-      />
+    <form className="tp-edit" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+      {p.fields.map((f, i) => (
+        <input
+          key={f.label}
+          autoFocus={i === 0}
+          className="num"
+          inputMode="decimal"
+          aria-label={f.label}
+          placeholder={p.fields.length > 1 ? f.label : undefined}
+          value={draft[i]}
+          onChange={(e) => setDraft(draft.map((v, k) => (k === i ? e.target.value : v)))}
+          onKeyDown={(e) => e.key === 'Escape' && setDraft(null)}
+        />
+      ))}
       <button type="submit" className="btn small">
         Apply
       </button>
@@ -61,11 +78,268 @@ function PriceCell({ o, t }: { o: Order; t: Trading }) {
   );
 }
 
+function PositionRow({ h, t, onSymbol }: { h: Held; t: Trading; onSymbol(id: string): void }) {
+  const [more, setMore] = useState(false);
+  const { account, liquidation } = t.state;
+  const ins = h.instrument;
+  const price = t.prices[h.id];
+  const pl = price === undefined ? null : h.profit(price);
+  const perp = h.margin !== null;
+  const mode = account?.margins[h.id];
+  const level = (role: Order['role']) => {
+    const o = account?.open.find((x) => x.instrument.id === h.id && x.role === role);
+    return (o && orderPrice(o.kind)) ?? '';
+  };
+  const tp = level('takeprofit');
+  const sl = level('stoploss');
+  const dead = liquidation[h.id];
+  const act = (fn: () => void) => (e: { stopPropagation(): void }) => {
+    e.stopPropagation();
+    setMore(false);
+    fn();
+  };
+  return (
+    <tr onClick={() => onSymbol(h.id)} data-testid={`position-${h.id}`}>
+      <Market id={h.id} />
+      <td>
+        {perp ? <SideChip side={h.side} perp /> : <span className="muted">Spot</span>}
+        {perp && (
+          <span className="muted">
+            {' '}
+            {amount(mode?.leverage ?? 10)}x {mode?.cross ? 'cross' : 'isolated'}
+          </span>
+        )}
+      </td>
+      <td className="num">{amount(h.qty)}</td>
+      <td className="num">{priceText(h.entry, ins)}</td>
+      <td className="num">{price === undefined ? '—' : priceText(price, ins)}</td>
+      <td className="num tp-liq">{dead ? priceText(dead, ins) : '—'}</td>
+      <td className="num">{perp ? amount(h.margin ?? 0, 2) : '—'}</td>
+      <td className={`num ${tone(pl ?? 0)}`} data-testid={`pl-${h.id}`}>
+        {pl === null
+          ? '—'
+          : `${signed(pl)} ${ins.quote} (${signed((pl / (h.margin || h.cost)) * 100)}%)`}
+      </td>
+      <td className="num">
+        <Editable
+          text={
+            tp || sl ? (
+              <>
+                <span className="up">{tp ? priceText(tp, ins) : '—'}</span>
+                {' / '}
+                <span className="down">{sl ? priceText(sl, ins) : '—'}</span>
+              </>
+            ) : (
+              'Add'
+            )
+          }
+          label="Change take profit and stop loss"
+          testId={`protect-${h.id}`}
+          fields={[
+            { label: 'TP', value: tp },
+            { label: 'SL', value: sl },
+          ]}
+          save={([a, b]) => t.protect(h.id, a || null, b || null)}
+        />
+      </td>
+      <td className="tp-act">
+        <span className="tp-buttons">
+          {more && (
+            <>
+              {[25, 50, 75].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className="btn small"
+                  data-testid={`close-${n}-${h.id}`}
+                  onClick={act(() => t.close(h.id, n))}
+                >
+                  {n}%
+                </button>
+              ))}
+              {perp && (
+                <button
+                  type="button"
+                  className="btn small"
+                  data-testid={`reverse-${h.id}`}
+                  onClick={act(() => t.reverse(h.id))}
+                >
+                  Reverse
+                </button>
+              )}
+            </>
+          )}
+          <button
+            type="button"
+            className="btn small"
+            disabled={price === undefined}
+            data-testid={`close-${h.id}`}
+            onClick={act(() => t.close(h.id))}
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Close a part or reverse"
+            aria-expanded={more}
+            data-testid={`more-${h.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setMore(!more);
+            }}
+          >
+            <Icon name={more ? 'chevronRight' : 'chevronDown'} size={14} />
+          </button>
+        </span>
+      </td>
+    </tr>
+  );
+}
+
+function OrderRow({ o, t, onSymbol }: { o: Order; t: Trading; onSymbol(id: string): void }) {
+  const ins = o.instrument;
+  const now = orderPrice(o.kind) ?? '';
+  const marks = [
+    o.reduce_only && o.role === 'entry' ? 'Reduce only' : '',
+    o.tif === 'post' ? 'Post only' : '',
+  ].filter(Boolean);
+  return (
+    <tr onClick={() => onSymbol(ins.id)} data-testid={`order-${o.id}`}>
+      <Market id={ins.id} />
+      <td>
+        <SideChip side={o.side} />
+      </td>
+      <td>
+        {orderName(o)}
+        {marks.length > 0 && <span className="muted"> {marks.join(', ')}</span>}
+      </td>
+      <td className="num">
+        {o.role === 'entry' ? (
+          <Editable
+            text={amount(o.qty)}
+            label={`Change size ${o.qty}`}
+            testId={`order-size-${o.id}`}
+            fields={[{ label: 'New size', value: o.qty }]}
+            save={([v]) => t.amend(o, now, v)}
+          />
+        ) : (
+          amount(o.qty)
+        )}
+      </td>
+      <td className="num">
+        <Editable
+          text={
+            priceText(now, ins) +
+            (o.kind.type === 'stop_limit' ? ` → ${priceText(o.kind.price, ins)}` : '')
+          }
+          label={`Change price ${now}`}
+          testId={`order-price-${o.id}`}
+          fields={[{ label: 'New price', value: now }]}
+          save={([v]) => t.amend(o, v ?? '')}
+        />
+      </td>
+      <td className="num">
+        {o.take_profit || o.stop_loss
+          ? [o.take_profit, o.stop_loss].map((v) => (v ? priceText(v, ins) : '—')).join(' / ')
+          : ''}
+      </td>
+      <td className="tp-act">
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Cancel order"
+          data-testid={`cancel-${o.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            t.cancel(o);
+          }}
+        >
+          <Icon name="close" size={15} />
+        </button>
+      </td>
+    </tr>
+  );
+}
+
+/** The orders of one grid as one row that opens. */
+function GridRows(p: { id: number; orders: Order[]; t: Trading; onSymbol(id: string): void }) {
+  const { id, orders, t } = p;
+  const [open, setOpen] = useState(false);
+  const first = orders[0] as Order;
+  const at = orders.map((o) => Number(orderPrice(o.kind)));
+  const ins: Instrument = first.instrument;
+  return (
+    <>
+      <tr onClick={() => p.onSymbol(ins.id)} data-testid={`grid-${id}`}>
+        <Market id={ins.id} />
+        <td>
+          <SideChip side={first.side} />
+        </td>
+        <td>
+          <button
+            type="button"
+            className="tp-value"
+            aria-expanded={open}
+            data-testid={`grid-open-${id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setOpen(!open);
+            }}
+          >
+            Grid, {orders.length} {orders.length === 1 ? 'order' : 'orders'}
+            <Icon name={open ? 'chevronUp' : 'chevronDown'} size={13} />
+          </button>
+        </td>
+        <td className="num">
+          {amount(Number(orders.reduce((s, o) => s + Number(o.qty), 0).toPrecision(12)))}
+        </td>
+        <td className="num">
+          {priceText(Math.min(...at), ins)} – {priceText(Math.max(...at), ins)}
+        </td>
+        <td />
+        <td className="tp-act">
+          <button
+            type="button"
+            className="btn small"
+            data-testid={`grid-cancel-${id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              t.cancelGrid(id);
+            }}
+          >
+            Cancel grid
+          </button>
+        </td>
+      </tr>
+      {open && orders.map((o) => <OrderRow key={o.id} o={o} t={t} onSymbol={p.onSymbol} />)}
+    </>
+  );
+}
+
+function Table({ head, children }: { head: string[]; children: ReactNode }) {
+  return (
+    <table className="log">
+      <thead>
+        <tr>
+          {head.map((h, i) => (
+            // A leading # marks a column of numbers.
+            <th key={i} className={h.startsWith('#') ? 'num' : ''}>
+              {h.replace('#', '')}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>{children}</tbody>
+    </table>
+  );
+}
+
 /** Account, positions and orders. */
 export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): void }) {
   const [tab, setTab] = useState<Tab>('positions');
   const [resetting, setResetting] = useState(false);
-  const { status, account, reserved } = t.state;
+  const { status, account, reserved, free } = t.state;
 
   if (status === 'loading') return <p className="empty">Loading…</p>;
   if (status !== 'ready' || !account)
@@ -82,7 +356,31 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
       </div>
     );
 
-  const holdings = Object.entries(account.holdings);
+  const positions = held(account);
+  const grids = new Map<number, Order[]>();
+  for (const o of account.open)
+    if (o.grid != null) grids.set(o.grid, [...(grids.get(o.grid) ?? []), o]);
+  const singles = account.open.filter((o) => o.grid == null);
+
+  // The summary is in one currency: that of the market on the chart, if the account has it.
+  const wanted = t.instrument?.quote;
+  const ccy = wanted && account.cash[wanted] ? wanted : (Object.keys(account.cash)[0] ?? 'USDT');
+  const mine = positions.filter((h) => h.instrument.quote === ccy);
+  const result = (h: Held) => h.profit(t.prices[h.id] ?? h.entry);
+  const open = mine.reduce((s, h) => s + result(h), 0);
+  const margin = mine.reduce((s, h) => s + (h.margin ?? 0), 0);
+  // Coins that are held were paid for; the margin of a position still belongs to the cash.
+  const coins = mine.reduce((s, h) => s + (h.margin === null ? h.cost : 0), 0);
+  const equity = Number(account.cash[ccy] ?? 0) + coins + open;
+  const stat = (label: string, value: string, id: string, cls = '') => (
+    <div>
+      <dt>{label}</dt>
+      <dd className={`num ${cls}`} data-testid={`account-${id}`}>
+        {value}
+      </dd>
+    </div>
+  );
+
   const tabBtn = (id: Tab, label: string, n = 0) => (
     <button
       type="button"
@@ -101,13 +399,19 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
       <div className="tp-bar">
         <span className="tp-account">Paper{t.demo ? ' · Demo data' : ''}</span>
         <div className="seg">
-          {tabBtn('positions', 'Positions', holdings.length)}
+          {tabBtn('positions', 'Positions', positions.length)}
           {tabBtn('orders', 'Orders', account.open.length)}
           {tabBtn('history', 'History')}
           {tabBtn('balances', 'Balances')}
         </div>
         <span className="spacer" />
-        {account.open.length > 1 && (
+        <dl className="tp-stats">
+          {stat('Equity', `${amount(equity, 2)} ${ccy}`, 'equity')}
+          {stat('Free', amount(free[ccy] ?? 0, 2), 'free')}
+          {margin > 0 && stat('Margin', amount(margin, 2), 'margin')}
+          {stat('Open P/L', signed(open), 'pl', tone(open))}
+        </dl>
+        {tab === 'orders' && account.open.length > 1 && (
           <button type="button" className="btn small" onClick={t.cancelAll}>
             Cancel all
           </button>
@@ -125,188 +429,98 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
       </div>
       <div className="tp-body">
         {tab === 'positions' &&
-          (holdings.length === 0 ? (
+          (positions.length === 0 ? (
             <p className="empty">No open positions.</p>
           ) : (
-            <table className="log">
-              <thead>
-                <tr>
-                  <th>Market</th>
-                  <th className="num">Size</th>
-                  <th className="num">Entry</th>
-                  <th className="num">Price</th>
-                  <th className="num">P/L</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {holdings.map(([id, h]) => {
-                  const price = t.prices[id];
-                  const pl = price === undefined ? null : price * Number(h.qty) - Number(h.cost);
-                  return (
-                    <tr key={id} onClick={() => onSymbol(id)} data-testid={`position-${id}`}>
-                      <td>
-                        {displaySymbol(id)}
-                        <SourceTag id={id} />
-                      </td>
-                      <td className="num">{amount(h.qty)}</td>
-                      <td className="num">
-                        {priceText(Number(h.cost) / Number(h.qty), h.instrument)}
-                      </td>
-                      <td className="num">
-                        {price === undefined ? '—' : priceText(price, h.instrument)}
-                      </td>
-                      <td className={`num ${tone(pl ?? 0)}`}>
-                        {pl === null
-                          ? '—'
-                          : `${signed(pl)} ${h.instrument.quote} (${signed((pl / Number(h.cost)) * 100)}%)`}
-                      </td>
-                      <td className="tp-act">
-                        <button
-                          type="button"
-                          className="btn small"
-                          disabled={price === undefined}
-                          data-testid={`close-${id}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            t.close(id);
-                          }}
-                        >
-                          Close
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <Table
+              head={[
+                'Market',
+                'Side',
+                '#Size',
+                '#Entry',
+                '#Price',
+                '#Liquidation',
+                '#Margin',
+                '#P/L',
+                '#TP / SL',
+                '',
+              ]}
+            >
+              {positions.map((h) => (
+                <PositionRow key={h.id} h={h} t={t} onSymbol={onSymbol} />
+              ))}
+            </Table>
           ))}
         {tab === 'orders' &&
           (account.open.length === 0 ? (
             <p className="empty">No open orders.</p>
           ) : (
-            <table className="log">
-              <thead>
-                <tr>
-                  <th>Market</th>
-                  <th>Side</th>
-                  <th>Type</th>
-                  <th className="num">Size</th>
-                  <th className="num">Price</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {account.open.map((o) => (
-                  <tr key={o.id} onClick={() => onSymbol(o.instrument.id)}>
-                    <td>
-                      {displaySymbol(o.instrument.id)}
-                      <SourceTag id={o.instrument.id} />
-                    </td>
-                    <td>
-                      <SideChip side={o.side} />
-                    </td>
-                    <td>{orderName(o)}</td>
-                    <td className="num">{amount(o.qty)}</td>
-                    <td className="num">
-                      <PriceCell o={o} t={t} />
-                    </td>
-                    <td className="tp-act">
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label="Cancel order"
-                        data-testid={`cancel-${o.id}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          t.cancel(o);
-                        }}
-                      >
-                        <Icon name="close" size={15} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <Table head={['Market', 'Side', 'Type', '#Size', '#Price', '#TP / SL', '']}>
+              {[...grids].map(([id, orders]) => (
+                <GridRows key={`g${id}`} id={id} orders={orders} t={t} onSymbol={onSymbol} />
+              ))}
+              {singles.map((o) => (
+                <OrderRow key={o.id} o={o} t={t} onSymbol={onSymbol} />
+              ))}
+            </Table>
           ))}
         {tab === 'history' &&
           (account.history.length === 0 ? (
             <p className="empty">No history yet.</p>
           ) : (
-            <table className="log">
-              <thead>
-                <tr>
-                  <th>Time (UTC)</th>
-                  <th>Market</th>
-                  <th>Side</th>
-                  <th>Type</th>
-                  <th className="num">Size</th>
-                  <th className="num">Price</th>
-                  <th className="num">P/L</th>
-                  <th>Status</th>
+            <Table
+              head={['Time (UTC)', 'Market', 'Side', 'Type', '#Size', '#Price', '#P/L', 'Status']}
+            >
+              {account.history.slice(0, 200).map((o) => (
+                <tr key={o.id} onClick={() => onSymbol(o.instrument.id)}>
+                  <td className="tp-time">{when(o.updated_ms)}</td>
+                  <Market id={o.instrument.id} />
+                  <td>
+                    <SideChip side={o.side} />
+                  </td>
+                  <td>{orderName(o)}</td>
+                  <td className="num">{amount(o.qty)}</td>
+                  <td className="num">
+                    {priceText(o.price ?? orderPrice(o.kind) ?? 0, o.instrument)}
+                  </td>
+                  <td className={`num ${tone(Number(o.pnl ?? 0))}`}>
+                    {o.pnl === null ? '' : `${signed(Number(o.pnl))} ${o.instrument.quote}`}
+                  </td>
+                  <td title={o.reason}>
+                    {o.state === 'filled'
+                      ? 'Filled'
+                      : o.state === 'cancelled'
+                        ? 'Cancelled'
+                        : 'Rejected'}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {account.history.slice(0, 200).map((o) => (
-                  <tr key={o.id} onClick={() => onSymbol(o.instrument.id)}>
-                    <td className="tp-time">{when(o.updated_ms)}</td>
-                    <td>
-                      {displaySymbol(o.instrument.id)}
-                      <SourceTag id={o.instrument.id} />
-                    </td>
-                    <td>
-                      <SideChip side={o.side} />
-                    </td>
-                    <td>{orderName(o)}</td>
-                    <td className="num">{amount(o.qty)}</td>
-                    <td className="num">
-                      {priceText(o.price ?? orderPrice(o.kind) ?? 0, o.instrument)}
-                    </td>
-                    <td className={`num ${tone(Number(o.pnl ?? 0))}`}>
-                      {o.pnl === null ? '' : `${signed(Number(o.pnl))} ${o.instrument.quote}`}
-                    </td>
-                    <td title={o.reason}>
-                      {o.state === 'filled'
-                        ? 'Filled'
-                        : o.state === 'cancelled'
-                          ? 'Cancelled'
-                          : 'Rejected'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+              ))}
+            </Table>
           ))}
         {tab === 'balances' && (
-          <table className="log">
-            <thead>
-              <tr>
-                <th>Asset</th>
-                <th className="num">Total</th>
-                <th className="num">In orders</th>
+          <Table head={['Asset', '#Total', '#In orders', '#Free']}>
+            {Object.entries(account.cash).map(([c, v]) => (
+              <tr key={c} data-testid={`balance-${c}`}>
+                <td>{c}</td>
+                <td className="num">{amount(v, 2)}</td>
+                <td className="num">{amount(reserved[c] ?? 0, 2)}</td>
+                <td className="num">{amount(free[c] ?? 0, 2)}</td>
               </tr>
-            </thead>
-            <tbody>
-              {Object.entries(account.cash).map(([ccy, v]) => (
-                <tr key={ccy} data-testid={`balance-${ccy}`}>
-                  <td>{ccy}</td>
-                  <td className="num">{amount(v, 2)}</td>
-                  <td className="num">{amount(reserved[ccy] ?? 0, 2)}</td>
-                </tr>
-              ))}
-              {holdings.map(([id, h]) => (
-                <tr key={id}>
-                  <td>
-                    {h.instrument.base} <span className="muted">{displaySymbol(id)}</span>
-                    <SourceTag id={id} />
-                  </td>
-                  <td className="num">{amount(h.qty)}</td>
-                  <td className="num">{amount(reserved[id] ?? 0)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            ))}
+            {Object.entries(account.holdings).map(([id, h]) => (
+              <tr key={id}>
+                <td>
+                  {h.instrument.base} <span className="muted">{displaySymbol(id)}</span>
+                  <SourceTag id={id} />
+                </td>
+                <td className="num">{amount(h.qty)}</td>
+                <td className="num">{amount(reserved[id] ?? 0)}</td>
+                <td className="num">
+                  {amount(Number((Number(h.qty) - Number(reserved[id] ?? 0)).toPrecision(12)))}
+                </td>
+              </tr>
+            ))}
+          </Table>
         )}
       </div>
       {resetting && (

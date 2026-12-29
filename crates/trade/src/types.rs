@@ -22,6 +22,9 @@ pub struct Instrument {
     pub step: Decimal,
     /// The smallest order, in the quote currency.
     pub min_notional: Decimal,
+    /// A perpetual future: long and short with leverage, nothing is owned.
+    #[serde(default)]
+    pub perp: bool,
 }
 
 impl Instrument {
@@ -44,6 +47,22 @@ impl Instrument {
     }
 }
 
+impl Instrument {
+    /// To the nearest possible price.
+    pub fn round_price(&self, p: Decimal) -> Decimal {
+        round_to(p, self.tick, RoundingStrategy::MidpointAwayFromZero)
+    }
+}
+
+impl Side {
+    pub fn other(self) -> Side {
+        match self {
+            Side::Buy => Side::Sell,
+            Side::Sell => Side::Buy,
+        }
+    }
+}
+
 fn round_to(v: Decimal, step: Decimal, how: RoundingStrategy) -> Decimal {
     if step.is_zero() {
         return v;
@@ -56,7 +75,9 @@ fn round_to(v: Decimal, step: Decimal, how: RoundingStrategy) -> Decimal {
 pub enum Size {
     Base(Decimal),
     Quote(Decimal),
-    /// Of the free money (buy) or of what is held (sell). 100 = all.
+    /// Futures: what is put down. The position is this times the leverage.
+    Margin(Decimal),
+    /// Of the free money, or of what is held (spot sale, reduce only). 100 = all.
     Percent(Decimal),
 }
 
@@ -71,6 +92,33 @@ pub enum Kind {
     Stop {
         trigger: Decimal,
     },
+    /// Becomes a limit order at `price` when the price reaches `trigger`.
+    #[serde(rename = "stop_limit")]
+    StopLimit {
+        trigger: Decimal,
+        price: Decimal,
+    },
+    /// A stop that follows the price at a distance of `by` percent and never goes back.
+    Trail {
+        by: Decimal,
+        #[serde(default)]
+        trigger: Decimal,
+    },
+}
+
+/// How long an order waits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tif {
+    /// Until it is cancelled.
+    #[default]
+    Gtc,
+    /// What fills at once, the rest is cancelled.
+    Ioc,
+    /// All at once or nothing.
+    Fok,
+    /// Only if it waits, for the lower fee.
+    Post,
 }
 
 impl Kind {
@@ -78,14 +126,22 @@ impl Kind {
         match self {
             Kind::Market => None,
             Kind::Limit { price } => Some(price),
-            Kind::Stop { trigger } => Some(trigger),
+            Kind::Stop { trigger }
+            | Kind::StopLimit { trigger, .. }
+            | Kind::Trail { trigger, .. } => Some(trigger),
         }
     }
+    /// The same order at another price. A stop limit keeps the distance of its two prices.
     pub fn with_price(self, p: Decimal) -> Kind {
         match self {
             Kind::Market => Kind::Market,
             Kind::Limit { .. } => Kind::Limit { price: p },
             Kind::Stop { .. } => Kind::Stop { trigger: p },
+            Kind::StopLimit { trigger, price } => Kind::StopLimit {
+                trigger: p,
+                price: price + p - trigger,
+            },
+            Kind::Trail { by, .. } => Kind::Trail { by, trigger: p },
         }
     }
 }
@@ -104,6 +160,11 @@ pub struct Intent {
     /// Sell what is held; take profit and stop loss orders make room for it.
     #[serde(default)]
     pub close: bool,
+    /// Futures: only makes a position smaller.
+    #[serde(default)]
+    pub reduce_only: bool,
+    #[serde(default)]
+    pub tif: Tif,
 }
 
 /// Why an order is not possible. The text is shown to the user next to the ticket.
@@ -121,6 +182,16 @@ pub enum Refused {
     StopSide(Side),
     Gone,
     TooMany,
+    WouldFill,
+    Distance,
+    NothingToReduce,
+    Leverage,
+    LeverageLiquidates,
+    ModeInUse,
+    NoPosition,
+    GridCount,
+    GridRange,
+    GridSize(Decimal, String),
 }
 
 impl fmt::Display for Refused {
@@ -160,6 +231,29 @@ impl fmt::Display for Refused {
             }
             Refused::Gone => write!(f, "This order is no longer open."),
             Refused::TooMany => write!(f, "Too many open orders."),
+            Refused::WouldFill => write!(f, "Post only: this price would fill at once"),
+            Refused::Distance => write!(f, "The distance must be between 0.1 and 50 %"),
+            Refused::NothingToReduce => write!(f, "Reduce only: there is no position to reduce"),
+            Refused::Leverage => write!(f, "Leverage goes from 1 to 125"),
+            Refused::LeverageLiquidates => {
+                write!(f, "This leverage would liquidate the position at once")
+            }
+            Refused::ModeInUse => {
+                write!(
+                    f,
+                    "Close the position and its orders to change the margin mode"
+                )
+            }
+            Refused::NoPosition => write!(f, "This position is already closed."),
+            Refused::GridCount => write!(f, "A grid has 2 to 100 orders"),
+            Refused::GridRange => write!(f, "The range is too small for this many orders"),
+            Refused::GridSize(v, c) => {
+                write!(
+                    f,
+                    "Too small for this many orders. Minimum {} {c}",
+                    v.normalize()
+                )
+            }
         }
     }
 }

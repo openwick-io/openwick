@@ -12,6 +12,7 @@ import {
   TIMEFRAME_GROUPS,
   sanitizeFavourites,
   unsupportedReason,
+  withoutPerp,
   type Timeframe,
 } from '../../data';
 import type { DrawingPrefsApi } from '../../state/drawingPrefs';
@@ -122,8 +123,10 @@ export function PhoneShell(p: PhoneShellProps) {
   // Picking a symbol anywhere (watchlist, alerts, signals) shows its chart.
   const prevSymbol = useRef(p.symbol);
   useEffect(() => {
-    if (prevSymbol.current === p.symbol) return;
+    const before = prevSymbol.current;
     prevSymbol.current = p.symbol;
+    // From spot to futures in the order ticket: still the same market.
+    if (withoutPerp(before) === withoutPerp(p.symbol)) return;
     setTab('chart');
     setPage(null);
   }, [p.symbol]);

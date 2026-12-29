@@ -83,9 +83,16 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
 
 ## Trading
 
-- **Paper trading** (Trade tab, order ticket, lines on the chart): spot with market, limit and stop orders, take profit
-  and stop loss, fees and slippage. Runs in the app; the rules are in `crates/trade`. Orders are filled only while
-  Openwick is open, and nothing is sent anywhere.
+- **Paper trading** (Trade tab, order ticket, lines on the chart). Runs in the app; the rules are in `crates/trade`.
+  Orders are filled only while Openwick is open, and nothing is sent anywhere.
+  - Spot, and perpetual futures on `.P` markets: one position per market, isolated or cross margin, leverage 1 to 125.
+  - Market, limit, stop, stop limit, trailing stop; GTC, IOC, FOK, post only; reduce only; take profit and stop loss.
+  - **Grid:** a price range, 2 to 100 orders and a total in coins, value or margin. Same size everywhere, or larger at
+    the top or bottom of the range.
+  - On the chart: drag orders and the prices of an order that is not sent yet, pull TP and SL out of a position, × to
+    close or cancel, live profit and loss.
+  - Fees 0.02 % / 0.05 % (futures) and 0.1 % (spot), slippage 0.02 % on market orders, maintenance margin 0.5 %.
+    **Funding is not included**, and a waiting limit order fills when the price trades through it.
 - Real broker accounts are being built. Only the user places orders: never a script, an alert or an AI agent.
 
 ## Planned next (in priority order)

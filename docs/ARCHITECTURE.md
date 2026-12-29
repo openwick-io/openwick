@@ -179,6 +179,12 @@ storage. `apps/app/src/trade/paper.ts` loads it as WebAssembly on every platform
 under a lock shared by all tabs, and `useTrading.ts` feeds it prices. Amounts are decimal strings in TypeScript; floats
 are only for display. AI agents get no trading state, and chart screenshots leave the lines out.
 
+Positions and orders are `TradeLine`s (`packages/chart/src/trade-lines.ts`): a price and chips. The chart places the
+labels, finds what is under the pointer and asks the app through `TradeHandlers` what to draw while a line is dragged;
+the app changes the order only when it is let go. `trade/lines.ts` makes the lines, `trade/draft.ts` those of an order
+that is not sent yet. The engine tells with every answer between which prices nothing can happen (`quiet`), so most
+prices never reach it.
+
 ## crates/core
 
 No Tauri dependency. `BinanceClient` (reqwest, rustls on native; reqwest uses `fetch` on wasm32) with a

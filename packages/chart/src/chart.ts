@@ -1,3 +1,10 @@
+import {
+  hitTrade,
+  placeTrades,
+  type PlacedTrade,
+  type TradeHandlers,
+  type TradeLine,
+} from './trade-lines';
 import type {
   Anchor,
   Candle,
@@ -130,7 +137,10 @@ type Drag =
   /** Touch, while drawing: the finger moves the floating point by its offset; a tap places a point. */
   | { kind: 'createMove'; x0: number; y0: number; ox: number; oy: number; moved: boolean }
   /** Touch: the finger moves the crosshair (after a long press, or while a crosshair is shown). */
-  | { kind: 'crosshair'; moved: boolean };
+  | { kind: 'crosshair'; moved: boolean }
+  /** A trade line follows the pointer. `line` is null until it moved. */
+  | { kind: 'trade'; id: string; y0: number; startY: number; line: TradeLine | null }
+  | { kind: 'tradeAction'; id: string; action: string };
 
 /** Touch gestures (phones, tablets). */
 const LONG_PRESS_MS = 380;
@@ -172,7 +182,12 @@ export class Chart {
   private studies: StudySpec[] = [];
   private markers: Marker[] = [];
   private overlayLines: OverlayLine[] = [];
-  private tradeLines: OverlayLine[] = [];
+  private tradeLines: TradeLine[] = [];
+  private tradeHandlers: TradeHandlers | null = null;
+  private placedTrades: PlacedTrade[] = [];
+  private hoveredTrade: string | null = null;
+  /** Let go here; shown until the host sends new lines. */
+  private droppedTrade: TradeLine | null = null;
   private paneWeights = new Map<string, number>();
   private paneStates = new Map<string, PaneState>();
 
@@ -248,6 +263,10 @@ export class Chart {
           return;
         }
         this.pointer = null;
+        if (this.hoveredTrade && this.drag?.kind !== 'trade') {
+          this.hoveredTrade = null;
+          this.invalidate();
+        }
         this.setHoveredMarker(null);
         this.emitCrosshair();
         this.invalidateOverlay();
@@ -439,9 +458,45 @@ export class Chart {
   }
 
   /** Positions and orders. Apart from `setOverlayLines`, and never in a `screenshot`: they are private. */
-  setTradeLines(lines: OverlayLine[]): void {
+  setTradeLines(lines: TradeLine[]): void {
     this.tradeLines = lines;
+    this.droppedTrade = null;
     this.invalidate();
+  }
+
+  /** Makes trade lines react to the pointer. */
+  setTradeHandlers(h: TradeHandlers | null): void {
+    this.tradeHandlers = h;
+  }
+
+  /** The lines as they are on screen: the one that is dragged where it is now. */
+  private shownTrades(): TradeLine[] {
+    const own = (this.drag?.kind === 'trade' ? this.drag.line : null) ?? this.droppedTrade;
+    if (!own) return this.tradeLines;
+    return this.tradeLines.some((l) => l.id === own.id)
+      ? this.tradeLines.map((l) => (l.id === own.id ? own : l))
+      : [...this.tradeLines, own];
+  }
+
+  private activeTrade(): string | null {
+    return this.drag?.kind === 'trade' ? this.drag.id : this.hoveredTrade;
+  }
+
+  /** Starts a gesture on a trade line. False when there is none under the pointer. */
+  private downOnTrade(p: PointerInfo, labelsOnly: boolean): boolean {
+    if (!this.tradeHandlers || this.creating || isDrawingTool(this.tool)) return false;
+    const hit = hitTrade(this.placedTrades, p.x, p.y, p.touch);
+    if (!hit || (labelsOnly && !hit.chip)) return false;
+    const { line } = hit.trade;
+    if (hit.chip?.action) {
+      this.drag = { kind: 'tradeAction', id: line.id, action: hit.chip.action };
+      return true;
+    }
+    const id = hit.chip?.drag ?? (line.draggable ? line.id : null);
+    if (!id) return hit.chip !== null;
+    this.drag = { kind: 'trade', id, y0: p.y, startY: hit.trade.y, line: null };
+    this.updateCursor('ns-resize');
+    return true;
   }
 
   /** Price under a viewport point (main pane), and whether the point is on the price axis. */
@@ -652,6 +707,11 @@ export class Chart {
   handleKey(
     e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'> & { shiftKey?: boolean },
   ): boolean {
+    if (e.key === 'Escape' && this.drag?.kind === 'trade') {
+      this.cancelGesture();
+      this.updateCursor();
+      return true;
+    }
     const w = this.plotWidth();
     const sel = this.drawings.find((d) => d.id === this.selectedId);
     if (
@@ -729,10 +789,7 @@ export class Chart {
    */
   screenshot(title?: string, subtitle?: string): HTMLCanvasElement | null {
     if (!this.canvas || this.width <= 0) return null;
-    const trade = this.tradeLines;
-    this.tradeLines = [];
-    this.renderer.render(this.buildScene());
-    this.tradeLines = trade;
+    this.renderer.render(this.buildScene(true));
     this.invalidate(); // the screen gets them back with the next frame
     const dpr = this.dpr;
     const band = title ? 40 : 0;
@@ -939,7 +996,8 @@ export class Chart {
     return formatCountdown(remaining);
   }
 
-  private buildScene(): Scene {
+  private buildScene(withoutTrades = false): Scene {
+    const trades = withoutTrades ? [] : this.shownTrades();
     const t = this.theme;
     const { from, to } = this.view;
     const candles = this.displayCandles();
@@ -1037,7 +1095,17 @@ export class Chart {
             sub: this.countdownText(),
           });
         }
-        for (const o of [...this.overlayLines, ...this.tradeLines])
+        const active = this.activeTrade();
+        for (const l of trades)
+          if (!l.quiet || l.id === active)
+            tags.push({
+              y: yScale.toPx(l.price),
+              text: formatValue(l.price, precision),
+              bg: l.color,
+              fg: '#ffffff',
+              hideOffscreen: true,
+            });
+        for (const o of this.overlayLines)
           tags.push({
             y: yScale.toPx(o.price),
             text: formatValue(o.price, precision),
@@ -1154,11 +1222,19 @@ export class Chart {
     }
 
     const overlayPx: NonNullable<Scene['overlayLines']> = [];
-    for (const o of [...this.overlayLines, ...this.tradeLines]) {
+    for (const o of this.overlayLines) {
       const y = mainPane.yScale.toPx(o.price);
       if (y >= mainPane.rect.y && y <= mainPane.rect.y + mainPane.rect.h)
-        overlayPx.push({ y, color: o.color, label: o.label, solid: o.solid });
+        overlayPx.push({ y, color: o.color });
     }
+
+    this.placedTrades = placeTrades(
+      trades,
+      this.activeTrade(),
+      { ...mainPane.rect, w: plotW },
+      (v) => mainPane.yScale.toPx(v),
+      measureText,
+    );
 
     const xTarget = Math.max(2, Math.floor(plotW / 100));
     const scene: Scene = {
@@ -1177,6 +1253,7 @@ export class Chart {
       panes,
       lastPriceLine,
       overlayLines: overlayPx,
+      trades: this.placedTrades,
       crosshair: null,
       drawings,
       markers,
@@ -1499,6 +1576,10 @@ export class Chart {
     if (!pane) return;
 
     // touch: the finger drags the floating point by its offset; placing happens on a tap (see onUp)
+    if (pane.main && this.downOnTrade(p, true)) {
+      this.invalidate();
+      return;
+    }
     if (this.creating && p.touch && toolDef(this.creating.type).anchors !== 'free') {
       const last = this.creating.points[this.creating.points.length - 1];
       const o = (last && this.anchorPx(last)) ?? { x: p.x, y: p.y };
@@ -1562,6 +1643,10 @@ export class Chart {
         this.invalidate();
         return;
       }
+    }
+    if (pane.main && !p.touch && !p.shift && this.downOnTrade(p, false)) {
+      this.invalidate();
+      return;
     }
     if (!p.touch) this.select(null);
     this.drag = {
@@ -1752,6 +1837,17 @@ export class Chart {
           }
           break;
         }
+        case 'trade': {
+          const pane = s.panes.find((q) => q.main);
+          if (!pane || (!drag.line && Math.abs(p.y - drag.y0) < 3)) break;
+          const y = Math.min(
+            pane.rect.y + pane.rect.h - 1,
+            Math.max(pane.rect.y + 1, drag.startY + p.y - drag.y0),
+          );
+          drag.line = this.tradeHandlers?.move(drag.id, pane.yScale.fromPx(y)) ?? drag.line;
+          break;
+        }
+        case 'tradeAction':
         case 'create':
           break;
       }
@@ -1823,6 +1919,18 @@ export class Chart {
     }
     if (!drag) return;
     switch (drag.kind) {
+      case 'trade':
+        if (drag.line) {
+          this.droppedTrade = drag.line;
+          this.tradeHandlers?.drop(drag.id, drag.line.price);
+        }
+        break;
+      case 'tradeAction': {
+        const hit = hitTrade(this.placedTrades, p.x, p.y, p.touch);
+        if (hit?.trade.line.id === drag.id && hit.chip?.action === drag.action)
+          this.tradeHandlers?.action(drag.id, drag.action);
+        break;
+      }
       case 'create': {
         const d = this.creating;
         if (!d) break;
@@ -1920,14 +2028,21 @@ export class Chart {
     let cursor: string | undefined;
     let hovered: string | null = null;
     let marker: string | null = null;
+    let trade: string | null = null;
     if (p.y >= s.timeAxis.y) cursor = 'ew-resize';
     else if (p.x >= s.axisX) cursor = 'ns-resize';
     else if (this.dividerAt(p.y)) cursor = 'row-resize';
     else if (!isDrawingTool(this.tool) && !this.creating) {
       const pane = this.paneAt(p.y);
       if (pane?.main) {
-        const hit = this.hitDrawing(p);
-        if (hit) {
+        const onTrade = this.tradeHandlers && hitTrade(this.placedTrades, p.x, p.y, p.touch);
+        const hit = onTrade?.chip ? null : this.hitDrawing(p);
+        if (onTrade && !hit) {
+          const { line } = onTrade.trade;
+          trade = line.id;
+          if (onTrade.chip?.action) cursor = 'pointer';
+          else if (line.draggable || onTrade.chip?.drag) cursor = 'ns-resize';
+        } else if (hit) {
           hovered = hit.geom.drawing.id;
           cursor = this.locked ? 'pointer' : hit.hit.kind === 'handle' ? 'grab' : 'move';
         } else {
@@ -1941,6 +2056,10 @@ export class Chart {
     }
     if (hovered !== this.hoveredId) {
       this.hoveredId = hovered;
+      this.invalidate();
+    }
+    if (trade !== this.hoveredTrade) {
+      this.hoveredTrade = trade;
       this.invalidate();
     }
     this.setHoveredMarker(marker);

@@ -12,8 +12,16 @@ All notable changes to Openwick are documented here. The format follows
   chart, watchlist, order ticket, positions and alerts.
 - The + of the watchlist opens the full symbol search and adds several symbols in one go.
 - The symbol search looks at all exchanges at once, best match first.
-- Paper trading: a Trade tab, an order ticket and your positions and orders on the chart. Market, limit and stop orders
-  with take profit and stop loss, on real prices with invented money. No account needed.
+- Paper trading: a Trade tab, an order ticket and your positions and orders on the chart, on real prices with invented
+  money. No account needed.
+  - Spot and perpetual futures: long and short, leverage up to 125x, isolated or cross margin, liquidation price.
+  - Market, limit, stop, stop limit and trailing stop orders, take profit and stop loss as prices or in percent, post
+    only, immediate or cancel, fill or kill, reduce only.
+  - Grid: one amount as 2 to 100 limit orders across a price range, for example 1,000 USDT short from 50,000 to 60,000.
+    See the average entry, margin and liquidation price before you send it, and cancel it as one.
+  - On the chart: drag orders to another price, pull take profit and stop loss out of a position, close or cancel with
+    the ×. Profit and loss are live. Escape stops a drag.
+  - Close a part of a position, reverse it, or change the price and size of an order in the table.
 - Build your own chart layout: split any chart to the right or below, drag the dividers to resize, drag a chart next to
   another one or onto it to swap, and close the ones you do not need. Up to 8 charts, saved with your layouts. Agents can
   add and close charts through `set_chart`.
