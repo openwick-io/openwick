@@ -75,6 +75,31 @@ test.describe('paper trading', () => {
     await expect(page.getByTestId('ticket-unit-base')).toHaveAttribute('aria-checked', 'true');
   });
 
+  test('leverage: one click on a fixed value, or typed', async ({ page }) => {
+    await futures(page);
+    const field = page.getByTestId('ticket-leverage');
+    await field.click();
+    await expect(page.getByTestId('ticket-leverage-10')).toHaveClass('active');
+    await page.getByTestId('ticket-leverage-25').click();
+    await expect(field).toHaveValue('25');
+    await expect(page.getByTestId('ticket-leverage-25')).toHaveCount(0);
+    await page.getByTestId('ticket-size').fill('100');
+    expect(await number(page, 'ticket-value')).toBeGreaterThan(2450);
+    // Half typed, then a fixed one: only that one counts.
+    await field.click();
+    await field.fill('7');
+    await page.getByTestId('ticket-leverage-5').click();
+    await expect(field).toHaveValue('5');
+    await field.click();
+    await field.fill('8');
+    await field.press('Enter');
+    await expect(field).toHaveValue('8');
+    await expect(page.getByTestId('ticket-leverage-5')).toHaveCount(0);
+    await field.click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('ticket-leverage-5')).toHaveCount(0);
+  });
+
   test('the slider, then close half of a short from the ticket', async ({ page }) => {
     await futures(page);
     await page.getByTestId('ticket-close').click();

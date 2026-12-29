@@ -15,6 +15,7 @@ import { decimal, onTick } from '../../trade/instrument';
 import { amount, priceText } from '../../trade/lines';
 import type { Grid, GridQuote, Intent, Kind, Margin, Quote, Side, Tif } from '../../trade/types';
 import type { Trading } from '../../trade/useTrading';
+import { useDismiss } from '../ui';
 import { AccountMenu, StartTrading, ViewOnly } from './AccountMenu';
 import {
   Choice,
@@ -138,6 +139,10 @@ function Leverage({ t, symbol }: { t: Trading; symbol: string }) {
   const [text, setText] = useState<string | null>(null);
   const [mode, setMode] = useState<boolean | null>(null);
   const cross = now.cross ?? mode;
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(box, () => setOpen(false), open);
+  const most = t.exchange.account ? (t.exchange.maxLeverage(symbol) ?? Infinity) : 125;
   const send = (next: Margin) => {
     if (next.leverage === null || next.cross === null) return;
     void t.setMargin(symbol, next);
@@ -173,19 +178,56 @@ function Leverage({ t, symbol }: { t: Trading; symbol: string }) {
         />
       )}
       {(t.can.marginMode || now.cross !== null) && (
-        <NumberField
-          label="Leverage"
-          bare
-          value={text ?? (now.leverage === null ? '' : String(Number(now.leverage)))}
-          unit="x"
-          testId="ticket-leverage"
-          onChange={setText}
-          onDone={done}
-        />
+        <div
+          ref={box}
+          className="tk-x"
+          onClick={() => setOpen(true)}
+          onFocus={() => setOpen(true)}
+          onBlur={(e) => !box.current?.contains(e.relatedTarget) && setOpen(false)}
+        >
+          <NumberField
+            label="Leverage"
+            bare
+            value={text ?? (now.leverage === null ? '' : String(Number(now.leverage)))}
+            unit="x"
+            testId="ticket-leverage"
+            onChange={setText}
+            onDone={() => {
+              done();
+              setOpen(false);
+            }}
+          />
+          {open && (
+            <div className="tk-xs" role="group" aria-label="Leverage">
+              {LEVERAGES.filter((n) => n <= most).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={n === Number(text ?? now.leverage) ? 'active' : ''}
+                  data-testid={`ticket-leverage-${n}`}
+                  // The field keeps the focus, so what was typed is not sent as well.
+                  onPointerDown={(e) => e.preventDefault()}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpen(false);
+                    if (cross === null) setText(String(n));
+                    else if (n === Number(now.leverage)) setText(null);
+                    else send({ leverage: String(n), cross });
+                  }}
+                >
+                  {n}x
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
 }
+/** One click each; anything else can be typed. */
+const LEVERAGES = [1, 2, 3, 5, 10, 15, 20, 25, 50, 75, 100, 125];
 const UNKNOWN: Margin = { leverage: null, cross: null };
 
 function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id: string): void }) {

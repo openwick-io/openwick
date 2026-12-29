@@ -65,7 +65,7 @@ async function fakeDesktop(page: Page, setup: Setup) {
         max_qty: null,
         max_market_qty: null,
         min_value: '5',
-        max_leverage: '125',
+        max_leverage: '20',
         open: true,
       };
       const limit = {
@@ -466,6 +466,16 @@ test.describe('exchange accounts', () => {
     await expect
       .poll(() => commands(page))
       .toEqual([{ do: 'leverage', symbol: 'BTCUSDT', leverage: '5', margin: 'cross' }]);
+  });
+
+  test('fixed leverage values end at what the market allows', async ({ page }) => {
+    await open(page, { accounts: [DEMO], chosen: 'a1' });
+    await page.getByTestId('ticket-leverage').click();
+    await expect(page.getByTestId('ticket-leverage-25')).toHaveCount(0);
+    await page.getByTestId('ticket-leverage-20').click();
+    await expect
+      .poll(() => commands(page))
+      .toEqual([{ do: 'leverage', symbol: 'BTCUSDT', leverage: '20', margin: 'isolated' }]);
   });
 
   test('markets that cannot be read at first come later, and the reason is shown', async ({

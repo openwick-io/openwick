@@ -78,6 +78,8 @@ export interface Exchange {
   dismiss(id: string): void;
   symbolOf(m: MarketKey): string;
   instrument(symbol: string): Instrument | null;
+  /** The highest leverage of a market, or null when the exchange does not say. */
+  maxLeverage(symbol: string): number | null;
   /** The futures or spot market of the same name at this exchange, when the chart shows another exchange. */
   elsewhere(symbol: string, base: string, quote: string, perp: boolean): string | null;
   engine(command: Question, ins: Instrument): { ok?: unknown; error?: string };
@@ -341,6 +343,11 @@ export function useExchange(o: {
     connect,
     save,
     remove,
+    maxLeverage: (symbol) => {
+      const key = info && toMarket(info, symbol);
+      const m = key && markets?.id === id && markets.all.find((x) => keyOf(x) === keyOf(key));
+      return m ? Number(m.max_leverage) || null : null;
+    },
     rights: (which) => call<Rights>('exchange_rights', { account: which }),
     state,
     problem: marketProblem ?? problem,
