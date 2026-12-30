@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react';
-import { displaySymbol } from '../data';
+import { useEffect, useState, type ReactNode } from 'react';
+import { SOURCES, displaySymbol, marketMissing, sourceOf, symbolParts } from '../data';
 import { useSyncedCrosshairTime } from '../state/crosshair';
 import type { Cell } from '../state/useCell';
 import type { ComputedStudy } from '../studies/build';
 import { ChartView } from './ChartView';
+import { openSymbolSearch } from './DataSourceSearch';
 import { Legend } from './Legend';
 import { ReplayOverlay } from './Replay';
 
@@ -43,6 +44,17 @@ export function ChartCell(p: {
 }) {
   const { cell } = p;
   const { data } = cell;
+  // Exchanges word this differently, so their list decides whether the market exists.
+  const [missing, setMissing] = useState<string | null>(null);
+  const failed = data.state.status === 'error';
+  useEffect(() => {
+    if (!failed) return setMissing(null);
+    let on = true;
+    void marketMissing(p.symbol).then((m) => on && setMissing(m ? p.symbol : null));
+    return () => {
+      on = false;
+    };
+  }, [failed, p.symbol]);
   return (
     <div
       className={`layout-cell${p.focused && p.multi ? ' focused' : ''}`}
@@ -79,7 +91,26 @@ export function ChartCell(p: {
             Loading {displaySymbol(p.symbol)}…
           </div>
         )}
-        {data.state.status === 'error' && (
+        {data.state.status === 'error' && missing === p.symbol && (
+          <div className="overlay error" role="alert">
+            <p className="err-title">
+              {SOURCES[sourceOf(p.symbol)].short} has no market called {displaySymbol(p.symbol)}
+            </p>
+            <div className="err-actions">
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => {
+                  p.onFocus();
+                  openSymbolSearch(symbolParts(p.symbol).base);
+                }}
+              >
+                Search
+              </button>
+            </div>
+          </div>
+        )}
+        {data.state.status === 'error' && missing !== p.symbol && (
           <div className="overlay error" role="alert">
             <p className="err-title">Could not load {displaySymbol(p.symbol)}</p>
             <p className="err-msg">{data.state.message}</p>

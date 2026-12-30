@@ -10,6 +10,8 @@ export interface SourceSymbol {
   base: string;
   quote: string;
   name: string;
+  /** What it is when it is not a coin: `Tesla`, `Nasdaq-100`. */
+  title?: string;
   /** The smallest step of its price, as a plain decimal. */
   tick?: string;
 }
@@ -35,16 +37,19 @@ export function sourceSymbol(
   quote: string,
   perp = false,
   tick?: string,
+  title?: string,
 ): SourceSymbol {
   const sym = perp ? `${symbol}.P` : symbol;
   const pair = quote ? `${base}/${quote}` : base;
+  const market = perp ? `${pair} perpetual` : pair;
   return {
     id: `${source}:${sym}`,
     source,
     symbol: sym,
     base,
     quote,
-    name: perp ? `${pair} perpetual` : pair,
+    name: title ? `${title} · ${market}` : market,
+    ...(title ? { title } : {}),
     ...(tick ? { tick } : {}),
   };
 }

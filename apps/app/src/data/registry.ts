@@ -1,5 +1,10 @@
 import type { Candle } from '@openwick/chart';
-import { BinanceRestProvider, fetchBinancePerps, fetchBinanceTick } from './binance';
+import {
+  BinanceRestProvider,
+  fetchBinancePerps,
+  fetchBinanceSpot,
+  fetchBinanceTick,
+} from './binance';
 import { BINANCE_PERP_WS, BinanceStream } from './binance-ws';
 import { BitgetProvider, BitgetStream, fetchBitgetSymbols } from './bitget';
 import { BitunixProvider, BitunixStream, fetchBitunixSymbols } from './bitunix';
@@ -164,23 +169,25 @@ export function createStreamingProvider(demo: boolean): StreamingProvider {
 
 // ------------------------------------------------------------------ symbol lists
 
-const LIST_TTL_MS = 12 * 3600_000;
+const LIST_TTL_MS = 3 * 3600_000;
 const memory = new Map<SourceId, SourceSymbol[]>();
-const cacheKey = (source: SourceId) => `openwick.symbols.v3.${source}`;
+/** Sources of which only a part could be loaded. */
+const partial = new Set<SourceId>();
+const cacheKey = (source: SourceId) => `openwick.symbols.v4.${source}`;
 
-/** `[symbol, base, quote, price step]`: some exchanges list thousands, and the storage is shared with everything else. */
-type Packed = [string, string, string, string?];
+/** `[symbol, base, quote, price step, title]`: some exchanges list thousands, and the storage is shared with everything else. */
+type Packed = [string, string, string, string?, string?];
 
 function readCached(source: SourceId): SourceSymbol[] | null {
   try {
-    localStorage.removeItem(`openwick.symbols.v2.${source}`);
+    for (const v of ['v2', 'v3']) localStorage.removeItem(`openwick.symbols.${v}.${source}`);
     const raw = JSON.parse(localStorage.getItem(cacheKey(source)) ?? 'null') as {
       at: number;
       list: Packed[];
     } | null;
     if (raw && Array.isArray(raw.list) && Date.now() - raw.at < LIST_TTL_MS)
-      return raw.list.map(([s, b, q, tick]) =>
-        sourceSymbol(source, withoutPerp(s), b, q, isPerp(s), tick),
+      return raw.list.map(([s, b, q, tick, title]) =>
+        named(sourceSymbol(source, withoutPerp(s), b, q, isPerp(s), tick, title)),
       );
   } catch {
     /* ignore */
@@ -191,6 +198,10 @@ function readCached(source: SourceId): SourceSymbol[] | null {
 /** Sources that work here: some exchanges answer the installed app only. */
 export const availableSources = (): SourceId[] =>
   SOURCE_IDS.filter((s) => SOURCES[s].appOnly !== 'all' || isTauri());
+
+const coins = new Map(CURATED_SYMBOLS.map((s) => [makeSymbolId('binance', s.symbol), s.name]));
+/** The names of the best known coins. */
+const named = (s: SourceSymbol): SourceSymbol => ({ ...s, name: coins.get(s.id) ?? s.name });
 
 export function curatedBinanceSymbols(): SourceSymbol[] {
   return CURATED_SYMBOLS.map((s) => ({
@@ -214,11 +225,18 @@ export function importedSymbols(): SourceSymbol[] {
   }));
 }
 
+/** The best known pairs on top, the rest as Binance sorts them. */
+function knownFirst(list: SourceSymbol[]): SourceSymbol[] {
+  const by = new Map(list.map((s) => [s.id, s]));
+  const top = [...coins.keys()].flatMap((id) => by.get(id) ?? []);
+  return [...new Set([...top, ...list])];
+}
+
 /** One request per market, so that futures an exchange blocks in some countries do not take spot down with them. */
 function symbolRequests(source: Exchange, signal?: AbortSignal): Promise<SourceSymbol[]>[] {
   switch (source) {
     case 'binance':
-      return [Promise.resolve(curatedBinanceSymbols()), fetchBinancePerps({ signal })];
+      return [fetchBinanceSpot({ signal }).then(knownFirst), fetchBinancePerps({ signal })];
     case 'bitget':
       return [fetchBitgetSymbols({ signal }), fetchBitgetSymbols({ signal, perp: true })];
     case 'bitunix':
@@ -236,8 +254,7 @@ function symbolRequests(source: Exchange, signal?: AbortSignal): Promise<SourceS
 }
 
 /**
- * Symbols a source offers, fetched once and cached for 12 hours. Binance spot is a curated list (any other pair can
- * still be typed); imported datasets come from the local index.
+ * Symbols a source offers, fetched once and cached for 3 hours (new listings); imported datasets come from the local index.
  */
 export async function listSourceSymbols(
   source: SourceId,
@@ -255,18 +272,41 @@ export async function listSourceSymbols(
   if (failed && parts.every((p) => p.status === 'rejected')) throw failed.reason;
   const list = parts
     .flatMap((p) => (p.status === 'fulfilled' ? p.value : []))
-    .filter((s) => isValidSymbolPart(source, s.symbol));
+    .filter((s) => isValidSymbolPart(source, s.symbol))
+    .map(named);
   memory.set(source, list);
-  if (failed) return list; // asked again on the next start
+  if (failed) {
+    partial.add(source);
+    return list; // asked again on the next start
+  }
   try {
     const packed = list.map((s): Packed =>
-      s.tick ? [s.symbol, s.base, s.quote, s.tick] : [s.symbol, s.base, s.quote],
+      s.title
+        ? [s.symbol, s.base, s.quote, s.tick ?? '', s.title]
+        : s.tick
+          ? [s.symbol, s.base, s.quote, s.tick]
+          : [s.symbol, s.base, s.quote],
     );
     localStorage.setItem(cacheKey(source), JSON.stringify({ at: Date.now(), list: packed }));
   } catch {
     /* too big or disabled: memory cache is enough */
   }
   return list;
+}
+
+/** Whether the loaded list settles that a market does not exist. */
+export const listSettles = (id: string): boolean => {
+  const { source, symbol } = parseSymbolId(id);
+  if (source === 'csv' || !memory.has(source) || partial.has(source)) return false;
+  return !(isPerp(symbol) && SOURCES[source].appOnly && !isTauri());
+};
+
+/** True only when the exchange's complete list is known and the market is not on it. */
+export async function marketMissing(id: string): Promise<boolean> {
+  const { source, symbol } = parseSymbolId(id);
+  if (source === 'csv') return false;
+  const list = await listSourceSymbols(source).catch(() => null);
+  return !!list && listSettles(id) && !list.some((s) => s.symbol === symbol);
 }
 
 const ticks = new Map<string, string>();
@@ -279,7 +319,7 @@ export async function priceStep(id: string): Promise<string | null> {
   const known = ticks.get(key);
   if (known) return known;
   const tick =
-    source === 'binance' && !isPerp(symbol)
+    source === 'binance' && !isPerp(symbol) && !memory.has(source)
       ? await fetchBinanceTick(symbol)
       : (await listSourceSymbols(source)).find((s) => s.symbol === symbol)?.tick;
   if (tick) ticks.set(key, tick);

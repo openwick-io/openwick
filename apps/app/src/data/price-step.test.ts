@@ -111,21 +111,30 @@ describe('priceStep', () => {
     answer = (url) =>
       url.includes('fapi')
         ? perps(['BTCUSDT', '0.10'], ['1000PEPEUSDT', '0.0000001'])
-        : { symbols: [{ symbol: 'BTCUSDT', filters: filters('0.01000000') }] };
+        : {
+            symbols: [
+              {
+                symbol: 'BTCUSDT',
+                baseAsset: 'BTC',
+                quoteAsset: 'USDT',
+                status: 'TRADING',
+                filters: filters('0.01000000'),
+              },
+            ],
+          };
     let { priceStep } = await import('./registry');
+    expect(await priceStep('BTCUSDT')).toBe('0.01');
+    expect(asked).toEqual(['https://api.binance.com/api/v3/exchangeInfo?symbol=BTCUSDT']);
     expect(await priceStep('binance:BTCUSDT.P')).toBe('0.1');
     expect(await priceStep('binance:1000PEPEUSDT.P')).toBe('0.0000001');
     expect(await priceStep('binance:NEWUSDT.P')).toBeNull();
-    expect(asked).toHaveLength(1);
-    expect(await priceStep('BTCUSDT')).toBe('0.01');
     expect(await priceStep('binance:BTCUSDT')).toBe('0.01');
-    expect(asked[1]).toBe('https://api.binance.com/api/v3/exchangeInfo?symbol=BTCUSDT');
-    expect(asked).toHaveLength(2);
+    expect(asked).toHaveLength(3); // the lists of spot and futures
     expect(await priceStep('csv:mine')).toBeNull();
     vi.resetModules();
     ({ priceStep } = await import('./registry'));
     expect(await priceStep('binance:BTCUSDT.P')).toBe('0.1');
-    expect(asked).toHaveLength(2);
+    expect(asked).toHaveLength(3);
   });
 });
 
