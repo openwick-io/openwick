@@ -1090,10 +1090,59 @@ impl Connection {
                     Done::Unknown { note } => note,
                     Done::Accepted { note } => note.unwrap_or_default(),
                 };
+                if sl.is_some() && self.stop_again(m, dir, [sl, p.stop_loss]).await {
+                    // Which one it is, is read from the account.
+                    let now = self.account(Some(m)).await;
+                    return Ok(if now.is_ok_and(|s| good(&s)) {
+                        Done::ok()
+                    } else {
+                        Done::no(format!("{why} The position still has a stop loss."))
+                    });
+                }
                 Done::no(format!("This position has no stop loss now. {why}"))
             }
             _ => done,
         })
+    }
+
+    /// The stop loss got lost on the way, for whatever reason. Tries these prices until one is there.
+    async fn stop_again(&self, m: &Market, dir: Dir, prices: [Option<Decimal>; 2]) -> bool {
+        for x in prices.into_iter().flatten() {
+            let Ok(acc) = self.account(Some(m)).await else {
+                return false;
+            };
+            let Ok(p) = position(&acc, &m.symbol, dir) else {
+                return false;
+            };
+            if p.stop_loss.is_some() {
+                return true;
+            }
+            let have: Vec<OpenOrder> = acc.orders.iter().filter(|o| o.guards(p)).cloned().collect();
+            let Ok(id) = sign::random_id() else {
+                return false;
+            };
+            // Where each has its own order, the take profit is not touched.
+            let alone = matches!(self.info().guard, Guard::Replace);
+            let calls = self.adapter.protect(&Protect {
+                market: m,
+                position: p,
+                hedge: acc.hedge,
+                take_profit: if alone { None } else { p.take_profit },
+                stop_loss: Some(x),
+                have: &have,
+                id: &id,
+            });
+            let Ok(calls) = calls else {
+                return false;
+            };
+            let sent = self.all(calls).await;
+            let there =
+                |s: &Snapshot| position(s, &m.symbol, dir).is_ok_and(|p| p.stop_loss.is_some());
+            if self.confirm(m, sent, there).await == Done::ok() {
+                return true;
+            }
+        }
+        false
     }
 
     /// Cancels what is left of the old take profit and stop loss, but never before the new one is there.

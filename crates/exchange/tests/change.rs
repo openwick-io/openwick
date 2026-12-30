@@ -19,6 +19,8 @@ enum Fail {
     Lost,
     /// Not done, and the answer is lost.
     Gone,
+    /// The same, but only once.
+    Hiccup,
 }
 
 #[derive(Default)]
@@ -47,7 +49,11 @@ impl Books {
     fn failing(&mut self, path: &str) -> Option<Fail> {
         let (left, how) = self.fail.iter_mut().find(|(p, _)| path.ends_with(**p))?.1;
         if *left == 0 {
-            return Some(*how);
+            let how = *how;
+            if matches!(how, Fail::Hiccup) {
+                *left = usize::MAX;
+            }
+            return Some(how);
         }
         *left -= 1;
         None
@@ -83,11 +89,11 @@ impl Transport for Exchange {
         }
         let done = match fail {
             Some(Fail::No) => Err("no".into()),
-            Some(Fail::Gone) => Ok(Value::Null),
+            Some(Fail::Gone | Fail::Hiccup) => Ok(Value::Null),
             _ => (self.answer)(&mut b, r.method.name(), path, body),
         };
         let out = match fail {
-            Some(Fail::Lost | Fail::Gone) => Err(SendError::Lost("timeout".into())),
+            Some(Fail::Lost | Fail::Gone | Fail::Hiccup) => Err(SendError::Lost("timeout".into())),
             _ => {
                 let (status, v) = (self.wrap)(done);
                 Ok(Reply {
@@ -586,6 +592,7 @@ async fn bitget_protection_never_has_a_gap() {
         // Nothing is cancelled: that would take the new one away.
         assert_eq!(b.paths(), ["place-strategy-order"; 2]);
         assert_eq!(b.sent[0].1["reduceOnly"], "yes");
+        assert_eq!(b.sent[0].1["posSide"], "long");
     }
     // Refused: the old one is untouched.
     net.books
@@ -637,6 +644,11 @@ async fn binance_futures_protection_comes_back_when_the_new_one_is_refused() {
     // The cancellation itself is refused.
     let (r, sl) = run(Some((0, Fail::No))).await;
     assert!(r.starts_with("NO ") && sl == Some(d("45000")));
+    // Cancelled, then the connection breaks for a moment: the new one is sent again.
+    assert_eq!(
+        run(Some((1, Fail::Hiccup))).await,
+        ("ok".into(), Some(d("46000")))
+    );
     // Cancelled, then everything fails: said loudly.
     let (r, sl) = run(Some((1, Fail::No))).await;
     assert!(r.contains("This position has no stop loss now."), "{r}");

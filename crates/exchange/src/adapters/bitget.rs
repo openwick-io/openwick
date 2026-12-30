@@ -561,9 +561,9 @@ impl Adapter for Bitget {
             "tpslMode": "full",
             "side": if long { "sell" } else { "buy" },
         });
-        if p.hedge {
-            b["posSide"] = if long { "long" } else { "short" }.into();
-        } else {
+        // Not documented: without it, Bitget refuses this in one-way mode too.
+        b["posSide"] = if long { "long" } else { "short" }.into();
+        if !p.hedge {
             b["reduceOnly"] = "yes".into();
         }
         b["marginMode"] = match p.position.margin {

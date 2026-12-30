@@ -47,8 +47,10 @@ An internal review with AI reviewers, not an audit by a security company. It cov
 and every exchange against its documentation. What could lose money or skip a question was fixed. These limits are known and
 open:
 
-- Bitget was tried with a demo account that can hold long and short at once: leverage, limit order, cancel, open, close, take
-  profit and stop loss, grid, cancel all. Not yet: moving a limit order (the key was not allowed to), one-way mode, spot.
+- Bitget was tried with a demo account, spot and futures, in one-way and hedge mode: leverage, limit order, cancel, open,
+  close, reverse, take profit and stop loss, grid, cancel all. Moving a limit order was not possible: the key was not allowed
+  to. The other exchanges were not tried with an account.
+- If a stop loss is missing after a change, it is set again. When that fails too, the app says so.
 - An overloaded Binance Futures (-1008) is treated as "unclear", so the market is locked until the order was looked up.
 - There is no limit for a total of orders or for orders per minute, and a limit price far from the market is only a warning.
   Every new order with real money is confirmed one by one.
