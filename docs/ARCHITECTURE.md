@@ -32,8 +32,8 @@ need the Linux webkit2gtk libraries; the shell is checked explicitly with `-p op
 `Chart` (controller) owns the canvas, view state, input and the render loop. Each frame it builds a
 `Scene`: resolved geometry (plot rect, x/y scales, tick lists, visible index range, last-price and
 crosshair markers) with no drawing. A `Renderer` (`resize`, `render(scene)`, `destroy`) paints
-it. `Canvas2DRenderer` is the first backend; a WebGL backend implements the same interface and is
-passed via `ChartOptions.renderer`, with no change to input, scales or ticks.
+it. `Canvas2DRenderer` is the only backend; another one would implement the same
+interface and be passed via `ChartOptions.renderer`, with no change to input, scales or ticks.
 
 - **X axis is time, not bar index.** The view is a `[from, to]` window in Unix ms. Gaps in data stay
   honest and time ticks (UTC-aligned, calendar-aware for months/years) are exact. Candle width

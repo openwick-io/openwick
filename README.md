@@ -141,9 +141,10 @@ See [docs/development.md](docs/development.md) for the desktop app, tests and la
 ## Roadmap
 
 - Hosted alerts for when your device is off (alerts on your own device are included today)
-- More exchanges and user-supplied data sources
-- A WebGL rendering backend
-- Signed desktop and Android releases, an iOS build
+- Sync with an Openwick account: drawings, indicators, strategies and layouts on all your devices
+- More exchanges, OKX first
+- Signed installers for Windows and macOS
+- An iOS app
 
 ## Security
 
