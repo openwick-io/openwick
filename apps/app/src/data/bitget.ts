@@ -119,7 +119,7 @@ export class BitgetProvider implements DataProvider {
             signal,
             fetchImpl: this.o.fetchImpl,
             sleepImpl: this.o.sleepImpl,
-            minGapMs: this.o.minGapMs ?? 60,
+            minGapMs: this.o.minGapMs ?? 80,
           },
         ),
       ).filter((c) => end === undefined || c.time < end);

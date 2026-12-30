@@ -2,6 +2,7 @@ import type { Candle } from '@openwick/chart';
 import { fetchJson, sortDedupe } from './http';
 import { marketName } from './market-names';
 import {
+  backfill,
   chunk,
   finiteCandle,
   type ExchangeOptions,
@@ -16,6 +17,7 @@ import { ReconnectingSocket } from './socket';
 import type { KlineHandlers, StreamStatus, StreamingProvider, Ticker } from './stream';
 import {
   DataError,
+  TIMEFRAME_MS,
   type DataProvider,
   type KlinesRequest,
   type KlinesResult,
@@ -111,29 +113,24 @@ export class BybitProvider implements DataProvider {
   }: KlinesRequest): Promise<KlinesResult> {
     const interval = BYBIT_INTERVALS[timeframe];
     if (!interval) throw new DataError(`Bybit has no ${timeframe} bars`);
-    let end = before !== undefined ? before - 1 : undefined;
-    let all: Candle[] = [];
-    // Paginate backwards: each page ends just before the oldest bar of the previous one.
-    while (all.length < limit) {
-      const n = Math.min(PAGE, limit - all.length);
-      const url =
-        `${REST}/v5/market/kline?category=${category(this.o.perp)}&symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=${n}` +
-        (end !== undefined ? `&end=${end}` : '');
-      const page = parseBybitKlines(
-        await fetchJson(url, {
-          label: 'Bybit',
-          signal,
-          fetchImpl: this.o.fetchImpl,
-          sleepImpl: this.o.sleepImpl,
-          minGapMs: this.o.minGapMs,
-        }),
-      );
-      if (page.length === 0) break;
-      all = sortDedupe([...page, ...all]);
-      end = page[0]!.time - 1;
-      if (page.length < n) break; // reached the start of the market
-    }
-    return { candles: all.slice(-limit), source: this.label, synthetic: false };
+    const candles = await backfill(
+      { limit, before, page: PAGE, step: TIMEFRAME_MS[timeframe], parallel: 6 },
+      async (n, end) =>
+        parseBybitKlines(
+          await fetchJson(
+            `${REST}/v5/market/kline?category=${category(this.o.perp)}&symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=${n}` +
+              (end !== undefined ? `&end=${end - 1}` : ''),
+            {
+              label: 'Bybit',
+              signal,
+              fetchImpl: this.o.fetchImpl,
+              sleepImpl: this.o.sleepImpl,
+              minGapMs: this.o.minGapMs,
+            },
+          ),
+        ),
+    );
+    return { candles, source: this.label, synthetic: false };
   }
 }
 

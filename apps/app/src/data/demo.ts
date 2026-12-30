@@ -61,11 +61,17 @@ export class DemoProvider implements DataProvider {
   readonly id = 'demo';
   readonly label = 'Demo data (synthetic)';
 
-  async getKlines({ symbol, timeframe, limit = 500 }: KlinesRequest): Promise<KlinesResult> {
+  async getKlines({
+    symbol,
+    timeframe,
+    limit = 500,
+    before,
+  }: KlinesRequest): Promise<KlinesResult> {
     // Fixed anchor (not Date.now) keeps the output deterministic across reloads.
     const anchor = Date.UTC(2026, 0, 1);
     return {
-      candles: generateDemoCandles(symbol, timeframe, limit, anchor),
+      // Older bars would not fit: the prices are made up from the first one on.
+      candles: before === undefined ? generateDemoCandles(symbol, timeframe, limit, anchor) : [],
       source: this.label,
       synthetic: true,
     };

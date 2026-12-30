@@ -2,6 +2,8 @@ import { nextBackoff, type StreamStatus } from './stream';
 
 /** Binance sends kline updates roughly every 2 s; a minute of silence means a dead socket. */
 const STALE_MS = 60_000;
+/** Back from the background: a connection this quiet is not trusted, the system may have cut it. */
+const WAKE_MS = 10_000;
 
 export interface SocketHooks {
   /** Called on every (re)connect; use `send` to (re)subscribe. */
@@ -13,12 +15,14 @@ export interface SocketHooks {
 
 /**
  * One logical stream on top of WebSocket: reconnects with exponential backoff, resets the
- * attempt counter after a message arrives, reconnects when no message was seen for 60 s, pauses
+ * attempt counter after a message arrives, reconnects when no message was seen for 60 s or when the
+ * app comes back from the background, pauses
  * while the browser reports offline, and never reconnects after `close()`.
  */
 export class ReconnectingSocket {
   private ws: WebSocket | null = null;
   private attempt = 0;
+  private heard = Date.now();
   private stopped = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private staleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -35,6 +39,11 @@ export class ReconnectingSocket {
     this.connect('reconnecting');
   };
 
+  private readonly onWake = () => {
+    if (document.hidden || Date.now() - this.heard < WAKE_MS || navigator.onLine === false) return;
+    this.onOnline();
+  };
+
   constructor(
     private readonly url: string,
     private readonly Impl: typeof WebSocket,
@@ -45,6 +54,7 @@ export class ReconnectingSocket {
     if (typeof window !== 'undefined') {
       window.addEventListener('offline', this.onOffline);
       window.addEventListener('online', this.onOnline);
+      document.addEventListener('visibilitychange', this.onWake);
     }
     this.connect('connecting');
   }
@@ -58,6 +68,7 @@ export class ReconnectingSocket {
     if (typeof window !== 'undefined') {
       window.removeEventListener('offline', this.onOffline);
       window.removeEventListener('online', this.onOnline);
+      document.removeEventListener('visibilitychange', this.onWake);
     }
   }
 
@@ -65,6 +76,7 @@ export class ReconnectingSocket {
     if (this.stopped) return;
     this.dropSocket();
     this.status(state);
+    this.heard = Date.now();
     let ws: WebSocket;
     try {
       ws = new this.Impl(this.url);
@@ -89,6 +101,7 @@ export class ReconnectingSocket {
     ws.onmessage = (ev: MessageEvent) => {
       if (this.ws !== ws) return;
       this.attempt = 0;
+      this.heard = Date.now();
       this.armStale();
       let data: unknown;
       try {

@@ -87,6 +87,8 @@ type Listener<K extends keyof ChartEvents> = (v: ChartEvents[K]) => void;
 /** Bars of empty space kept to the right of the newest candle by `fitContent`. */
 const RIGHT_PADDING_BARS = 8;
 const DEFAULT_VISIBLE_BARS = 150;
+/** How much of the window zooming out leaves empty behind the newest bar. */
+const FUTURE_SHARE = 0.06;
 const MIN_VISIBLE_BARS = 5;
 const MIN_PANE_H = 48;
 const MAIN_PANE_WEIGHT = 3;
@@ -135,6 +137,13 @@ const DOUBLE_TAP_PX = 32;
 const FLING_MIN_V = 0.25;
 const FLING_FRICTION = 0.95;
 
+/** The same values, `n` bars later. */
+export function padFront(values: ArrayLike<number>, n: number): Float64Array {
+  const out = new Float64Array(values.length + n).fill(NaN, 0, n);
+  out.set(values, n);
+  return out;
+}
+
 const isDrawingTool = (t: DrawingTool): t is DrawingType => t !== 'cursor' && t !== 'crosshair';
 
 /**
@@ -153,6 +162,7 @@ export class Chart {
   private candles: Candle[] = [];
   private ha: Candle[] | null = null;
   private interval = 60_000;
+  private moreHistory = false;
   private view: TimeRange = { from: 0, to: 1 };
   private width = 0;
   private height = 0;
@@ -340,6 +350,48 @@ export class Chart {
       }
     }
     if (!this.pointer) this.emitCrosshair();
+    this.invalidate();
+  }
+
+  /** Bars the live feed missed were filled in: the same dataset with some more at the end or shortly before it. */
+  fill(candles: readonly Candle[]): void {
+    const before = this.candles[this.candles.length - 1];
+    const last = candles[candles.length - 1];
+    if (!before || !last) return;
+    const following = this.view.to >= before.time + this.interval * 0.5;
+    const dt = following ? Math.max(0, last.time - before.time) : 0;
+    this.candles = candles.slice();
+    this.ha = null;
+    this.view = { from: this.view.from + dt, to: this.view.to + dt };
+    this.emitCrosshair();
+    this.invalidate();
+  }
+
+  /**
+   * Older bars in front of the first one (sorted, all before it). What is on screen stays where it is, and the studies
+   * stay on their bars until the host sends new ones.
+   */
+  prepend(older: readonly Candle[]): void {
+    const n = older.length;
+    if (n === 0) return;
+    this.candles = older.concat(this.candles);
+    this.ha = null;
+    this.studies = this.studies.map((s) => ({
+      ...s,
+      plots: s.plots.map((p) => ({ ...p, values: padFront(p.values, n) })),
+    }));
+    this.emitCrosshair();
+    this.invalidate();
+  }
+
+  /** There is more to load before the first bar: allows zooming out further than what is there. */
+  setMoreHistory(on: boolean): void {
+    this.moreHistory = on;
+    const { from, to } = this.view;
+    const max = this.maxSpan();
+    if (this.candles.length === 0 || to - from <= max) return;
+    // Nothing more comes: take away the empty space that was kept for it.
+    this.view = this.clampView(to - max, to);
     this.invalidate();
   }
 
@@ -839,13 +891,22 @@ export class Chart {
     this.invalidate();
   }
 
+  /** The furthest one can zoom out. */
+  private maxSpan(): number {
+    const n = this.candles.length;
+    const data = n
+      ? (this.candles[n - 1] as Candle).time + this.interval - (this.candles[0] as Candle).time
+      : 0;
+    return Math.max(data * (this.moreHistory ? 2 : 1.5), this.interval * 60);
+  }
+
   private clampView(from: number, to: number): TimeRange {
     const n = this.candles.length;
     const dataStart = n ? (this.candles[0] as Candle).time : 0;
     const dataEnd = n ? (this.candles[n - 1] as Candle).time + this.interval : this.interval;
     const [f, t] = clampRange(from, to, {
       minSpan: this.interval * MIN_VISIBLE_BARS,
-      maxSpan: Math.max((dataEnd - dataStart) * 1.5, this.interval * 60),
+      maxSpan: this.maxSpan(),
       dataStart,
       dataEnd,
     });
@@ -862,9 +923,16 @@ export class Chart {
   }
 
   private zoomAt(factor: number, anchorX: number): void {
-    const anchor = this.view.from + (anchorX / this.plotWidth()) * (this.view.to - this.view.from);
-    const [f, t] = zoomRange(this.view.from, this.view.to, anchor, factor);
-    this.view = this.clampView(f, t);
+    const span = this.view.to - this.view.from;
+    const anchor = this.view.from + (anchorX / this.plotWidth()) * span;
+    // Not past the limit: the window would move sideways instead.
+    const k = Math.max(factor, Math.min(1, span / this.maxSpan()));
+    const [f, t] = zoomRange(this.view.from, this.view.to, anchor, k);
+    // Zooming out is for seeing more history, not more of the empty time ahead.
+    const last = this.candles[this.candles.length - 1];
+    const ahead = last ? last.time + this.interval + (t - f) * FUTURE_SHARE : t;
+    const over = k < 1 ? Math.max(0, t - Math.max(this.view.to, ahead)) : 0;
+    this.view = this.clampView(f - over, t - over);
     this.navigated();
   }
 

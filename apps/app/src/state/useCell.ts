@@ -9,12 +9,17 @@ import {
   type Drawing,
   type DrawingTool,
   type Marker,
-  type TimeRange,
 } from '@openwick/chart';
 import { TIMEFRAME_MS } from '../data';
 import { readJson, writeJson } from '../lib/storage';
 import { ReplayEngine, indexAtTime, type ReplayView } from '../replay/engine';
-import { buildIndicatorStudy, type ComputedStudy, type IndicatorCache } from '../studies/build';
+import {
+  buildIndicatorStudy,
+  studySig,
+  type ComputedStudy,
+  type IndicatorCache,
+} from '../studies/build';
+import { IN_PLACE_BARS, IndicatorCalc, calcAvailable } from '../studies/calc';
 import { getTheme, useThemeRevision } from '../theme';
 import { setCrosshair } from './crosshair';
 import { MAX_CELLS } from './layoutTree';
@@ -80,7 +85,6 @@ export function useCell(o: UseCellOpts) {
 
   const [chart, setChart] = useState<Chart | null>(null);
   const [layout, setLayout] = useState<ChartLayout | null>(null);
-  const [view, setView] = useState<TimeRange | null>(null);
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [autoScale, setAutoScale] = useState(true);
@@ -289,7 +293,6 @@ export function useCell(o: UseCellOpts) {
         cb.current.onCrosshair?.(index, info);
       }),
       chart.on('layout', setLayout),
-      chart.on('view', setView),
       chart.on('navigate', () => timeSync.moved(chart)),
       chart.on('selection', setSelected),
       chart.on('tool', (t) => cb.current.onTool(t)),
@@ -306,20 +309,55 @@ export function useCell(o: UseCellOpts) {
 
   // ---------------------------------------------------------------- studies & scripts (visible candles only)
   const indicatorCache = useRef<IndicatorCache>(new Map());
-  const builtin = useMemo<ComputedStudy[]>(() => {
-    if (!ready) return [];
+  /** Bumped when another thread has calculated something. */
+  const [calculated, setCalculated] = useState(0);
+  const calc = useRef<IndicatorCalc | null>(null);
+  const [builtin, stale] = useMemo<[ComputedStudy[], boolean]>(() => {
+    if (!ready) return [[], false];
     const candles = candlesRef.current;
     const cache = indicatorCache.current;
-    const rev = `${cfg.symbol}|${cfg.timeframe}|${version}`;
+    const rev = `${ctxKey}|${version}`;
+    let stale = false;
+    const later =
+      candles.length > IN_PLACE_BARS && calcAvailable() ? () => void (stale = true) : undefined;
     const out = cfg.studies
-      .map((s) => buildIndicatorStudy(s, candles, cache, rev))
+      .map((s) => buildIndicatorStudy(s, candles, cache, rev, ctxKey, later))
       .filter((s): s is ComputedStudy => s !== null);
     const live = new Set(cfg.studies.map((s) => s.id));
     for (const id of [...cache.keys()]) if (!live.has(id)) cache.delete(id);
-    return out;
+    return [out, stale];
     // version: recompute on live ticks and replay steps
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cfg.studies, cfg.symbol, cfg.timeframe, version, ready]);
+  }, [cfg.studies, ctxKey, version, ready, calculated]);
+
+  useEffect(() => {
+    if (!stale) return;
+    const candles = candlesRef.current;
+    const first = candles[0]?.time ?? 0;
+    const rev = `${ctxKey}|${version}`;
+    calc.current ??= new IndicatorCalc(index, () => setCalculated((n) => n + 1));
+    calc.current.request({
+      base: data.candlesRef.current,
+      candles,
+      jobs: cfg.studies.map(({ id, type, params }) => ({ id, type, params })),
+      done: (values) => {
+        for (const s of cfg.studies) {
+          const v = values[s.id];
+          if (v)
+            indicatorCache.current.set(s.id, {
+              sig: studySig(s),
+              rev,
+              ctx: ctxKey,
+              first,
+              values: v,
+            });
+        }
+        setCalculated((n) => n + 1);
+      },
+    });
+  }, [stale, cfg.studies, ctxKey, version, index, candlesRef, data.candlesRef, calculated]);
+  // Another market: what is still being calculated belongs to the old one.
+  useEffect(() => () => calc.current?.forget(), [ctxKey]);
 
   const scriptRun = useScripts({
     scripts: cfg.scripts,
@@ -327,6 +365,8 @@ export function useCell(o: UseCellOpts) {
     symbol: cfg.symbol,
     timeframe: cfg.timeframe,
     barCount,
+    start: candlesRef.current[0]?.time ?? 0,
+    filled: data.filled,
     ready,
   });
 
@@ -366,7 +406,6 @@ export function useCell(o: UseCellOpts) {
     chart,
     setChart,
     layout,
-    view,
     drawings,
     setDrawings,
     persistDrawings,

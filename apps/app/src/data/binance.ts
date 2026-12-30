@@ -1,5 +1,6 @@
 import type { Candle } from '@openwick/chart';
 import {
+  backfill,
   isObj,
   sourceSymbol,
   stepText,
@@ -8,10 +9,19 @@ import {
 } from './exchange-common';
 import { fetchJson } from './http';
 import { marketName } from './market-names';
-import { DataError, type DataProvider, type KlinesRequest, type KlinesResult } from './types';
+import {
+  DataError,
+  TIMEFRAME_MS,
+  type DataProvider,
+  type KlinesRequest,
+  type KlinesResult,
+  type Timeframe,
+} from './types';
 
 const BASE = 'https://api.binance.com/api/v3/klines';
 const INFO = 'https://api.binance.com/api/v3/exchangeInfo';
+/** The most bars of one request. */
+export const PAGE = 1000;
 const PERP_BASE = 'https://fapi.binance.com/fapi/v1';
 
 /**
@@ -121,6 +131,20 @@ export class BinanceRestProvider implements DataProvider {
     before,
     signal,
   }: KlinesRequest): Promise<KlinesResult> {
+    const candles = await backfill(
+      { limit, before, page: PAGE, step: TIMEFRAME_MS[timeframe], parallel: 6 },
+      (n, end) => this.page(symbol, timeframe, n, end, signal),
+    );
+    return { candles, source: this.label, synthetic: false };
+  }
+
+  private async page(
+    symbol: string,
+    timeframe: Timeframe,
+    limit: number,
+    before?: number,
+    signal?: AbortSignal,
+  ): Promise<Candle[]> {
     const url = `${this.perp ? `${PERP_BASE}/klines` : BASE}?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&limit=${limit}${before === undefined ? '' : `&endTime=${before - 1}`}`;
     let res: Response;
     try {
@@ -140,10 +164,6 @@ export class BinanceRestProvider implements DataProvider {
       }
       throw new DataError(`Binance returned HTTP ${res.status}${detail}`);
     }
-    return {
-      candles: parseBinanceKlines(await res.json()),
-      source: this.label,
-      synthetic: false,
-    };
+    return parseBinanceKlines(await res.json());
   }
 }

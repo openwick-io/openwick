@@ -1,5 +1,6 @@
 import type { Candle } from '@openwick/chart';
 import {
+  backfill,
   chunk,
   finiteCandle,
   isObj,
@@ -103,28 +104,24 @@ export class BitunixProvider implements DataProvider {
   async getKlines(req: KlinesRequest): Promise<KlinesResult> {
     const { symbol, timeframe, limit = 500, before, signal } = req;
     if (!CHANNEL[timeframe]) throw new DataError(`Bitunix has no ${timeframe} bars`);
-    let all: Candle[] = [];
-    let end = before;
-    while (all.length < limit) {
-      const n = Math.min(PAGE, limit - all.length);
-      const url =
-        `${REST}/kline?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&limit=${n}` +
-        (end === undefined ? '' : `&endTime=${end}`);
-      const got = parseBitunixKlines(
-        await fetchJson(url, {
-          label: 'Bitunix',
-          signal,
-          fetchImpl: this.o.fetchImpl ?? nativeFetch,
-          sleepImpl: this.o.sleepImpl,
-          minGapMs: this.o.minGapMs,
-        }),
-      ).filter((c) => end === undefined || c.time < end);
-      if (got.length === 0) break;
-      all = sortDedupe([...got, ...all]);
-      end = got[0]!.time;
-      if (got.length < n - 1) break;
-    }
-    return { candles: all.slice(-limit), source: this.label, synthetic: false };
+    const candles = await backfill(
+      { limit, before, page: PAGE, step: TIMEFRAME_MS[timeframe], parallel: 5 },
+      async (n, end) =>
+        parseBitunixKlines(
+          await fetchJson(
+            `${REST}/kline?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&limit=${n}` +
+              (end === undefined ? '' : `&endTime=${end}`),
+            {
+              label: 'Bitunix',
+              signal,
+              fetchImpl: this.o.fetchImpl ?? nativeFetch,
+              sleepImpl: this.o.sleepImpl,
+              minGapMs: this.o.minGapMs,
+            },
+          ),
+        ),
+    );
+    return { candles, source: this.label, synthetic: false };
   }
 }
 

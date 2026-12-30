@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { Candle, Marker } from '@openwick/chart';
 import { backtest, type Backtest } from '@openwick/studio/analysis';
-import { buildRunInput, getRuntime, type RunResult, type ScriptRuntime } from '../scripts/runtime';
+import {
+  MAX_BARS,
+  buildRunInput,
+  getRuntime,
+  type RunResult,
+  type ScriptRuntime,
+} from '../scripts/runtime';
 import { buildScriptStudies, scriptMarkers, type ComputedStudy } from '../studies/build';
 import type { ScriptStudyConfig } from './workspace';
 
@@ -31,6 +37,10 @@ export function useScripts(opts: {
   symbol: string;
   timeframe: string;
   barCount: number;
+  /** Time of the first bar: the plots move when older ones come. */
+  start?: number;
+  /** Changes when bars were filled in between: scripts have to run again. */
+  filled?: number;
   ready: boolean;
   runtime?: ScriptRuntime;
 }) {
@@ -63,8 +73,22 @@ export function useScripts(opts: {
       const runtime = opts.runtime ?? getRuntime();
       for (const s of scripts) {
         if (ctrl.signal.aborted) return;
-        const key = JSON.stringify([s.source, s.params, s.kind, ctx, barCount]);
-        if (doneKeys.current.get(s.id) === key) continue;
+        // A script sees the newest bars only, so older ones in front of them change nothing.
+        const seen = [
+          Math.min(candles.length, MAX_BARS),
+          candles[candles.length - 1]?.time,
+          opts.filled,
+        ];
+        const key = JSON.stringify([s.source, s.params, s.kind, ctx, seen]);
+        if (doneKeys.current.get(s.id) === key) {
+          setRuns((r) => {
+            const run = r[s.id];
+            return run && run.bars !== undefined && run.bars !== candles.length
+              ? { ...r, [s.id]: { ...run, bars: candles.length } }
+              : r;
+          });
+          continue;
+        }
         setRuns((r) => ({
           ...r,
           [s.id]: {
@@ -119,7 +143,7 @@ export function useScripts(opts: {
     };
     // runKey stands in for `scripts` (visibility changes must not re-run).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runKey, ctx, barCount, ready, candlesRef, opts.runtime]);
+  }, [runKey, ctx, barCount, opts.filled, ready, candlesRef, opts.runtime]);
 
   const { studies, markers } = useMemo(() => {
     const studies: ComputedStudy[] = [];
@@ -135,7 +159,7 @@ export function useScripts(opts: {
     return { studies, markers };
     // candles are mutated in place; results already carry their own timestamps
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scripts, runs, ctx]);
+  }, [scripts, runs, ctx, opts.start]);
 
   return { runs, studies, markers, ctx };
 }
