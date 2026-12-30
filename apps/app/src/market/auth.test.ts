@@ -71,6 +71,60 @@ function setup(handler: Handler, extra: Partial<AuthOptions> = {}) {
   return { opts, calls, store, clock };
 }
 
+describe('one more permission (account sync)', () => {
+  function app() {
+    let n = 0;
+    let answer: 'yes' | 'no' | 'never' = 'yes';
+    const scopes: (string | null)[] = [];
+    const invoke = (async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'auth_loopback_start') return { port: 4000 };
+      if (cmd === 'open_external')
+        scopes.push(new URL(String(args?.url)).searchParams.get('scope'));
+      if (cmd !== 'auth_loopback_wait') return undefined;
+      if (answer === 'never') return new Promise(() => undefined);
+      return { code: 'C', state: answer === 'yes' ? args?.state : 'wrong' };
+    }) as Invoke;
+    const s = setup((path) => (path === '/oauth/token' ? json(tok(++n)) : json({})), { invoke });
+    const revoked = () =>
+      s.calls.filter((c) => c.path === '/oauth/revoke').map((c) => c.body.get('token'));
+    return {
+      ...s,
+      auth: new PlatformAuth(s.opts),
+      scopes,
+      revoked,
+      will: (a: typeof answer) => (answer = a),
+    };
+  }
+
+  it('asks for it only then, and replaces the old session', async () => {
+    const a = app();
+    await a.auth.signIn({ kind: 'provider' });
+    expect(a.revoked()).toEqual([]);
+    expect(await a.auth.allow('sync')).toBe(true);
+    expect(a.auth.currentToken()).toContain('access2');
+    await vi.waitFor(() => expect(a.revoked()).toEqual(['owkr_refresh1']));
+    expect(await a.store.get('openwick.auth.refresh')).toContain('owkr_refresh2');
+    await a.auth.signIn({ kind: 'provider' });
+    expect(a.scopes.map((x) => x?.split(' ').includes('sync'))).toEqual([false, true, false]);
+  });
+
+  it('cancelled or refused: still signed in with the old session', async () => {
+    const a = app();
+    await a.auth.signIn({ kind: 'provider' });
+    a.will('never');
+    const waiting = a.auth.allow('sync');
+    await vi.waitFor(() => expect(a.auth.current().waiting).toBe('browser'));
+    expect(a.auth.current().status).toBe('signed-in');
+    a.auth.cancel();
+    expect(await waiting).toBe(false);
+    a.will('no');
+    await expect(a.auth.allow('sync')).rejects.toThrow('did not match');
+    expect(a.auth.current()).toMatchObject({ status: 'signed-in', waiting: null, user: USER });
+    expect(a.auth.currentToken()).toContain('access1');
+    expect(a.revoked()).toEqual([]);
+  });
+});
+
 describe('deep-link sign-in (phones)', () => {
   function links(start: string[] = []) {
     let cb: ((urls: string[]) => void) | null = null;

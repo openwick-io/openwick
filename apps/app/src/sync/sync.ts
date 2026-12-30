@@ -244,6 +244,7 @@ export class SyncController {
       const other = !!f && (f.user !== this.user.id || f.base !== this.api.base);
       if (other && !add) return this.show({ state: 'ask', owner: f.email });
       await this.join(true, other);
+      this.info = await this.api.info(); // now with the devices
       await this.present();
       this.plan(0);
     } catch (e) {
@@ -402,6 +403,7 @@ export class SyncController {
     if (!main || main.user !== this.user?.id) {
       // The sync state is gone (cleared by the system): start again, nothing here is lost.
       await this.join(false, false);
+      this.info = await this.api.info();
     } else if (main.kinds.join() !== this.info.kinds.join() && this.info.kinds.length)
       await idbStore.save(new Map([['main', { ...main, kinds: this.info.kinds }]]));
     const out = await new Engine(idbStore, this.api, this.host, notes).run({

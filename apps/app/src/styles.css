@@ -1786,6 +1786,17 @@ table {
   gap: 8px 14px;
   margin-top: 10px;
 }
+.sync-section .linklike {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.sync-section .linklike:hover {
+  color: var(--text);
+}
 .sync-devices {
   margin: 10px 0 0;
   padding: 0;

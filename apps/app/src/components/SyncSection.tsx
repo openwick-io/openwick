@@ -18,6 +18,7 @@ export function SyncSection({
 }) {
   const { view: v, controller: c } = sync;
   const [open, setOpen] = useState<'versions' | 'delete' | null>(null);
+  useEffect(() => void c?.look(), [c]); // devices may have been added meanwhile
   if (!c || v.state === 'hidden') return null;
   const on = v.state === 'on' || v.state === 'allow';
   const status = v.working
