@@ -149,20 +149,3 @@ See [docs/development.md](docs/development.md) for the desktop app, tests and la
 ## Security
 
 Please report vulnerabilities privately, see [SECURITY](.github/SECURITY.md).
-
-## License
-
-Copyright (C) 2026 Elias Gottsbacher. Openwick is licensed under the
-[GNU Affero General Public License, version 3](LICENSE) only: use, change and share it, also commercially. Whoever
-gets a changed version from you, or uses it over a network, must be able to get its source code under the same license.
-
-- **Your scripts are yours.** Indicators, strategies and themes you write do not fall under this license because you
-  use them with Openwick. Choose any license for them.
-- **Parts with their own license** keep it: the scripts of the
-  [library](https://github.com/openwick-io/openwick-library) are Apache-2.0, themes that port an existing palette are
-  under the license of the palette (MIT), the fonts are under the SIL Open Font License.
-- **Older versions**, up to and including 0.7.1, and everything published before this change stay under Apache-2.0.
-- **The name and the logo** are not part of the license. You may say that your version is based on Openwick, but give it
-  a name and a logo of its own.
-
-What applies to contributions is described in [CONTRIBUTING](.github/CONTRIBUTING.md#license).
