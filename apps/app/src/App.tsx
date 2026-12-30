@@ -10,24 +10,16 @@ import {
 } from '@openwick/chart';
 import type { IndicatorId } from '@openwick/indicators';
 import { AlertAxisMenu } from './components/AlertAxisMenu';
-import { AlertDialog } from './components/AlertDialog';
 import { AlertsPanel } from './components/AlertsPanel';
 import { isAlertableDrawing } from './alerts/evaluate';
 import { alertStore } from './alerts/store';
 import { useAlerts } from './alerts/useAlerts';
-import { agentStore } from './agent/store';
-import type { AgentHost } from './agent/tools';
+import { useAgentHost } from './agent/useAgentHost';
 import { BottomPanel, SignalsLog } from './components/BottomPanel';
 import { PhoneShell } from './components/phone/PhoneShell';
 import { PhoneDrawingBar } from './components/phone/PhoneDrawingBar';
 import { useFormFactor } from './lib/formFactor';
 import { ChartCell } from './components/ChartCell';
-import {
-  ScriptSettingsDialog,
-  SettingsDialog,
-  StudySettingsDialog,
-  TextDialog,
-} from './components/Dialogs';
 import { StrategyPanel } from './components/StrategyPanel';
 import { DrawingSettings } from './components/DrawingSettings';
 import { ExitConfirmDialog } from './components/ExitConfirmDialog';
@@ -56,33 +48,23 @@ import {
   coerceTimeframe,
   createFallbackProvider,
   createPrimaryProvider,
-  SOURCES,
-  displaySymbol,
-  sourceOf,
   normalizeSymbolId,
   timeframesFor,
 } from './data';
-import { candlesToCsv, downloadText } from './data/csv-export';
 import {
   createAuthSession,
   createMarketplaceClient,
   isEmbedded,
   loadPlatformUrl,
-  savePlatformUrl,
   type SignalEvent,
 } from './market';
-import { AuthDialog } from './components/AuthDialog';
+import { AppDialogs, type AppDialog } from './components/AppDialogs';
 import { useAuth } from './state/useAuth';
 import { readJson, writeJson } from './lib/storage';
 import { applyTheme, getTheme, useThemeRevision } from './theme';
-import { resolveKind, type EditorDraft } from './scripts/draft';
-import { parseHeader, extractParams } from './scripts/header';
+import { useScriptDraft } from './scripts/useScriptDraft';
 import { LIBRARY_URL_KEY, resolveLibraryUrl } from './scripts/library-url';
 import { coerceParams } from './scripts/params';
-import { addProjectToStore } from './studio/store';
-import { newScriptId, scriptStore, useScriptStore } from './scripts/store';
-import { STARTER_SCRIPT } from './scripts/template';
-import type { MyScript } from './scripts/types';
 import { clearSyncedCrosshair, setSyncedCrosshair } from './state/crosshair';
 import {
   addChart,
@@ -107,6 +89,8 @@ import { OrderTicket } from './components/trade/OrderTicket';
 import { TradePanel } from './components/trade/TradePanel';
 import { useTrading } from './trade/useTrading';
 import { History } from './state/history';
+import { useChartExport } from './state/useChartExport';
+import { useReplayKeys, useShortcuts } from './state/useKeys';
 import { useCells, type Cell, type UseCellOpts } from './state/useCell';
 import { useMarketplace } from './state/useMarketplace';
 import {
@@ -124,9 +108,6 @@ import {
 import type { AddScriptSpec } from './components/Library';
 import type { ComputedStudy } from './studies/build';
 
-const LibraryDialog = lazy(() =>
-  import('./components/Library').then((m) => ({ default: m.LibraryDialog })),
-);
 const EditorPanel = lazy(() =>
   import('./components/EditorPanel').then((m) => ({ default: m.EditorPanel })),
 );
@@ -165,16 +146,7 @@ export function App() {
 
   const [forceDemo, setForceDemo] = useState(init.demo);
   const [tool, setTool] = useState<DrawingTool>('crosshair');
-  const [dialog, setDialog] = useState<
-    | null
-    | { kind: 'indicators' }
-    | { kind: 'study'; id: string }
-    | { kind: 'script'; id: string }
-    | { kind: 'settings'; market?: boolean; agents?: boolean }
-    | { kind: 'auth' }
-    | { kind: 'text'; id: string; text: string }
-    | { kind: 'alert'; alertId?: string; price?: number; drawingId?: string }
-  >(null);
+  const [dialog, setDialog] = useState<AppDialog>(null);
   const [fullscreen, setFullscreen] = useState(false);
   // Studio (local strategy lab): a full-height view over the workspace; trades it marks land on the chart.
   const [studioOpen, setStudioOpen] = useState(false);
@@ -318,51 +290,7 @@ export function App() {
   // The chart under the pointer may be the one that was just closed.
   useEffect(clearSyncedCrosshair, [ws.tree]);
 
-  // Replay keys (capture phase: they win over the chart's own arrow-key handling while replaying).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const c = fcRef.current;
-      if (!c.replay.active && !c.replay.picking) return;
-      const t = e.target as HTMLElement | null;
-      if (
-        t &&
-        (t.tagName === 'INPUT' ||
-          t.tagName === 'TEXTAREA' ||
-          t.tagName === 'SELECT' ||
-          t.isContentEditable)
-      )
-        return;
-      if (document.querySelector('.modal')) return;
-      const stop = () => {
-        e.preventDefault();
-        e.stopPropagation();
-      };
-      if (e.key === 'Escape') {
-        if (document.querySelector('.layout-grid.dragging')) return; // cancels the drag
-        const tl = c.chart?.getTool();
-        if (tl && tl !== 'crosshair' && tl !== 'cursor') return; // first Esc leaves the drawing tool
-        stop();
-        if (c.replay.picking) c.replay.cancelPick();
-        else c.replay.exit();
-        return;
-      }
-      const eng = c.replay.engine.current;
-      if (!c.replay.active || !eng || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === ' ') {
-        if (t?.tagName === 'BUTTON') t.blur();
-        stop();
-        eng.toggle();
-      } else if (e.shiftKey && e.key === 'ArrowRight') {
-        stop();
-        eng.step(1);
-      } else if (e.shiftKey && e.key === 'ArrowLeft') {
-        stop();
-        eng.step(-1);
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
+  useReplayKeys(fcRef);
 
   // ---------------------------------------------------------------- studies
   const setStudies = useCallback(
@@ -520,29 +448,13 @@ export function App() {
     setHistoryTick((t) => t + 1);
   }, [chart, persistDrawings, update]);
 
-  const screenshot = useCallback(() => {
-    if (!chart) return;
-    const c = candlesRef.current[candlesRef.current.length - 1];
-    const prec = chart.getPrecision();
-    const sub = c
-      ? `O ${formatValue(c.open, prec)}  H ${formatValue(c.high, prec)}  L ${formatValue(c.low, prec)}  C ${formatValue(c.close, prec)}`
-      : '';
-    const canvas = chart.screenshot(
-      `${displaySymbol(ws.symbol)} · ${SOURCES[sourceOf(ws.symbol)].short} · ${TF_LABEL[ws.timeframe]}`,
-      sub,
-    );
-    canvas?.toBlob((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-      a.href = url;
-      a.download = `openwick-${displaySymbol(ws.symbol).replace(/[^A-Za-z0-9._-]+/g, '_')}-${ws.timeframe}-${stamp}.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast({ title: 'Snapshot saved', body: a.download });
-    }, 'image/png');
-  }, [chart, candlesRef, ws.symbol, ws.timeframe, toast]);
+  const { screenshot, exportCsv } = useChartExport({
+    chart,
+    candlesRef,
+    symbol: ws.symbol,
+    timeframe: ws.timeframe,
+    toast,
+  });
 
   useEffect(() => {
     const on = () => setFullscreen(document.fullscreenElement !== null);
@@ -618,121 +530,41 @@ export function App() {
   );
 
   // ---------------------------------------------------------------- editor ("My scripts")
-  const { state: scriptsState } = useScriptStore();
-  const [draft, setDraft] = useState<EditorDraft>(() => ({
-    id: newScriptId(),
-    name: '',
-    kind: 'auto',
-    source: STARTER_SCRIPT,
-    saved: false,
-  }));
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const patchDraft = useCallback(
-    (patch: Partial<EditorDraft>) => setDraft((d) => ({ ...d, ...patch })),
-    [],
-  );
-  const openInEditor = useCallback(
-    (m: MyScript) => {
-      setDraft({
-        id: m.id,
-        name: m.name,
-        kind: parseHeader(m.source).kind ? 'auto' : m.kind,
-        source: m.source,
-        saved: true,
-      });
-      setDialog(null);
-      update({ bottomTab: 'editor', bottomOpen: true });
-    },
-    [update],
-  );
-  const saveDraft = useCallback(() => {
-    const d = draftRef.current;
-    const rec = scriptStore().saveMine({
-      id: d.id,
-      name: d.name,
-      kind: resolveKind(d),
-      source: d.source,
-    });
-    setDraft((cur) => (cur.id === rec.id ? { ...cur, name: rec.name, saved: true } : cur));
-    toast({ title: 'Saved to My scripts', body: rec.name });
-  }, [toast]);
-  const runDraft = useCallback(() => {
-    const d = draftRef.current;
-    addScript(
-      {
-        scriptId: `my:${d.id}`,
-        name: d.name.trim() || parseHeader(d.source).name || 'My script',
-        kind: resolveKind(d),
-        version: '',
-        source: d.source,
-        schema: extractParams(d.source),
-      },
-      { replace: true, quiet: true },
-    );
-  }, [addScript]);
-  const newDraft = useCallback(
-    () =>
-      setDraft({ id: newScriptId(), name: '', kind: 'auto', source: STARTER_SCRIPT, saved: false }),
-    [],
-  );
-  const openMine = useCallback(
-    (id: string) => {
-      const m = scriptStore()
-        .get()
-        .mine.find((x) => x.id === id);
-      if (m) openInEditor(m);
-    },
-    [openInEditor],
-  );
-  // ---------------------------------------------------------------- AI agents (desktop app, Settings → AI agents)
-  const agentHost = useRef<AgentHost | null>(null);
-  agentHost.current = {
-    ws: () => wsRef.current,
-    cell: () => fcRef.current,
-    change: (fn) => flushSync(() => setWs(fn)),
-    patch: (patch) => flushSync(() => update(patch)),
-    pushHistory,
-    setDrawings: (list) => {
-      fcRef.current.chart?.setDrawings(list);
-      flushSync(() => fcRef.current.persistDrawings(list));
-    },
-    putScript: (spec) => flushSync(() => addScript(spec, { replace: true, quiet: true })),
-    draft: () => draftRef.current,
+  const {
+    draft,
+    draftRef,
+    mine,
     patchDraft,
-    demo: () => forceDemoRef.current,
-    openStudio: () => {
-      setDialog(null);
-      setStudioOpen(true);
+    openInEditor,
+    saveDraft,
+    runDraft,
+    newDraft,
+    openMine,
+  } = useScriptDraft({ addScript, update, setDialog, toast });
+  // ---------------------------------------------------------------- AI agents (desktop app, Settings → AI agents)
+  useAgentHost(
+    {
+      ws: () => wsRef.current,
+      cell: () => fcRef.current,
+      change: (fn) => flushSync(() => setWs(fn)),
+      patch: (patch) => flushSync(() => update(patch)),
+      pushHistory,
+      setDrawings: (list) => {
+        fcRef.current.chart?.setDrawings(list);
+        flushSync(() => fcRef.current.persistDrawings(list));
+      },
+      putScript: (spec) => flushSync(() => addScript(spec, { replace: true, quiet: true })),
+      draft: () => draftRef.current,
+      patchDraft,
+      demo: () => forceDemoRef.current,
+      openStudio: () => {
+        setDialog(null);
+        setStudioOpen(true);
+      },
     },
-  };
-  useEffect(() => {
-    if (!agentStore.supported) return;
-    let detach: (() => void) | undefined;
-    let live = true;
-    agentStore.onConnect = (client) =>
-      toast({
-        title: `${client} is connected`,
-        body:
-          agentStore.get().mode === 'control'
-            ? 'It can see and change your charts, scripts and alerts.'
-            : 'It can see your charts, scripts and alerts.',
-        onClick: () => setDialog({ kind: 'settings', agents: true }),
-      });
-    void import('./agent/tools').then(({ TOOL_INFO, createRunner }) => {
-      if (!live) return;
-      // Every call sees the callbacks of the newest render.
-      const host = new Proxy({} as AgentHost, {
-        get: (_, key) => (agentHost.current as AgentHost)[key as keyof AgentHost],
-      });
-      detach = agentStore.attach(createRunner(host), TOOL_INFO);
-    });
-    return () => {
-      live = false;
-      detach?.();
-      agentStore.onConnect = null;
-    };
-  }, [toast]);
+    setDialog,
+    toast,
+  );
 
   const toggleStudy = useCallback(
     (id: string) => {
@@ -797,69 +629,7 @@ export function App() {
       }),
     [update],
   );
-  /** Download the bars currently visible on the chart as CSV. */
-  const exportCsv = useCallback(() => {
-    if (!chart) return;
-    const range = chart.getVisibleTimeRange();
-    const csv = candlesToCsv(candlesRef.current, range);
-    if (csv.split('\n').length <= 2)
-      return toast({ title: 'Nothing to export', body: 'No bars are visible.' });
-    const name = `openwick-${displaySymbol(wsRef.current.symbol).replace(/[^A-Za-z0-9._-]+/g, '_')}-${wsRef.current.timeframe}.csv`;
-    downloadText(name, csv);
-    toast({ title: 'CSV exported', body: name });
-  }, [chart, candlesRef, toast]);
-
-  // ---------------------------------------------------------------- keyboard
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      const t = e.target as HTMLElement | null;
-      if (
-        t &&
-        (t.tagName === 'INPUT' ||
-          t.tagName === 'TEXTAREA' ||
-          t.tagName === 'SELECT' ||
-          t.isContentEditable)
-      )
-        return;
-      if (document.querySelector('.modal')) return;
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        redo();
-        return;
-      }
-      if (e.altKey && !mod) {
-        const map: Record<string, DrawingTool> = {
-          t: 'trend',
-          h: 'hline',
-          v: 'vline',
-          f: 'fib',
-          r: 'rect',
-        };
-        const tl = map[e.key.toLowerCase()] ?? map[e.code.replace('Key', '').toLowerCase()];
-        if (tl) {
-          e.preventDefault();
-          setTool(tl);
-          return;
-        }
-      }
-      if (e.key === '/' && !mod) {
-        e.preventDefault();
-        setDialog({ kind: 'indicators' });
-        return;
-      }
-      if (!mod && !e.altKey && chart?.handleKey(e)) e.preventDefault();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [chart, undo, redo]);
+  useShortcuts({ chart, undo, redo, setTool, setDialog });
 
   // ---------------------------------------------------------------- render
   const pricePrec = fc.pricePrec;
@@ -870,11 +640,6 @@ export function App() {
         .map((study) => ({ study, run: scriptRun.runs[study.id] })),
     [ws.scripts, scriptRun.runs],
   );
-  const scriptDialog =
-    dialog?.kind === 'script' ? ws.scripts.find((s) => s.id === dialog.id) : undefined;
-  const studyDialog =
-    dialog?.kind === 'study' ? ws.studies.find((s) => s.id === dialog.id) : undefined;
-
   const panelView = (tab: SidebarTab | null) => {
     switch (tab) {
       case 'watchlist':
@@ -1063,7 +828,7 @@ export function App() {
     <Suspense fallback={<div className="bp-empty">Loading the editor…</div>}>
       <EditorPanel
         draft={draft}
-        mine={scriptsState.mine}
+        mine={mine}
         onChart={ws.scripts.some((s) => s.scriptId === `my:${draft.id}`)}
         onChartRun={
           scriptRun.runs[ws.scripts.find((s) => s.scriptId === `my:${draft.id}`)?.id ?? '']
@@ -1268,141 +1033,51 @@ export function App() {
         </>
       )}
 
-      {dialog?.kind === 'indicators' && (
-        <Suspense fallback={null}>
-          <LibraryDialog
-            libraryUrl={libraryUrl}
-            feed={market.feed}
-            market={market.state}
-            marketEnabled={ws.marketOverlays}
-            browseUrl={browseUrl}
-            loginUrl={loginUrl}
-            siteUrl={siteUrl || platformUrl}
-            onConnect={() => setDialog({ kind: 'auth' })}
-            onOpenInStudio={
-              phone
-                ? undefined
-                : (l) => {
-                    if (!addProjectToStore(l.title, l.files)) {
-                      toast({
-                        title: 'Could not open in Studio',
-                        body: 'You have reached the project limit. Delete a project and try again.',
-                      });
-                      return;
-                    }
-                    setDialog(null);
-                    setStudioKey((k) => k + 1);
-                    setStudioOpen(true);
-                  }
-            }
-            onAddBuiltin={addStudy}
-            onAddScript={addScript}
-            onToggleMarket={(id, on) =>
-              update({ marketOverlays: { ...ws.marketOverlays, [id]: on } })
-            }
-            onOpenInEditor={openInEditor}
-            onScriptUpdated={updateScriptCopies}
-            onClose={() => setDialog(null)}
-          />
-        </Suspense>
-      )}
-      {scriptDialog && (
-        <ScriptSettingsDialog
-          study={scriptDialog}
-          onClose={() => setDialog(null)}
-          onSave={(s) => {
-            pushHistory();
-            update({ scripts: ws.scripts.map((x) => (x.id === s.id ? s : x)) });
-            setDialog(null);
-          }}
-        />
-      )}
-      {studyDialog && (
-        <StudySettingsDialog
-          study={studyDialog}
-          onClose={() => setDialog(null)}
-          onSave={(s) => {
-            setStudies(ws.studies.map((x) => (x.id === s.id ? s : x)));
-            setDialog(null);
-          }}
-        />
-      )}
-      {dialog?.kind === 'alert' && (
-        <AlertDialog
-          alert={alerts.state.alerts.find((a) => a.id === dialog.alertId)}
-          symbol={ws.symbol}
-          timeframe={ws.timeframe}
-          lastPrice={data.candlesRef.current[data.candlesRef.current.length - 1]?.close ?? null}
-          price={dialog.price}
-          drawingId={dialog.drawingId}
-          drawings={drawings}
-          onClose={() => setDialog(null)}
-          onSave={(a, isNew) => {
-            if (isNew) alertStore.add(a);
-            else alertStore.update(a.id, a);
-            setDialog(null);
-            update({ sidebarTab: 'alerts' });
-            alerts.clearUnseen();
-          }}
-        />
-      )}
+      <AppDialogs
+        dialog={dialog}
+        setDialog={setDialog}
+        ws={ws}
+        update={update}
+        toast={toast}
+        chart={chart}
+        candlesRef={data.candlesRef}
+        drawings={drawings}
+        alerts={alerts}
+        pushHistory={pushHistory}
+        setStudies={setStudies}
+        onAddStudy={addStudy}
+        onAddScript={addScript}
+        onScriptUpdated={updateScriptCopies}
+        onOpenInEditor={openInEditor}
+        onProjectAdded={
+          phone
+            ? undefined
+            : () => {
+                setStudioKey((k) => k + 1);
+                setStudioOpen(true);
+              }
+        }
+        market={market}
+        browseUrl={browseUrl}
+        loginUrl={loginUrl}
+        siteUrl={siteUrl || platformUrl}
+        library={{
+          url: libraryUrl,
+          setting: libSetting,
+          locked: libraryUrlLocked,
+          onSetting: setLibSetting,
+        }}
+        mock={init.mock}
+        embedded={init.embedded}
+        auth={auth}
+        authState={authState}
+        platformUrl={platformUrl}
+        onPlatformUrl={setPlatformUrl}
+        onDisconnect={disconnect}
+      />
       <AlertAxisMenu chart={chart} onAdd={(price) => setDialog({ kind: 'alert', price })} />
-      {dialog?.kind === 'text' && (
-        <TextDialog
-          initial={dialog.text}
-          onClose={() => {
-            if (!dialog.text) chart?.removeDrawing(dialog.id);
-            setDialog(null);
-          }}
-          onSave={(text) => {
-            if (text.trim()) chart?.updateDrawing(dialog.id, { text: text.trim() });
-            else chart?.removeDrawing(dialog.id);
-            setDialog(null);
-          }}
-        />
-      )}
-      {dialog?.kind === 'settings' && (
-        <SettingsDialog
-          theme={ws.theme}
-          showVolume={ws.showVolume}
-          embedded={init.embedded}
-          mock={init.mock}
-          signedIn={authState.status === 'signed-in'}
-          platformUrl={platformUrl}
-          onPlatformUrl={(u) => {
-            const n = savePlatformUrl(u);
-            if (n && n !== platformUrl) {
-              auth?.dispose(); // in-memory session only; stored credentials belong to the old URL
-              setPlatformUrl(n);
-            }
-            return n !== null;
-          }}
-          onOpenAuth={() => setDialog({ kind: 'auth' })}
-          focusMarket={dialog.market === true}
-          focusAgents={dialog.agents === true}
-          libraryUrl={libSetting}
-          libraryUrlLocked={libraryUrlLocked}
-          onLibraryUrl={(u) => {
-            setLibSetting(u);
-            writeJson(LIBRARY_URL_KEY, u);
-          }}
-          onTheme={(theme) => update({ theme })}
-          onVolume={(showVolume) => update({ showVolume })}
-          onDisconnect={disconnect}
-          onClose={() => setDialog(null)}
-        />
-      )}
       {exitConfirm.open && (
         <ExitConfirmDialog onCancel={exitConfirm.close} onExit={exitConfirm.exitApp} />
-      )}
-      {dialog?.kind === 'auth' && auth && (
-        <AuthDialog
-          session={auth}
-          state={authState}
-          platformUrl={platformUrl}
-          embedded={init.embedded}
-          onClose={() => setDialog(null)}
-        />
       )}
       {studioOpen && !phone && (
         <Suspense fallback={<div className="bp-empty">Loading the Studio…</div>}>
