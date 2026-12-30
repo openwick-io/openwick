@@ -124,7 +124,7 @@ describe('Bybit', () => {
     expect(urls).toHaveLength(3);
     expect(urls[0]).toContain('interval=1&limit=1000&end=9999999999999');
     expect(urls[1]).toMatch(/limit=1000&end=\d+/);
-    expect(urls[2]).toContain('limit=500');
+    expect(urls[2]).toMatch(/limit=1000&end=\d+/); // asked for at the same time, so with some overlap
     for (let i = 1; i < r.candles.length; i++)
       expect(r.candles[i]!.time).toBeGreaterThan(r.candles[i - 1]!.time);
   });

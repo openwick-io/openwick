@@ -1,4 +1,5 @@
 import type { Candle } from '@openwick/chart';
+import { sortDedupe } from './http';
 import type { Timeframe } from './types';
 
 /** One symbol offered by a source (symbol search + watchlist). */
@@ -73,6 +74,10 @@ export class CandleBuilder {
   ) {
     this.cur = seed ? { ...seed } : null;
   }
+  /** The chart knows this bar better: it was read from the exchange after a break. */
+  sync(known: Candle | undefined): void {
+    if (known && (!this.cur || known.time >= this.cur.time)) this.cur = { ...known };
+  }
   /** Returns the updated live bar and, when a new bar started, the bar that just closed. */
   push(price: number, size: number, timeMs: number): { bar: Candle; closed?: Candle } | null {
     if (![price, size, timeMs].every(Number.isFinite)) return null;
@@ -97,6 +102,37 @@ export class CandleBuilder {
     };
     return { bar: { ...this.cur }, closed };
   }
+}
+
+/**
+ * Bars before `before`, newest pages first. Pages are asked for side by side: one after the other a long history takes
+ * minutes. `get(n, end)` returns the newest `n` bars before `end`, and some count the bar at `end`
+ * itself, so pages overlap by two bars: a hole in the chart would be worse.
+ */
+export async function backfill(
+  o: { limit: number; before?: number; page: number; step: number; parallel: number },
+  get: (n: number, end?: number) => Promise<Candle[]>,
+): Promise<Candle[]> {
+  let all: Candle[] = [];
+  let end = o.before;
+  while (all.length < o.limit) {
+    const left = o.limit - all.length;
+    const from = end;
+    const count = from === undefined ? 1 : Math.min(o.parallel, Math.ceil(left / o.page));
+    const n = count === 1 ? Math.min(o.page, left) : o.page;
+    const pages = await Promise.all(
+      Array.from({ length: count }, async (_, i) => {
+        const to = from === undefined ? undefined : from - i * (o.page - 2) * o.step;
+        if (to === undefined) return get(n);
+        return to <= 0 ? [] : (await get(n, to)).filter((c) => c.time < to);
+      }),
+    );
+    all = sortDedupe([...pages.flat(), ...all]);
+    const oldest = pages.at(-1) as Candle[];
+    if (oldest.length === 0 || (count === 1 && oldest.length < n - 1)) break; // the start of the market
+    end = (all[0] as Candle).time;
+  }
+  return all.slice(-o.limit);
 }
 
 export type TfMap = Partial<Record<Timeframe, string | number>>;

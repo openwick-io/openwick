@@ -1,3 +1,4 @@
+import { useChartView } from '../state/useChartView';
 import { useRef, useState } from 'react';
 import type { ChartLayout, TimeRange } from '@openwick/chart';
 import {
@@ -166,7 +167,8 @@ export function ReplayOverlay({ cell }: { cell: Cell }) {
   const ref = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [drag, setDrag] = useState(false);
-  const { layout, view } = cell;
+  const view = useChartView(cell.chart);
+  const { layout } = cell;
   if (!layout || !view || view.to <= view.from) return null;
   const plotH = layout.height - layout.timeAxisHeight;
   const full = cell.data.candlesRef.current;

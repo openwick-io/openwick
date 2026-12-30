@@ -56,6 +56,9 @@ export function useMarketplace(opts: {
   auth?: AuthState | null;
 }) {
   const { client, symbol, timeframe, enabled, candlesRef, barCount, dataVersion } = opts;
+  /** Older bars in front change `start`, new ones `newest`. */
+  const start = candlesRef.current[0]?.time;
+  const newest = candlesRef.current.at(-1)?.time;
   const [state, setState] = useState<MarketState>({ status: client ? 'loading' : 'off' });
   const [feed, setFeed] = useState<FeedItem[]>([]);
   const [log, setLog] = useState<SignalEvent[]>([]);
@@ -173,7 +176,8 @@ export function useMarketplace(opts: {
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [client, ready, indicatorIds, symbol, timeframe, barCount]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- not for older bars
+  }, [client, ready, indicatorIds, symbol, timeframe, newest, barCount === 0]);
 
   const markers = useMemo(() => {
     const ids = new Set(strategyIds.split(','));
@@ -190,9 +194,9 @@ export function useMarketplace(opts: {
       out.push(...buildMarketStudies({ id, title: item.listing.title }, rr, candlesRef.current));
     }
     return out;
-    // dataVersion: re-align when candles change
+    // barCount, start: re-align when bars are added
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [series, feed, dataVersion]);
+  }, [series, feed, barCount, start]);
 
   const retry = useCallback(() => setReload((r) => r + 1), []);
 

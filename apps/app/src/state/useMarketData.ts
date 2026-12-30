@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Candle, Chart } from '@openwick/chart';
+import { flushSync } from 'react-dom';
+import { loadOlder, type OlderState } from './older';
+import { fillMissed } from './missed';
 import { timeSync } from './timeSync';
 import {
   TIMEFRAME_MS,
   createFallbackProvider,
   createPrimaryProvider,
   createStreamingProvider,
+  olderBars,
   type StreamStatus,
   type Timeframe,
 } from '../data';
@@ -15,7 +19,9 @@ export type LoadState =
   | { status: 'ready'; source: string; synthetic: boolean }
   | { status: 'error'; message: string };
 
-/** How many bars to request (Binance caps one request at 1000). `?bars=` overrides for demo. */
+const IDLE: OlderState = { loading: false, end: null };
+
+/** How many bars to request at first; older ones follow when they are needed (Binance caps one request at 1000). `?bars=` overrides for demo. */
 function historyLimit(demo: boolean): number {
   const q = new URLSearchParams(window.location.search).get('bars');
   const n = q ? Number(q) : NaN;
@@ -54,6 +60,9 @@ export function useMarketData(opts: {
   const [version, setVersion] = useState(0);
   const [barCount, setBarCount] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
+  /** Counts how often missed bars were filled in. */
+  const [filled, setFilled] = useState(0);
+  const [older, setOlder] = useState<OlderState>(IDLE);
   const candlesRef = useRef<Candle[]>([]);
   const bumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -68,10 +77,13 @@ export function useMarketData(opts: {
   useEffect(() => {
     setState((s) => (s.status === 'loading' ? s : { status: 'loading' }));
     setLive('offline');
+    setOlder(IDLE);
     candlesRef.current = [];
     if (!chart) return;
     const ctrl = new AbortController();
     let unsubscribe: (() => void) | null = null;
+    let stopOlder: (() => void) | null = null;
+    let stopMissed: (() => void) | null = null;
     const req = { symbol, timeframe, limit: historyLimit(demo), signal: ctrl.signal };
     const provider = demo ? createFallbackProvider() : createPrimaryProvider();
 
@@ -86,16 +98,66 @@ export function useMarketData(opts: {
         setState({ status: 'ready', source: r.source, synthetic: r.synthetic });
         setVersion((v) => v + 1);
         setBarCount(r.candles.length);
+        stopOlder = loadOlder({
+          chart,
+          interval: TIMEFRAME_MS[timeframe],
+          candles: () => candlesRef.current,
+          size: olderBars(symbol),
+          fetch: async (limit, before, signal) =>
+            (await provider.getKlines({ symbol, timeframe, limit, before, signal })).candles,
+          apply: (list) => {
+            candlesRef.current = list.concat(candlesRef.current);
+            chart.prepend(list);
+            // At once: whatever counts the bars must agree with the chart in the next frame.
+            flushSync(() => {
+              setVersion((v) => v + 1);
+              setBarCount(candlesRef.current.length);
+            });
+            timeSync.grown(chart);
+          },
+          paused: () => pausedRef.current,
+          onState: setOlder,
+        });
+        const missed = fillMissed({
+          interval: TIMEFRAME_MS[timeframe],
+          candles: () => candlesRef.current,
+          fetch: async (limit, signal) =>
+            (await provider.getKlines({ symbol, timeframe, limit, signal })).candles,
+          apply: (list) => {
+            candlesRef.current = list;
+            chart.fill(list);
+            flushSync(() => {
+              setVersion((v) => v + 1);
+              setBarCount(list.length);
+              setFilled((n) => n + 1);
+            });
+            timeSync.followed(chart);
+          },
+          reload: () => setReloadKey((k) => k + 1),
+          paused: () => pausedRef.current,
+        });
+        stopMissed = missed.stop;
+        /** Bars were thrown away in replay, or the connection was gone: what follows does not connect to the last bar. */
+        let broken = false;
+        let connected = false;
         const stream = createStreamingProvider(demo);
         unsubscribe = stream.subscribeKlines(
           symbol,
           timeframe,
           {
             onBar: (c, closed) => {
-              if (pausedRef.current) return;
+              if (pausedRef.current) {
+                broken = !demo;
+                return;
+              }
               const arr = candlesRef.current;
               const last = arr[arr.length - 1];
               if (last && c.time < last.time) return;
+              const hole = last && c.time > last.time + TIMEFRAME_MS[timeframe] * 1.5;
+              if (last && !demo && (broken || hole)) {
+                broken = false;
+                missed.since(last.time);
+              } else missed.resume();
               if (last && c.time === last.time) arr[arr.length - 1] = c;
               else {
                 arr.push(c);
@@ -106,7 +168,14 @@ export function useMarketData(opts: {
               onTickRef.current?.(symbol, timeframe, c, closed, arr);
               scheduleBump();
             },
-            onStatus: setLive,
+            current: () => candlesRef.current[candlesRef.current.length - 1],
+            onStatus: (s) => {
+              setLive(s);
+              if (s !== 'live') return;
+              const last = candlesRef.current[candlesRef.current.length - 1];
+              if (connected && last && !demo) missed.since(last.time);
+              connected = true;
+            },
           },
           r.candles[r.candles.length - 1],
         );
@@ -118,6 +187,8 @@ export function useMarketData(opts: {
 
     return () => {
       ctrl.abort();
+      stopOlder?.();
+      stopMissed?.();
       timeSync.unloaded(chart);
       unsubscribe?.();
     };
@@ -135,6 +206,8 @@ export function useMarketData(opts: {
     live,
     version,
     barCount,
+    older,
+    filled,
     candlesRef,
     reload: () => setReloadKey((k) => k + 1),
   };

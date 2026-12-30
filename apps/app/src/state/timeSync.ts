@@ -34,6 +34,11 @@ export function createTimeSync() {
       if (on && from && from !== chart) chart.setVisibleTimeRange(from.getVisibleTimeRange());
       charts.add(chart);
     },
+    /** Older bars came: the chart may now be able to show all of the shared range. */
+    grown(chart: View): void {
+      if (on && lead && lead !== chart && charts.has(chart))
+        chart.setVisibleTimeRange(lead.getVisibleTimeRange());
+    },
     /** The chart was closed, or loads something else. */
     unloaded(chart: View): void {
       charts.delete(chart);

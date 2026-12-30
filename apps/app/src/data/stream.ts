@@ -18,6 +18,8 @@ export interface KlineHandlers {
   /** `closed` is true when the bar is final (no further updates for this open time). */
   onBar(c: Candle, closed: boolean): void;
   onStatus?(s: StreamStatus): void;
+  /** The newest bar the chart has, for feeds that build their bars from trades. */
+  current?(): Candle | undefined;
 }
 
 /**

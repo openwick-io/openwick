@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { SOURCES, displaySymbol, marketMissing, sourceOf, symbolParts } from '../data';
+import { useChartView } from '../state/useChartView';
+import { MAX_BARS } from '../state/older';
 import { useSyncedCrosshairTime } from '../state/crosshair';
 import type { Cell } from '../state/useCell';
 import type { ComputedStudy } from '../studies/build';
@@ -11,7 +13,8 @@ import { ReplayOverlay } from './Replay';
 /** Vertical line mirroring the crosshair of another cell. */
 function SyncedLine({ cell }: { cell: Cell }) {
   const t = useSyncedCrosshairTime(cell.index);
-  const { layout, view } = cell;
+  const view = useChartView(cell.chart);
+  const { layout } = cell;
   if (t === null || !layout || !view || view.to <= view.from) return null;
   const x = ((t - view.from) / (view.to - view.from)) * layout.plotWidth;
   if (x < 0 || x > layout.plotWidth) return null;
@@ -22,6 +25,24 @@ function SyncedLine({ cell }: { cell: Cell }) {
       style={{ left: x, height: layout.height - layout.timeAxisHeight }}
     />
   );
+}
+
+/** Says why there is nothing on the left yet, only while that is in view. */
+function OlderNote({ cell }: { cell: Cell }) {
+  const view = useChartView(cell.chart);
+  const first = cell.data.candlesRef.current[0];
+  const { loading, end } = cell.data.older;
+  if (!view || !first || view.from >= first.time || cell.replay.active) return null;
+  const text = loading
+    ? 'Loading older candles…'
+    : end === 'full'
+      ? `${MAX_BARS.toLocaleString('en-US')} candles. Use a larger interval to see more.`
+      : null;
+  return text ? (
+    <div className="older-note" role="status">
+      {text}
+    </div>
+  ) : null;
 }
 
 /** One chart of the layout: the Chart, its legend, loading / error states and the replay overlay. */
@@ -83,6 +104,7 @@ export function ChartCell(p: {
           />
         )}
         {(cell.replay.active || cell.replay.picking) && <ReplayOverlay cell={cell} />}
+        {data.state.status === 'ready' && <OlderNote cell={cell} />}
         {p.tools}
         {p.syncCrosshair && <SyncedLine cell={cell} />}
         {data.state.status === 'loading' && (

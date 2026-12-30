@@ -215,6 +215,18 @@ export function completeSymbolInput(text: string, fallback: SourceId = 'binance'
   return normalizeSymbolId(makeSymbolId(source, perp ? sym + PERP : sym));
 }
 
+/** Bars to ask for at once when older ones are loaded: about what the source delivers in a second or two. */
+const OLDER: Record<SourceId, number> = {
+  binance: 6000,
+  bitget: 2000,
+  bitunix: 1000,
+  bybit: 6000,
+  coinbase: 1500,
+  kraken: 2000,
+  csv: 50_000,
+};
+export const olderBars = (id: string): number => OLDER[parseSymbolId(id).source];
+
 /** Timeframes the symbol's source can serve (CSV: the file's own bar size and its multiples). */
 export function timeframesFor(id: string): readonly Timeframe[] {
   const { source, symbol } = parseSymbolId(id);

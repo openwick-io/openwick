@@ -1,4 +1,4 @@
-export { Chart } from './chart';
+export { Chart, padFront } from './chart';
 export type { ChartOptions, ChartEvents } from './chart';
 export { Canvas2DRenderer } from './canvas2d';
 export type {

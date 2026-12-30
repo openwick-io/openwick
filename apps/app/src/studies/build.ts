@@ -1,4 +1,12 @@
-import type { Candle, Marker, PlotSpec, Precision, StudySpec } from '@openwick/chart';
+import {
+  lowerBound,
+  padFront,
+  type Candle,
+  type Marker,
+  type PlotSpec,
+  type Precision,
+  type StudySpec,
+} from '@openwick/chart';
 import { getIndicator, studyTitle, type IndicatorDef } from '@openwick/indicators';
 import type { ScriptStudyConfig, StudyConfig } from '../state/workspace';
 import type { RunResult } from '../market/types';
@@ -32,10 +40,37 @@ export interface ComputedStudy {
  * Indicator outputs by study id. An entry is reused while the study's type and params and the data
  * revision are unchanged, so hiding, recolouring or adding another study doesn't recompute it.
  */
-export type IndicatorCache = Map<
-  string,
-  { sig: string; rev: string; values: Record<string, Float64Array> }
->;
+export interface CachedStudy {
+  sig: string;
+  rev: string;
+  /** The market and interval, and the first bar the values belong to. */
+  ctx: string;
+  first: number;
+  values: Record<string, Float64Array>;
+}
+export type IndicatorCache = Map<string, CachedStudy>;
+
+export const studySig = (cfg: Pick<StudyConfig, 'type' | 'params'>): string =>
+  `${cfg.type}|${JSON.stringify(cfg.params)}`;
+
+/** What is known already, moved to where its bars are now. Nothing for another market or other settings. */
+function lastValues(
+  hit: CachedStudy | undefined,
+  sig: string,
+  ctx: string,
+  candles: readonly Candle[],
+): Record<string, Float64Array> {
+  if (!hit || hit.sig !== sig || hit.ctx !== ctx) return {};
+  const by = lowerBound(candles, hit.first);
+  if (candles[by]?.time !== hit.first) return {};
+  if (by > 0) {
+    hit.values = Object.fromEntries(
+      Object.entries(hit.values).map(([k, v]) => [k, padFront(v, by)]),
+    );
+    hit.first = (candles[0] as Candle).time;
+  }
+  return hit.values;
+}
 
 export function buildIndicatorStudy(
   cfg: StudyConfig,
@@ -43,16 +78,23 @@ export function buildIndicatorStudy(
   cache?: IndicatorCache,
   /** Identifies the data the candles hold (bump it whenever they change). */
   rev = '',
+  /** Market and interval. */
+  ctx = '',
+  /** Do not calculate: show what is known, and call this when that is not up to date. */
+  later?: () => void,
 ): ComputedStudy | null {
   const def: IndicatorDef | undefined = getIndicator(cfg.type);
   if (!def) return null;
-  const sig = `${cfg.type}|${JSON.stringify(cfg.params)}`;
+  const sig = studySig(cfg);
   let values: Record<string, Float64Array>;
   const hit = cache?.get(cfg.id);
   if (hit && hit.sig === sig && hit.rev === rev) values = hit.values;
-  else {
+  else if (later) {
+    values = lastValues(hit, sig, ctx, candles);
+    later();
+  } else {
     values = def.compute(candles, cfg.params);
-    cache?.set(cfg.id, { sig, rev, values });
+    cache?.set(cfg.id, { sig, rev, ctx, first: candles[0]?.time ?? 0, values });
   }
   const plots: PlotSpec[] = def.outputs.map((o) => ({
     key: o.key,
@@ -103,11 +145,12 @@ export function alignPoints(
 ): Float64Array {
   const out = new Float64Array(candles.length).fill(NaN);
   if (!candles.length) return out;
-  const index = new Map<number, number>();
-  for (let i = 0; i < candles.length; i++) index.set((candles[i] as Candle).time, i);
+  // Both are sorted by time, so one walk along the bars finds them all.
+  let i = 0;
   for (const [t, v] of points) {
-    const i = index.get(t);
-    if (i !== undefined && v !== null && Number.isFinite(v)) out[i] = v;
+    if (i >= candles.length || (candles[i] as Candle).time > t) i = lowerBound(candles, t);
+    while (i < candles.length && (candles[i] as Candle).time < t) i++;
+    if (candles[i]?.time === t && v !== null && Number.isFinite(v)) out[i] = v;
   }
   return out;
 }

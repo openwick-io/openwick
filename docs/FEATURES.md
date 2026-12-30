@@ -64,7 +64,11 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   `bitget:BTCUSDT` and `bitget:BTCUSDT.P` are two charts with two prices. Binance, Bitget, Bybit and Kraken with spot and
   perpetuals, Coinbase with spot, Bitunix with perpetuals. All public data, no account or API key. REST history and
   live updates by WebSocket (Coinbase builds the live bar from its ticker, Bitget bars of 6 h and more from its price
-  and a refresh every 10 s). Bar sizes an exchange lacks are greyed out; switching moves to the closest one. Kraken
+  and a refresh every 10 s). Bar sizes an exchange lacks are greyed out; switching moves to the closest one. A chart
+  starts with 1,000 bars and loads older ones before they are needed when it is zoomed out or moved back
+  (`state/older.ts`, up to 50,000 per chart, several pages at a time). Indicators of more than 5,000 bars are
+  calculated in other threads (`studies/calc.ts`). Bars
+  missed in the background or without a connection are filled in (`state/missed.ts`). Kraken
   spot only serves its newest 720 bars. Bitget days and weeks start at midnight UTC, not at 16:00 as in its own app.
   Bitunix and Kraken perpetuals do not let web pages read them: they work in the installed app, which asks through
   Rust (`crates/core/src/public.rs`, fixed addresses only). The search asks every exchange once something is typed and

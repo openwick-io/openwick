@@ -305,6 +305,11 @@ export class Canvas2DRenderer implements Renderer {
     return { candleDev, bodyDev };
   }
 
+  /** More than one bar per device pixel. */
+  private dense(s: Scene): boolean {
+    return this.bodyWidthDev(s).candleDev < 1;
+  }
+
   private centerDev(s: Scene, time: number): number {
     return Math.floor(s.xScale.toPx(time + s.interval / 2) * this.dpr);
   }
@@ -376,11 +381,11 @@ export class Canvas2DRenderer implements Renderer {
    * spanning the column's low..high, coloured by its net direction. Keeps 10k+ visible bars cheap.
    */
   private drawCompressedCandles(s: Scene, pane: PaneScene): void {
-    const { ctx, dpr } = this;
+    const { dpr } = this;
     const { candles, visible, theme } = s;
     const y = pane.yScale;
-    const up = new Path2D();
-    const down = new Path2D();
+    const up: number[] = [];
+    const down: number[] = [];
     let col = NaN;
     let hi = 0;
     let lo = 0;
@@ -390,7 +395,7 @@ export class Canvas2DRenderer implements Renderer {
       if (Number.isNaN(col)) return;
       const top = Math.round(y.toPx(hi) * dpr);
       const bot = Math.round(y.toPx(lo) * dpr);
-      (close >= open ? up : down).rect(col / dpr, top / dpr, 1 / dpr, Math.max(1, bot - top) / dpr);
+      (close >= open ? up : down).push(col, top, Math.max(1, bot - top));
     };
     for (let i = visible.start; i < visible.end; i++) {
       const c = candles[i] as Candle;
@@ -408,10 +413,72 @@ export class Canvas2DRenderer implements Renderer {
       close = c.close;
     }
     flush();
-    ctx.fillStyle = theme.up;
-    ctx.fill(up);
-    ctx.fillStyle = theme.down;
-    ctx.fill(down);
+    this.fillColumns(up, theme.up);
+    this.fillColumns(down, theme.down);
+  }
+
+  /**
+   * Columns of one device pixel: `x, top, height` one after the other. Whole pixels need no smoothing, which makes this
+   * many times faster than filling or stroking one path with all of them.
+   */
+  private fillColumns(cols: readonly number[], color: string, width = 1): void {
+    const { ctx } = this;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = color;
+    for (let i = 0; i < cols.length; i += 3)
+      ctx.fillRect(cols[i] as number, cols[i + 1] as number, width, cols[i + 2] as number);
+    ctx.restore();
+  }
+
+  /**
+   * A line with several values per device pixel: every column is painted from its lowest to its highest value, reaching
+   * to where the column before ended, so there are no holes.
+   */
+  private drawDenseLine(
+    s: Scene,
+    y: { toPx(v: number): number },
+    start: number,
+    end: number,
+    value: (i: number) => number,
+    color: string,
+    lineWidth: number,
+  ): void {
+    const { dpr } = this;
+    const { candles, xScale } = s;
+    const half = s.interval / 2;
+    const w = Math.max(1, Math.round(lineWidth * dpr));
+    const cols: number[] = [];
+    let col = NaN;
+    let min = 0;
+    let max = 0;
+    let last = NaN;
+    const flush = () => {
+      if (Number.isNaN(col)) return;
+      const top = Math.round(y.toPx(max) * dpr - w / 2);
+      const bottom = Math.round(y.toPx(min) * dpr - w / 2) + w;
+      cols.push(col, top, Math.max(w, bottom - top));
+    };
+    for (let i = start; i < end; i++) {
+      const v = value(i);
+      if (!Number.isFinite(v)) {
+        flush();
+        col = NaN;
+        last = NaN;
+        continue;
+      }
+      const c = Math.floor(xScale.toPx((candles[i] as Candle).time + half) * dpr);
+      if (c !== col) {
+        flush();
+        col = c;
+        min = Number.isNaN(last) ? v : Math.min(v, last);
+        max = Number.isNaN(last) ? v : Math.max(v, last);
+      } else if (v < min) min = v;
+      else if (v > max) max = v;
+      last = v;
+    }
+    flush();
+    this.fillColumns(cols, color);
   }
 
   private drawBars(s: Scene, pane: PaneScene): void {
@@ -479,6 +546,11 @@ export class Canvas2DRenderer implements Renderer {
       ctx.fillStyle = grad;
       ctx.fill(fill);
     }
+    if (this.dense(s)) {
+      const at = (i: number) => (candles[i] as Candle).close;
+      this.drawDenseLine(s, y, start, end, at, theme.line, 2);
+      return;
+    }
     ctx.strokeStyle = theme.line;
     ctx.lineWidth = 2;
     ctx.stroke(path);
@@ -498,7 +570,7 @@ export class Canvas2DRenderer implements Renderer {
     gap?: () => void,
   ): void {
     const { candles, xScale, interval } = s;
-    if (this.bodyWidthDev(s).candleDev >= 1) {
+    if (!this.dense(s)) {
       for (let i = start; i < end; i++) {
         const v = value(i);
         if (!Number.isFinite(v)) {
@@ -556,7 +628,7 @@ export class Canvas2DRenderer implements Renderer {
   }
 
   private drawVolume(s: Scene, pane: PaneScene): void {
-    const { ctx, dpr } = this;
+    const { dpr } = this;
     const vs = s.volume;
     if (!vs) return;
     const { candles, visible, theme } = s;
@@ -564,16 +636,15 @@ export class Canvas2DRenderer implements Renderer {
     const w = candleDev < 3 ? Math.max(1, Math.floor(candleDev)) : bodyDev;
     const half = Math.floor((w - 1) / 2);
     const base = Math.round(vs.toPx(0) * dpr);
-    const up = new Path2D();
-    const down = new Path2D();
+    const up: number[] = [];
+    const down: number[] = [];
     let col = NaN;
     let vol = 0;
     let isUp = true;
     const flush = () => {
       if (Number.isNaN(col)) return;
       const top = Math.round(vs.toPx(vol) * dpr);
-      if (base - top >= 1)
-        (isUp ? up : down).rect((col - half) / dpr, top / dpr, w / dpr, (base - top) / dpr);
+      if (base - top >= 1) (isUp ? up : down).push(col - half, top, base - top);
     };
     // dense views keep the largest volume per pixel column
     for (let i = visible.start; i < visible.end; i++) {
@@ -590,10 +661,8 @@ export class Canvas2DRenderer implements Renderer {
       }
     }
     flush();
-    ctx.fillStyle = theme.volumeUp;
-    ctx.fill(up);
-    ctx.fillStyle = theme.volumeDown;
-    ctx.fill(down);
+    this.fillColumns(up, theme.volumeUp, w);
+    this.fillColumns(down, theme.volumeDown, w);
     void pane;
   }
 
@@ -636,6 +705,11 @@ export class Canvas2DRenderer implements Renderer {
     const y = pane.yScale;
     const start = Math.max(0, visible.start - 1);
     const end = Math.min(candles.length, p.values.length, visible.end + 1);
+    if (this.dense(s) && !p.dashed) {
+      const at = (i: number) => p.values[i] as number;
+      this.drawDenseLine(s, y, start, end, at, p.color, p.lineWidth ?? 1.5);
+      return;
+    }
     ctx.beginPath();
     let pen = false;
     this.forEachPoint(
@@ -661,15 +735,15 @@ export class Canvas2DRenderer implements Renderer {
   }
 
   private drawHistogram(s: Scene, pane: PaneScene, p: PlotSpec): void {
-    const { ctx, dpr } = this;
+    const { dpr } = this;
     const { candles, visible, theme } = s;
     const y = pane.yScale;
     const { bodyDev, candleDev } = this.bodyWidthDev(s);
     const w = candleDev < 3 ? Math.max(1, Math.floor(candleDev)) : bodyDev;
     const half = Math.floor((w - 1) / 2);
     const base = Math.round(y.toPx(0) * dpr);
-    const pos = new Path2D();
-    const neg = new Path2D();
+    const pos: number[] = [];
+    const neg: number[] = [];
     const end = Math.min(visible.end, p.values.length);
     let col = NaN;
     let val = 0;
@@ -679,7 +753,7 @@ export class Canvas2DRenderer implements Renderer {
       const top = Math.round(y.toPx(val) * dpr);
       const y0 = Math.min(top, base);
       const h = Math.max(1, Math.abs(base - top));
-      (isPos ? pos : neg).rect((col - half) / dpr, y0 / dpr, w / dpr, h / dpr);
+      (isPos ? pos : neg).push(col - half, y0, h);
     };
     // dense views keep the largest magnitude per pixel column
     for (let i = visible.start; i < end; i++) {
@@ -695,17 +769,9 @@ export class Canvas2DRenderer implements Renderer {
       }
     }
     flush();
-    if (p.kind === 'volume') {
-      ctx.fillStyle = theme.volumeUp;
-      ctx.fill(pos);
-      ctx.fillStyle = theme.volumeDown;
-      ctx.fill(neg);
-      return;
-    }
-    ctx.fillStyle = p.color;
-    ctx.fill(pos);
-    ctx.fillStyle = p.colorNeg ?? p.color;
-    ctx.fill(neg);
+    const vol = p.kind === 'volume';
+    this.fillColumns(pos, vol ? theme.volumeUp : p.color, w);
+    this.fillColumns(neg, vol ? theme.volumeDown : (p.colorNeg ?? p.color), w);
   }
 
   private fillBetween(s: Scene, pane: PaneScene, a: PlotSpec, b: PlotSpec, color: string): void {
@@ -715,32 +781,47 @@ export class Canvas2DRenderer implements Renderer {
     const start = Math.max(0, visible.start - 1);
     const end = Math.min(candles.length, a.values.length, b.values.length, visible.end + 1);
     ctx.fillStyle = color;
-    let seg: number[] = [];
+    // Dense views need one point per pixel column: the outer edge of both lines there.
+    const dense = this.dense(s);
+    let xs: number[] = [];
+    let tops: number[] = [];
+    let bottoms: number[] = [];
     const flush = () => {
-      if (seg.length >= 2) {
+      if (xs.length >= 2) {
         ctx.beginPath();
-        seg.forEach((i, k) => {
-          const x = s.xScale.toPx((candles[i] as Candle).time + s.interval / 2);
-          const yy = y.toPx(a.values[i] as number);
-          if (k === 0) ctx.moveTo(x, yy);
-          else ctx.lineTo(x, yy);
-        });
-        for (let k = seg.length - 1; k >= 0; k--) {
-          const i = seg[k] as number;
-          ctx.lineTo(
-            s.xScale.toPx((candles[i] as Candle).time + s.interval / 2),
-            y.toPx(b.values[i] as number),
-          );
-        }
+        ctx.moveTo(xs[0] as number, tops[0] as number);
+        for (let k = 1; k < xs.length; k++) ctx.lineTo(xs[k] as number, tops[k] as number);
+        for (let k = xs.length - 1; k >= 0; k--) ctx.lineTo(xs[k] as number, bottoms[k] as number);
         ctx.closePath();
         ctx.fill();
       }
-      seg = [];
+      xs = [];
+      tops = [];
+      bottoms = [];
     };
+    let col = NaN;
     for (let i = start; i < end; i++) {
-      if (Number.isFinite(a.values[i] as number) && Number.isFinite(b.values[i] as number))
-        seg.push(i);
-      else flush();
+      const va = a.values[i] as number;
+      const vb = b.values[i] as number;
+      if (!Number.isFinite(va) || !Number.isFinite(vb)) {
+        flush();
+        col = NaN;
+        continue;
+      }
+      const x = s.xScale.toPx((candles[i] as Candle).time + s.interval / 2);
+      const ya = y.toPx(va);
+      const yb = y.toPx(vb);
+      const c = dense ? Math.floor(x * this.dpr) : NaN;
+      if (c === col) {
+        const k = xs.length - 1;
+        tops[k] = Math.min(tops[k] as number, ya, yb);
+        bottoms[k] = Math.max(bottoms[k] as number, ya, yb);
+        continue;
+      }
+      col = c;
+      xs.push(x);
+      tops.push(dense ? Math.min(ya, yb) : ya);
+      bottoms.push(dense ? Math.max(ya, yb) : yb);
     }
     flush();
   }

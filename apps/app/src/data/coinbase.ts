@@ -101,25 +101,28 @@ export class CoinbaseProvider implements DataProvider {
     // 300 bars per request, walking backwards window by window. Coinbase omits buckets without
     // trades, so a single empty window is not the end of history; two in a row are.
     while (all.length < limit && empty < 2) {
-      const start = end - span;
-      const url =
-        `${REST}/products/${encodeURIComponent(symbol)}/candles?granularity=${gran}` +
-        `&start=${new Date(start).toISOString()}&end=${new Date(end - 1).toISOString()}`;
-      const page = parseCoinbaseCandles(
-        await fetchJson(url, {
-          label: 'Coinbase',
-          signal,
-          fetchImpl: this.o.fetchImpl,
-          sleepImpl: this.o.sleepImpl,
-          minGapMs: this.o.minGapMs ?? 200,
+      const from = end;
+      const count = before === undefined ? 1 : Math.min(5, Math.ceil((limit - all.length) / PAGE));
+      const pages = await Promise.all(
+        Array.from({ length: count }, async (_, i) => {
+          const to = from - i * span;
+          const url =
+            `${REST}/products/${encodeURIComponent(symbol)}/candles?granularity=${gran}` +
+            `&start=${new Date(to - span).toISOString()}&end=${new Date(to - 1).toISOString()}`;
+          return parseCoinbaseCandles(
+            await fetchJson(url, {
+              label: 'Coinbase',
+              signal,
+              fetchImpl: this.o.fetchImpl,
+              sleepImpl: this.o.sleepImpl,
+              minGapMs: this.o.minGapMs ?? 200,
+            }),
+          );
         }),
       );
-      if (page.length === 0) empty++;
-      else {
-        empty = 0;
-        all = sortDedupe([...page, ...all]);
-      }
-      end = start;
+      for (const p of pages) empty = p.length === 0 ? empty + 1 : 0;
+      all = sortDedupe([...pages.flat(), ...all]);
+      end = from - count * span;
     }
     return { candles: all.slice(-limit), source: this.label, synthetic: false };
   }
@@ -177,6 +180,7 @@ export class CoinbaseStream implements StreamingProvider {
       (data) => {
         const t = parseCoinbaseTick(data);
         if (!t || t.product !== product) return;
+        builder.sync(h.current?.());
         const r = builder.push(t.price, t.size, t.time);
         if (!r) return;
         if (r.closed) h.onBar(r.closed, true);
