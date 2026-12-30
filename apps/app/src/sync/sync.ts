@@ -1,3 +1,4 @@
+import type { PlanInfo } from '../cloud/plan';
 import { useSyncExternalStore } from 'react';
 import { isTauri } from '../data/tauri';
 import { keysWith, readJson, removeKey, writeJson } from '../lib/storage';
@@ -63,6 +64,8 @@ export interface SyncView {
   /** Other devices deleted this much: also here? */
   ask: Losses | null;
   level: SyncInfo['level'];
+  /** `null`: not known (yet), or there are no plans here. */
+  plan: PlanInfo | null;
   copy: boolean;
   devices: (SyncDevice & { setup: Setup | null })[];
 }
@@ -77,6 +80,7 @@ const HIDDEN: SyncView = {
   email: '',
   ask: null,
   level: 'none',
+  plan: null,
   copy: false,
   devices: [],
 };
@@ -131,7 +135,7 @@ export class SyncController {
   private choosing = false;
   /** Counts the changes on this device. */
   private edits = 0;
-  /** Sync was wanted, but has to be set up on the website first. */
+  /** Sync was wanted, but there is no plan yet: maybe one is chosen on the website now. */
   private setUp = false;
 
   constructor(
@@ -216,7 +220,7 @@ export class SyncController {
     else if (this.on) this.plan(0);
   }
 
-  /** Back from another window, maybe from setting up sync on the website. */
+  /** Back from another window, maybe from choosing a plan on the website. */
   private async back(): Promise<void> {
     if (this.view.state === 'on' && this.view.level === 'none') {
       this.infoAt = 0;
@@ -248,9 +252,11 @@ export class SyncController {
     } catch (e) {
       if (this.user?.id !== id) return;
       this.allowed = false;
-      if (e instanceof Refused && e.code === 'insufficient_scope')
-        this.show({ state: this.on ? 'allow' : 'off', copy: false });
-      else if (e instanceof Refused && e.status === 404 && !this.on) this.show(HIDDEN);
+      if (e instanceof Refused && e.code === 'insufficient_scope') {
+        const plan = await this.api.plan().catch(() => this.view.plan);
+        if (this.user?.id === id)
+          this.show({ state: this.on ? 'allow' : 'off', copy: false, plan });
+      } else if (e instanceof Refused && e.status === 404 && !this.on) this.show(HIDDEN);
       else if (this.on) this.fail(e);
     }
   }
@@ -270,6 +276,7 @@ export class SyncController {
       owner: f?.email ?? null,
       email: this.user?.email ?? '',
       level: i.level,
+      plan: { plan: i.plan, trial: i.trial, trial_ends: i.trial_ends },
       copy: i.on,
       devices,
       ...(this.on && i.level === 'none' ? { note: planNote(i) } : {}),
@@ -389,6 +396,16 @@ export class SyncController {
     this.ask(null);
     this.show({ note: null, last: null, pending: false });
     void this.present();
+  }
+  async startTrial(): Promise<void> {
+    this.show({ working: true, note: null });
+    try {
+      await this.api.trial();
+      await this.turnOn();
+    } catch (e) {
+      this.show({ working: false, note: message(e) });
+      void this.look();
+    }
   }
   /** Throws if it did not work. */
   async rename(device: string, name: string): Promise<void> {
@@ -605,19 +622,19 @@ export class SyncController {
   }
 }
 
-/** Why sync is paused. What it needs is on the website. */
 function planNote(i: SyncInfo): string {
   const end = i.delete_at
     ? ` The cloud copy will be deleted on ${new Date(i.delete_at).toLocaleDateString([], { dateStyle: 'long' })}.`
     : '';
-  return `Changes stay on this device.${end}`;
+  return `Your plan has ended. Changes stay on this device.${end}`;
 }
 
 function message(e: unknown): string {
   if (e instanceof Busy) return 'Finish the drawing first, then try again.';
   if (e instanceof StorageFull || (e instanceof DOMException && e.name === 'QuotaExceededError'))
     return 'There is no room left on this device.';
-  if (e instanceof Refused && e.code === 'plan_needed') return 'Set up sync on openwick.io first.';
+  if (e instanceof Refused && e.code === 'plan_needed')
+    return 'Sync needs Cloud Plus or Cloud Pro.';
   if (e instanceof Refused && e.status === 401) return 'Sign in to continue syncing.';
   if (e instanceof Refused && e.status < 500 && e.message !== e.code) return e.message;
   if (

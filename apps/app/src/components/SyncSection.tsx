@@ -6,7 +6,7 @@ import type { Backup } from '../sync/backup';
 import type { Kept } from '../sync/records';
 import type { CloudStatus } from '../cloud/status';
 import { Icon } from './icons';
-import { CloudCard, CloudIcon, SetText, WebsiteLink } from './Cloud';
+import { CloudCard, CloudIcon, PlanCard, SetText } from './Cloud';
 import { initials } from './TopBar';
 
 const when = (ms: number) =>
@@ -42,7 +42,8 @@ export function AccountSettings({
           <span className="set-text">
             <b>Not signed in</b>
             <small>
-              Sign in to sync your drawings, layouts and watchlist. Charts work without an account.
+              Sign in to sync your drawings, layouts and watchlist. Sync is a paid cloud service.
+              The app itself is free and works without an account.
             </small>
           </span>
           <button type="button" className="btn primary" onClick={onSignIn}>
@@ -71,7 +72,13 @@ export function AccountSettings({
           </span>
         </div>
       </div>
-      <SyncSection sync={sync} status={status} siteUrl={siteUrl} onDone={onDone} />
+      {sync.view.plan && (
+        <>
+          <h4>Plan</h4>
+          <PlanCard plan={sync.view.plan} siteUrl={siteUrl} />
+        </>
+      )}
+      <SyncSection sync={sync} status={status} onDone={onDone} />
     </>
   );
 }
@@ -79,18 +86,24 @@ export function AccountSettings({
 function SyncSection({
   sync,
   status,
-  siteUrl,
   onDone,
 }: {
   sync: SyncUi;
   status: CloudStatus | null;
-  siteUrl: string;
   onDone(): void;
 }) {
   const { view: v, controller: c } = sync;
   const [open, setOpen] = useState<'versions' | 'delete' | 'backups' | null>(null);
   const [saved, setSaved] = useState<Backup[]>([]);
-  useEffect(() => void c?.look(), [c]); // devices may have been added meanwhile
+  // Devices may have been added meanwhile, or a plan chosen on the website (in `plan` the controller looks by itself).
+  const looks = v.state !== 'plan';
+  useEffect(() => {
+    void c?.look();
+    if (!c || !looks) return;
+    const look = () => void c.look();
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, [c, looks]);
   useEffect(() => {
     let live = true;
     c?.backups().then(
@@ -105,8 +118,10 @@ function SyncSection({
   const on = v.state === 'on';
   const line = v.browser
     ? 'Finish signing in in your browser, then come back here.'
-    : v.state === 'plan'
-      ? 'Set it up on openwick.io, then come back here.'
+    : v.state === 'plan' && !v.note && v.plan
+      ? v.plan.trial
+        ? `Free for ${v.plan.trial} days with Cloud Pro, no card needed. After that it needs a plan.`
+        : 'Sync needs Cloud Plus or Cloud Pro.'
       : v.state === 'ask'
         ? `The charts here were synced with ${v.owner}. A backup stays on this device.`
         : (v.note ??
@@ -118,10 +133,20 @@ function SyncSection({
       Cancel
     </button>
   ) : v.state === 'ask' || v.ask ? null : v.state === 'plan' ? (
-    <WebsiteLink siteUrl={siteUrl}>Set up sync</WebsiteLink>
-  ) : on && v.level === 'none' && v.note ? (
-    <WebsiteLink siteUrl={siteUrl}>Open openwick.io</WebsiteLink>
-  ) : on ? (
+    <span className="set-actions">
+      {!!v.plan?.trial && (
+        <button
+          type="button"
+          className="btn primary"
+          disabled={v.working}
+          onClick={() => void c.startTrial()}
+          data-testid="sync-trial"
+        >
+          Try it free
+        </button>
+      )}
+    </span>
+  ) : on && v.level === 'none' && v.note ? null : on ? (
     <button
       type="button"
       className="btn"
@@ -132,15 +157,17 @@ function SyncSection({
       {status.kind === 'problem' ? 'Try again' : 'Sync now'}
     </button>
   ) : (
-    <button
-      type="button"
-      className="btn primary"
-      disabled={v.working}
-      onClick={() => void c.turnOn()}
-      data-testid="sync-on"
-    >
-      {v.state === 'allow' ? 'Sign in' : 'Turn on sync'}
-    </button>
+    <span className="set-actions">
+      <button
+        type="button"
+        className="btn primary"
+        disabled={v.working}
+        onClick={() => void c.turnOn()}
+        data-testid="sync-on"
+      >
+        {v.state === 'allow' ? 'Sign in' : 'Turn on sync'}
+      </button>
+    </span>
   );
   const toggle = (what: NonNullable<typeof open>, label: string) => (
     <button

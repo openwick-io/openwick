@@ -1,3 +1,4 @@
+import type { PlanInfo } from '../../cloud/plan';
 import type { CloudStatus } from '../../cloud/status';
 import { CloudButton, CloudIcon } from '../Cloud';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -111,6 +112,7 @@ export interface PhoneShellProps {
   siteUrl: string;
   onConnect(): void;
   cloud: CloudStatus | null;
+  plan: PlanInfo | null;
   onCloud(): void;
   onDisconnect(): void;
 }
@@ -395,6 +397,7 @@ function MenuList(p: PhoneShellProps & { onPage(pg: MenuPage): void }) {
     <div className="ph-menu">
       <div className="ph-account">
         <Account
+          plan={p.plan}
           market={p.market}
           mode={p.marketMode}
           siteUrl={p.siteUrl}

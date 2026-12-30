@@ -110,8 +110,8 @@ export function AuthDialog({
         ) : (
           <>
             <p className="muted">
-              For account sync and the marketplace. Charts, scripts and backtests work without an
-              account.
+              For account sync (paid) and the marketplace. Charts, scripts and backtests are free
+              and work without an account.
             </p>
             <div className="auth-actions">
               <button

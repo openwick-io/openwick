@@ -14,6 +14,7 @@ const view = (v: Partial<SyncView>): SyncView => ({
   email: '',
   ask: null,
   level: 'chart',
+  plan: null,
   copy: true,
   devices: [],
   ...v,

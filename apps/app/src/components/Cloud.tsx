@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { PLAN_NAME, type PlanInfo } from '../cloud/plan';
 import type { CloudStatus } from '../cloud/status';
 import { Icon } from './icons';
 
@@ -65,17 +66,50 @@ export function SetText({ title, children }: { title: string; children?: ReactNo
   );
 }
 
-/** Whatever has to do with the plan is on the website. */
-export function WebsiteLink({ siteUrl, children }: { siteUrl: string; children: ReactNode }) {
+/** Plans and prices are on the website. */
+export function PricesLink({ siteUrl, children }: { siteUrl: string; children: ReactNode }) {
   return (
     <a
-      className="btn primary"
+      className="btn"
       href={`${siteUrl}/account#plan`}
       target="_blank"
       rel="noreferrer"
-      data-testid="cloud-website"
+      data-testid="cloud-prices"
     >
       {children} <Icon name="external" size={14} />
     </a>
+  );
+}
+
+/** The name of the plan, small, next to the name of the user. */
+export function PlanBadge({ plan }: { plan: PlanInfo | null }) {
+  if (!plan) return null;
+  return (
+    <span className={`plan-badge ${plan.plan}`} data-testid="plan-badge">
+      {PLAN_NAME[plan.plan]}
+    </span>
+  );
+}
+
+export function PlanCard({ plan, siteUrl }: { plan: PlanInfo; siteUrl: string }) {
+  const free = plan.plan === 'free';
+  return (
+    <div className="set-card">
+      <div className="set-row" data-testid="plan">
+        <span className="set-text">
+          <b>{PLAN_NAME[plan.plan]}</b> <span className="plan-active">Active</span>
+          <small>
+            {free
+              ? 'The app is free. Cloud services like sync run on our servers and need Cloud Plus or Cloud Pro.'
+              : plan.trial_ends
+                ? `Free trial until ${new Date(plan.trial_ends).toLocaleDateString(undefined, { dateStyle: 'medium' })}. It ends by itself.`
+                : 'Includes sync on all your devices.'}
+          </small>
+        </span>
+        <PricesLink siteUrl={siteUrl}>
+          {free || plan.trial_ends ? 'See prices' : 'Manage plan'}
+        </PricesLink>
+      </div>
+    </div>
   );
 }

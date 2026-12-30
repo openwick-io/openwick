@@ -205,5 +205,5 @@ user-supplied API keys will need OS keychain storage on desktop before they are 
 
 `src/cloud/status.ts` has one small type for "how is this part of the cloud doing" (off, ok, busy, problem). Account sync
 turns its state into one (`src/sync/status.ts`). `App.tsx` passes the most important one to the cloud button in the top bar
-and the phone header, and Settings → Account shows a `CloudCard` for each part (`components/Cloud.tsx`). A new part needs a
+and the phone header, and Settings → Account shows a `CloudCard` for each part (`components/Cloud.tsx`), next to the plan of the account (`src/cloud/plan.ts`). A new part needs a
 function that returns its status, an entry in `mostImportant([...])` and a card.

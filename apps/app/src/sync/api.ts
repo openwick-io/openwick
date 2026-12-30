@@ -1,3 +1,4 @@
+import type { PlanInfo } from '../cloud/plan';
 import type { AuthSession } from '../market/auth';
 import { pack, unpack } from './codec';
 import { Refused, type Answer, type Item, type Sending, type Server } from './engine';
@@ -9,7 +10,7 @@ export interface SyncDevice {
   current: boolean;
 }
 /** Answer of `GET /api/v1/sync`. */
-export interface SyncInfo {
+export interface SyncInfo extends PlanInfo {
   /** There is a cloud copy. */
   on: boolean;
   /** This device takes part. */
@@ -67,6 +68,21 @@ export class SyncApi implements Server {
   info = () => this.json<SyncInfo>('GET', '');
   join = (device: string, name: string, create: boolean) =>
     this.json<{ generation: string; device: string }>('POST', '/join', { device, name, create });
+  /** The plan, also without the permission to sync. */
+  plan = async () => (await this.me('GET', 'plan')).json() as Promise<PlanInfo>;
+  trial = async () => void (await this.me('POST', 'billing/trial'));
+  private async me(method: 'GET' | 'POST', path: string): Promise<Response> {
+    const token = await this.session.accessToken();
+    const res = await this.fetchImpl(`${this.base}/api/v1/me/${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      ...(method === 'POST' ? { body: '{}' } : {}),
+      credentials: 'omit',
+    });
+    if (res.ok) return res;
+    const e = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    throw new Refused(res.status, e.error ?? '', e.message ?? 'That did not work.');
+  }
   rename = (device: string, name: string) => this.json('POST', '/device', { device, name });
   deleteCode = () => this.json<{ dev_code?: string }>('POST', '/delete/code', {});
   deleteCopy = (code: string) => this.json('DELETE', '', { code });

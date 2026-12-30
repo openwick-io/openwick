@@ -959,6 +959,7 @@ export function App() {
           onExportCsv={exportCsv}
           onSettings={() => setDialog({ kind: 'settings' })}
           cloud={cloud}
+          plan={syncState && sync.view.plan}
           onCloud={openAccount}
           market={market.state}
           marketMode={client?.mode ?? null}
@@ -1003,6 +1004,7 @@ export function App() {
             onFullscreen={toggleFullscreen}
             onSettings={() => setDialog({ kind: 'settings' })}
             cloud={cloud}
+            plan={syncState && sync.view.plan}
             onCloud={openAccount}
             studio={studioOpen}
             onStudio={() => setStudioOpen((o) => !o)}
