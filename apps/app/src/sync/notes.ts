@@ -1,0 +1,103 @@
+import type { Drawing } from '@openwick/chart';
+import type { LayoutPreset } from '../state/workspace';
+import { same } from './json';
+
+/**
+ * What this device remembers about its own edits: when something was changed and what was deleted. Without it a missing drawing
+ * could be a deletion or an accident. Lives next to the drawings (localStorage) and exists only once sync was turned on.
+ */
+export interface Notes {
+  /** Goes up with everything that is sent. If it is behind the sync state, the latest local changes were never saved to disk. */
+  mark: number;
+  /** `drawings/<market>` or `layout` → id → time of the last edit. */
+  t: Record<string, Record<string, number>>;
+  /** The same for deletions. Contains those of the other devices as well. */
+  gone: Record<string, Record<string, number>>;
+  /** Drawings with an alert that another device moved last: `<market>/<id>`. The alert keeps its price. */
+  far: string[];
+}
+export const NO_NOTES: Notes = { mark: 0, t: {}, gone: {}, far: [] };
+export const drawingsRec = (name: string) => `drawings/${name}`;
+
+export class LocalNotes {
+  private layouts: readonly LayoutPreset[] | null = null;
+  private readonly listeners = new Set<(what: 'content' | 'setup') => void>();
+
+  constructor(
+    private readonly load: () => Notes | null,
+    private readonly store: (n: Notes) => boolean,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  get(): Notes | null {
+    const n = this.load();
+    return n && { ...NO_NOTES, ...n };
+  }
+  set(n: Notes): boolean {
+    return this.store(n);
+  }
+  onChange(cb: (what: 'content' | 'setup') => void): () => void {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+  changed(what: 'content' | 'setup'): void {
+    for (const l of this.listeners) l(what);
+  }
+
+  private edit(rec: string, edited: string[], deleted: string[]): void {
+    const n = this.get();
+    if (!n || (!edited.length && !deleted.length)) return;
+    const t = { ...n.t[rec] };
+    const gone = { ...n.gone[rec] };
+    // Always later than everything seen so far, also if this clock is behind.
+    let seen = 0;
+    for (const x of [...Object.values(t), ...Object.values(gone)]) if (x > seen) seen = x;
+    const at = Math.max(this.now(), seen + 1);
+    for (const id of edited) {
+      t[id] = at;
+      delete gone[id];
+    }
+    for (const id of deleted) {
+      gone[id] = at;
+      delete t[id];
+    }
+    const market = rec.replace(/^drawings\//, '');
+    const mine = new Set([...edited, ...deleted].map((id) => `${market}/${id}`));
+    this.set({
+      ...n,
+      t: { ...n.t, [rec]: t },
+      gone: { ...n.gone, [rec]: gone },
+      far: n.far.filter((x) => !mine.has(x)),
+    });
+    this.changed('content');
+  }
+
+  /** The user (or undo, or an AI agent) changed the drawings of a market. Call before they are saved. */
+  drawings(name: string, before: readonly Drawing[], after: readonly Drawing[]): void {
+    const old = new Map(before.map((d) => [d.id, d]));
+    const now = new Set(after.map((d) => d.id));
+    this.edit(
+      drawingsRec(name),
+      after.filter((d) => !same(old.get(d.id), d)).map((d) => d.id),
+      before.filter((d) => !now.has(d.id)).map((d) => d.id),
+    );
+  }
+
+  /** The saved layouts as they are now. Compares with the last call. */
+  presets(list: readonly LayoutPreset[]): void {
+    const before = this.layouts;
+    this.layouts = list;
+    if (!before || before === list) return;
+    const old = new Map(before.map((p) => [p.id, p]));
+    const now = new Set(list.map((p) => p.id));
+    this.edit(
+      'layout',
+      list.filter((p) => old.get(p.id) !== p && !same(old.get(p.id), p)).map((p) => p.id),
+      before.filter((p) => !now.has(p.id)).map((p) => p.id),
+    );
+  }
+  /** Sync itself changed the layouts: not an edit of this device. */
+  presetsApplied(list: readonly LayoutPreset[]): void {
+    this.layouts = list;
+  }
+}

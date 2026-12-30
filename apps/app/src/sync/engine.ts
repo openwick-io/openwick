@@ -1,0 +1,596 @@
+import type { Drawing } from '@openwick/chart';
+import { legacyStorageSymbol, normalizeSymbolId } from '../data';
+import type { LayoutPreset } from '../state/workspace';
+import { compress, decompress } from './codec';
+import { nameFrom, same } from './json';
+import {
+  mergeDrawings,
+  mergeLayout,
+  sameDrawings,
+  sameLayout,
+  type DrawingsDoc,
+  type LayoutDoc,
+} from './merge';
+import { drawingsRec, NO_NOTES, type LocalNotes, type Notes } from './notes';
+import {
+  cleanPreset,
+  packDrawings,
+  packKept,
+  packLayout,
+  packSetup,
+  readDrawings,
+  readKept,
+  readLayout,
+  type Kept,
+  type Setup,
+} from './records';
+
+/**
+ * Account sync, one round: finish what was being sent, fetch news, merge, send. It may be interrupted between any two steps:
+ * - What this device and the server last had in common (the base) moves only after the merged data was saved here.
+ * - A version that loses is stored before the merge is applied.
+ * - What is sent is stored first and sent again unchanged until there is an answer.
+ * Reading, merging and applying happen without waiting in between, so an edit can never fall into the gap.
+ */
+export interface Host {
+  /** The user is drawing or dragging: do not touch the charts now. */
+  busy(): boolean;
+  /** Markets that have drawings on this device. */
+  markets(): string[];
+  readDrawings(market: string): Drawing[];
+  /** Saves and shows them. False when there is no room. */
+  writeDrawings(market: string, items: Drawing[]): boolean;
+  readLayouts(): LayoutPreset[];
+  writeLayouts(list: LayoutPreset[]): boolean;
+  setup(): Setup;
+  /** Drawings of this market that an alert follows. */
+  watched(market: string): string[];
+  /** Another device moved such a drawing; the alert was left as it is. */
+  alertLeft?(market: string): void;
+}
+
+export interface Item {
+  kind: string;
+  name: string;
+  rev: number;
+  seq: number;
+  deleted: boolean;
+  device: string;
+  at: number;
+  data: Uint8Array;
+}
+export interface Sending {
+  kind: string;
+  name: string;
+  base_rev: number;
+  write_id: string;
+  /** null: delete. */
+  data: Uint8Array | null;
+}
+export type Answer = { status: 'saved' | 'conflict' | 'full' | 'not_yours'; rev?: number };
+export interface Server {
+  pull(generation: string, since: number): Promise<{ seq: number; more: boolean; items: Item[] }>;
+  push(generation: string, items: Sending[]): Promise<Answer[]>;
+}
+
+/** Saves all changes together or none. `undefined` deletes. */
+export interface Store {
+  load(): Promise<Map<string, unknown>>;
+  save(changes: Map<string, unknown>): Promise<void>;
+}
+
+export interface Main {
+  user: string;
+  email: string;
+  device: string;
+  deviceName: string;
+  generation: string;
+  /** What the plan allows. */
+  kinds: string[];
+  since: number;
+  /** The kinds this version of the app understood when it read up to `since`. */
+  handled: string;
+  mark: number;
+  setupAt: number;
+  sending: (Sending & { doc: unknown })[] | null;
+}
+/** What is known about a record on the server. */
+interface Entry {
+  rev: number;
+  doc: unknown;
+  /** This device cannot be sure that it had `doc`: merge as if for the first time. */
+  unsure?: boolean;
+  /** Not shown on this device (newer app, no room), and never written over. */
+  held?: { rev: number; raw: unknown; at: number };
+}
+export interface KeptEntry {
+  kept: Kept;
+  at: number;
+  rev: number;
+}
+export interface SetupEntry {
+  device: string;
+  raw: unknown;
+  at: number;
+}
+
+export class Busy extends Error {}
+export class StorageFull extends Error {}
+
+const HANDLED = 'drawings,kept,layout,setup:1';
+const MAX_LAYOUTS = 50;
+const MAX_RECORD = 1024 * 1024;
+const MAX_PUSH = 1.9 * 1024 * 1024;
+const MAX_ITEMS = 100;
+const SETUP_EVERY = 60_000;
+export const KEPT_FOR = 30 * 86_400_000;
+
+const entryKey = (kind: string, name: string) => `r/${kind}/${name}`;
+/** Names of markets are part of a storage key, so only real ones. Imported files exist only on this device. */
+export function isSyncedMarket(name: string): boolean {
+  const id = normalizeSymbolId(name);
+  return !!id && !id.startsWith('csv:') && legacyStorageSymbol(id) === name;
+}
+
+export interface Outcome {
+  /** Records that are larger than the server takes. */
+  tooBig: string[];
+  /** The account has no room left. */
+  full: boolean;
+  /** Records another version of the app has to show. */
+  held: number;
+}
+
+export class Engine {
+  private data = new Map<string, unknown>();
+  private changes = new Map<string, unknown>();
+  /** Refused in this run, so not tried again before the next one. */
+  private readonly skip = new Set<string>();
+  private out: Outcome = { tooBig: [], full: false, held: 0 };
+
+  constructor(
+    private readonly store: Store,
+    private readonly server: Server,
+    private readonly host: Host,
+    private readonly notes: LocalNotes,
+    private readonly now: () => number = Date.now,
+    private readonly random: () => string = () => crypto.randomUUID().replace(/-/g, ''),
+  ) {}
+
+  // ---- stored state
+  private get main(): Main {
+    return this.data.get('main') as Main;
+  }
+  private put(key: string, value: unknown): void {
+    this.changes.set(key, value);
+    if (value === undefined) this.data.delete(key);
+    else this.data.set(key, value);
+  }
+  private setMain(patch: Partial<Main>): void {
+    this.put('main', { ...this.main, ...patch });
+  }
+  private async commit(): Promise<void> {
+    if (!this.changes.size) return;
+    const c = this.changes;
+    this.changes = new Map();
+    await this.store.save(c);
+  }
+  private entry(kind: string, name: string): Entry | undefined {
+    return this.data.get(entryKey(kind, name)) as Entry | undefined;
+  }
+  private names(kind: string): string[] {
+    const p = `r/${kind}/`;
+    return [...this.data.keys()].filter((k) => k.startsWith(p)).map((k) => k.slice(p.length));
+  }
+  private myNotes(): Notes {
+    return this.notes.get() ?? NO_NOTES;
+  }
+
+  async run(opts: { send: boolean; setupNow?: boolean }): Promise<Outcome> {
+    this.data = await this.store.load();
+    this.changes = new Map();
+    this.out = { tooBig: [], full: false, held: 0 };
+    this.skip.clear();
+    if (!this.main) return this.out;
+    if (this.myNotes().mark < this.main.mark) {
+      // The system stopped the app before the last changes were on disk, or the data was cleared.
+      for (const kind of ['drawings', 'layout'])
+        for (const name of this.names(kind))
+          this.put(entryKey(kind, name), { ...this.entry(kind, name), unsure: true });
+      await this.commit();
+      this.saveNotes({ ...this.myNotes(), mark: this.main.mark });
+    }
+    if (this.main.handled !== HANDLED) this.setMain({ since: 0, handled: HANDLED });
+    if (this.main.sending) await this.send();
+    for (let round = 0; round < 20; round++) {
+      await this.pull();
+      await this.mergeAll();
+      if (!opts.send || !(await this.collect(opts.setupNow === true)) || !(await this.send()))
+        break;
+    }
+    for (const k of this.data.keys())
+      if (k.startsWith('r/') && (this.data.get(k) as Entry).held) this.out.held++;
+    return this.out;
+  }
+
+  private saveNotes(n: Notes): void {
+    if (!this.notes.set(n)) throw new StorageFull();
+  }
+
+  // ---- receiving
+  private async pull(): Promise<void> {
+    for (;;) {
+      const page = await this.server.pull(this.main.generation, this.main.since);
+      if (page.seq < this.main.since) {
+        // The server went back to an older state: compare everything again. Deletions are in the notes.
+        this.forgetServer();
+        await this.commit();
+        continue;
+      }
+      const layouts = new Map<string, { raw: unknown; rev: number; at: number }>();
+      for (const i of page.items) {
+        if ((this.entry(i.kind, i.name)?.rev ?? 0) >= i.rev) continue; // sent by this device
+        const raw = i.deleted ? null : await decompress(i.data).catch(() => undefined);
+        if (i.kind === 'drawings') await this.mergeDrawings(i.name, { raw, rev: i.rev, at: i.at });
+        else if (i.kind === 'layout') layouts.set(i.name, { raw, rev: i.rev, at: i.at });
+        else if (i.kind === 'setup') {
+          this.put(entryKey('setup', i.name), { rev: i.rev, doc: null });
+          this.put(`s/${i.name}`, i.deleted ? undefined : { device: i.name, raw, at: i.at });
+        } else if (i.kind === 'kept') {
+          const kept = readKept(raw);
+          if (kept) this.put(`k/${i.name}`, { kept, at: i.at, rev: i.rev } satisfies KeptEntry);
+        }
+      }
+      if (layouts.size) await this.mergeLayouts(layouts);
+      const last = page.items.at(-1);
+      this.setMain({ since: page.more && last ? last.seq : page.seq });
+      await this.commit();
+      if (!page.more) return;
+    }
+  }
+
+  forgetServer(): void {
+    for (const k of [...this.data.keys()]) if (/^[rs]\//.test(k)) this.put(k, undefined);
+    this.setMain({ since: 0, sending: null });
+  }
+
+  /** Also without news: finds what was lost here, and applies what had to wait. */
+  private async mergeAll(): Promise<void> {
+    const n = this.myNotes();
+    const markets = new Set([
+      ...this.host.markets(),
+      ...this.names('drawings'),
+      ...Object.keys(n.gone)
+        .filter((k) => k.startsWith('drawings/'))
+        .map((k) => k.slice(9)),
+    ]);
+    for (const m of markets) if (isSyncedMarket(m)) await this.mergeDrawings(m, null);
+    await this.mergeLayouts(new Map());
+    await this.commit();
+  }
+
+  /** Versions that would be lost and are not stored yet. */
+  private unkept(list: Kept[]): [string, Kept][] {
+    return list
+      .map((kept): [string, Kept] => [`k/${nameFrom(kept)}`, kept])
+      .filter(([k]) => !this.data.has(k));
+  }
+  private async keep(list: [string, Kept][]): Promise<void> {
+    for (const [k, kept] of list) this.put(k, { kept, at: this.now(), rev: 0 } satisfies KeptEntry);
+    await this.commit();
+  }
+  /** Goes up with everything that is applied or sent, here and in the sync state. */
+  private nextMark(): number {
+    const mark = Math.max(this.myNotes().mark, this.main.mark) + 1;
+    this.setMain({ mark });
+    return mark;
+  }
+
+  private localDrawings(market: string): DrawingsDoc {
+    const n = this.myNotes();
+    const rec = drawingsRec(market);
+    const items = JSON.parse(JSON.stringify(this.host.readDrawings(market))) as Drawing[];
+    const here = new Set(items.map((d) => d.id));
+    const only = (m: Record<string, number> | undefined, keep: (id: string) => boolean) =>
+      Object.fromEntries(Object.entries(m ?? {}).filter(([id]) => keep(id)));
+    return {
+      items,
+      t: only(n.t[rec], (id) => here.has(id)),
+      removed: only(n.gone[rec], (id) => !here.has(id)),
+    };
+  }
+
+  private async mergeDrawings(
+    market: string,
+    news: { raw: unknown; rev: number; at: number } | null,
+  ): Promise<void> {
+    const key = entryKey('drawings', market);
+    for (;;) {
+      const e = this.entry('drawings', market);
+      const from = news ?? e?.held;
+      let theirs = (e?.doc ?? null) as DrawingsDoc | null;
+      let rev = e?.rev ?? 0;
+      if (from && from.raw !== null) {
+        const doc = isSyncedMarket(market) ? readDrawings(from.raw) : null;
+        if (!doc) {
+          this.put(key, { rev, doc: null, ...e, held: from });
+          return;
+        }
+        theirs = doc;
+      }
+      if (from) rev = from.rev;
+      const base = e?.unsure ? null : ((e?.doc ?? null) as DrawingsDoc | null);
+      const mine = this.localDrawings(market);
+      if (!readDrawings(packDrawings(mine))) {
+        // Drawings here that a record cannot hold: this market does not sync, and nothing of it is touched.
+        if (from) this.put(key, { rev: 0, doc: null, ...e, held: from });
+        return;
+      }
+      const { doc, lost } = mergeDrawings(base, mine, theirs);
+      const fresh = this.unkept(lost.map((drawing) => ({ kind: 'drawing', market, drawing })));
+      if (fresh.length) {
+        await this.keep(fresh);
+        continue; // the user may have changed something meanwhile
+      }
+      if (!sameDrawings(mine, doc)) this.applyDrawings(market, mine, doc);
+      if (from || e?.unsure) this.put(key, { rev, doc: theirs } satisfies Entry);
+      return;
+    }
+  }
+
+  private applyDrawings(market: string, mine: DrawingsDoc, doc: DrawingsDoc): void {
+    if (this.host.busy()) throw new Busy();
+    const n = this.myNotes();
+    const rec = drawingsRec(market);
+    const old = new Map(mine.items.map((d) => [d.id, d]));
+    const moved = new Set(
+      doc.items.filter((d) => old.has(d.id) && !same(old.get(d.id), d)).map((d) => d.id),
+    );
+    const far = this.host.watched(market).filter((id) => moved.has(id));
+    // First the notes: a crash in between then looks like a loss, and that is repaired. The other way round it could look like an edit.
+    this.saveNotes({
+      ...n,
+      mark: this.nextMark(),
+      t: { ...n.t, [rec]: doc.t },
+      gone: { ...n.gone, [rec]: doc.removed },
+      far: [...new Set([...n.far, ...far.map((id) => `${market}/${id}`)])],
+    });
+    if (!same(mine.items, doc.items) && !this.host.writeDrawings(market, doc.items)) {
+      this.notes.set(n);
+      throw new StorageFull();
+    }
+    if (far.length) this.host.alertLeft?.(market);
+  }
+
+  private async mergeLayouts(
+    news: Map<string, { raw: unknown; rev: number; at: number }>,
+  ): Promise<void> {
+    for (;;) {
+      const n = this.myNotes();
+      const before = this.host.readLayouts();
+      let list = [...before];
+      const t = { ...n.t.layout };
+      const gone = { ...n.gone.layout };
+      const lost: LayoutPreset[] = [];
+      const entries: [string, Entry][] = [];
+      const names = new Set([
+        ...news.keys(),
+        ...this.names('layout'),
+        ...before.map((p) => p.id),
+        ...Object.keys(gone),
+      ]);
+      for (const id of names) {
+        const e = this.entry('layout', id);
+        const from = news.get(id) ?? e?.held;
+        let theirs = (e?.doc ?? null) as LayoutDoc | null;
+        if (from) {
+          const doc = from.raw === null ? { gone: from.at } : readLayout(from.raw, id);
+          const there = list.some((p) => p.id === id);
+          if (!doc || ('layout' in doc && !there && list.length >= MAX_LAYOUTS)) {
+            entries.push([id, { rev: 0, doc: null, ...e, held: from }]);
+            continue;
+          }
+          theirs = doc;
+        }
+        const at = list.findIndex((p) => p.id === id);
+        const clean = at < 0 ? null : cleanPreset(list[at]);
+        const mine: LayoutDoc | null = clean
+          ? { layout: clean, t: t[id] ?? 0 }
+          : gone[id] !== undefined
+            ? { gone: gone[id] }
+            : null;
+        const base = e?.unsure ? null : ((e?.doc ?? null) as LayoutDoc | null);
+        const m = mergeLayout(base, mine, theirs);
+        if (m.lost) lost.push(m.lost);
+        if (m.doc && !sameLayout(m.doc, mine)) {
+          if ('gone' in m.doc) {
+            list = list.filter((p) => p.id !== id);
+            gone[id] = m.doc.gone;
+            delete t[id];
+          } else {
+            const layout = m.doc.layout;
+            list = at < 0 ? [...list, layout] : list.map((p, i) => (i === at ? layout : p));
+            t[id] = m.doc.t;
+            delete gone[id];
+          }
+        }
+        if (m.both) {
+          const copy = `lp-${nameFrom(id, m.both)}`;
+          if (!list.some((p) => p.id === copy) && gone[copy] === undefined) {
+            const name = `${m.both.name.slice(0, 30)} (${this.main.deviceName})`.slice(0, 60);
+            if (list.length < MAX_LAYOUTS) {
+              list = [...list, { ...m.both, id: copy, name }];
+              t[copy] = this.now();
+            } else lost.push(m.both);
+          }
+        }
+        if (from || e?.unsure) entries.push([id, { rev: from?.rev ?? e!.rev, doc: theirs }]);
+      }
+      // Saving a layout writes over the one with the same name, so names must differ. The same choice on every device.
+      const byName = new Map<string, string>();
+      for (const p of [...list].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+        let name = p.name;
+        for (let i = 2; byName.has(name.toLowerCase()); i++) name = `${p.name.slice(0, 55)} ${i}`;
+        byName.set(name.toLowerCase(), p.id);
+        if (name !== p.name) {
+          list = list.map((x) => (x.id === p.id ? { ...x, name } : x));
+          t[p.id] = Math.max(this.now(), (t[p.id] ?? 0) + 1);
+        }
+      }
+      const fresh = this.unkept(lost.map((layout) => ({ kind: 'layout', layout })));
+      if (fresh.length) {
+        await this.keep(fresh);
+        continue;
+      }
+      const changed = !same(before, list);
+      if (changed && this.host.busy()) throw new Busy();
+      if (changed || !same(n.gone.layout ?? {}, gone) || !same(n.t.layout ?? {}, t))
+        this.saveNotes({
+          ...n,
+          mark: this.nextMark(),
+          t: { ...n.t, layout: t },
+          gone: { ...n.gone, layout: gone },
+        });
+      if (changed && !this.host.writeLayouts(list)) {
+        this.notes.set(n);
+        throw new StorageFull();
+      }
+      for (const [id, e] of entries) this.put(entryKey('layout', id), e);
+      return;
+    }
+  }
+
+  // ---- sending
+  private async collect(setupNow: boolean): Promise<boolean> {
+    const list: { kind: string; name: string; rev: number; doc: unknown; body: object | null }[] =
+      [];
+    const now = this.now();
+    for (const [k, v] of this.data) {
+      if (!k.startsWith('k/')) continue;
+      const e = v as KeptEntry;
+      const old = e.at < now - KEPT_FOR;
+      if (e.rev && !old) continue;
+      if (!e.rev && old) this.put(k, undefined);
+      else {
+        const body = old ? null : packKept(e.kept);
+        list.push({ kind: 'kept', name: k.slice(2), rev: e.rev, doc: e, body });
+      }
+    }
+    const n = this.myNotes();
+    for (const m of new Set([...this.host.markets(), ...this.names('drawings')])) {
+      const e = this.entry('drawings', m);
+      if (!isSyncedMarket(m) || e?.held) continue;
+      const doc = this.localDrawings(m);
+      const base = (e?.doc ?? null) as DrawingsDoc | null;
+      if (sameDrawings(doc, base) || (!base && !doc.items.length)) continue;
+      if (!readDrawings(packDrawings(doc))) continue;
+      list.push({ kind: 'drawings', name: m, rev: e?.rev ?? 0, doc, body: packDrawings(doc) });
+    }
+    const presets = new Map(this.host.readLayouts().map((p) => [p.id, p]));
+    for (const id of new Set([...presets.keys(), ...this.names('layout')])) {
+      const e = this.entry('layout', id);
+      if (e?.held) continue;
+      const base = (e?.doc ?? null) as LayoutDoc | null;
+      const layout = presets.has(id) ? cleanPreset(presets.get(id)) : null;
+      const gone = n.gone.layout?.[id];
+      const doc: LayoutDoc | null = layout
+        ? { layout, t: n.t.layout?.[id] ?? 0 }
+        : gone !== undefined
+          ? { gone }
+          : null;
+      if (!doc || sameLayout(doc, base) || (!base && 'gone' in doc)) continue;
+      const body = 'gone' in doc ? null : packLayout(doc);
+      list.push({ kind: 'layout', name: id, rev: e?.rev ?? 0, doc, body });
+    }
+    const { device, setupAt } = this.main;
+    if (setupNow || now - setupAt >= SETUP_EVERY || now < setupAt) {
+      const e = this.entry('setup', device);
+      const body = packSetup(this.host.setup());
+      const doc = nameFrom(body);
+      if (e?.doc !== doc) list.push({ kind: 'setup', name: device, rev: e?.rev ?? 0, doc, body });
+    }
+
+    const sending: NonNullable<Main['sending']> = [];
+    let size = 0;
+    for (const x of list) {
+      if (!this.main.kinds.includes(x.kind) || this.skip.has(entryKey(x.kind, x.name))) continue;
+      const data = x.body && (await compress(x.body));
+      if (data && data.length > MAX_RECORD) {
+        this.out.tooBig.push(x.name);
+        continue;
+      }
+      if (sending.length === MAX_ITEMS || size + (data?.length ?? 0) > MAX_PUSH) break;
+      size += data?.length ?? 0;
+      sending.push({
+        kind: x.kind,
+        name: x.name,
+        base_rev: x.rev,
+        write_id: this.random(),
+        data,
+        doc: x.doc,
+      });
+    }
+    if (!sending.length) {
+      await this.commit();
+      return false;
+    }
+    this.saveNotes({ ...this.myNotes(), mark: this.nextMark() });
+    this.setMain({
+      sending,
+      ...(sending.some((x) => x.kind === 'setup') ? { setupAt: now } : {}),
+    });
+    await this.commit();
+    return true;
+  }
+
+  /** True: there may be more to do. */
+  private async send(): Promise<boolean> {
+    const list = this.main.sending ?? [];
+    let answers: Answer[];
+    try {
+      answers = await this.server.push(this.main.generation, list);
+    } catch (e) {
+      // Refused as a whole: nothing was saved. Without an answer it may have been, so the same is sent again next time.
+      if (isRefusal(e)) {
+        this.setMain({ sending: null });
+        await this.commit();
+      }
+      throw e;
+    }
+    list.forEach((x, i) => {
+      const a = answers[i];
+      const key = entryKey(x.kind, x.name);
+      if (a?.status === 'saved') {
+        if (x.kind === 'kept') {
+          const k = `k/${x.name}`;
+          this.put(k, x.data ? { ...(x.doc as KeptEntry), rev: a.rev } : undefined);
+        } else {
+          const e = this.data.get(key) as Entry | undefined;
+          if ((e?.rev ?? 0) < (a.rev ?? 0)) this.put(key, { rev: a.rev!, doc: x.doc });
+        }
+      } else if (x.kind === 'kept' && a?.status === 'conflict') {
+        // The name comes from the content: another device saved, or removed, exactly this one.
+        this.put(`k/${x.name}`, x.data ? { ...(x.doc as KeptEntry), rev: a.rev || 1 } : undefined);
+      } else if (a?.status !== 'conflict') {
+        this.skip.add(key);
+        if (a?.status === 'full') this.out.full = true;
+      }
+    });
+    this.setMain({ sending: null });
+    await this.commit();
+    return true;
+  }
+}
+
+/** The server answered and saved nothing. */
+export class Refused extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message = code,
+  ) {
+    super(message);
+  }
+}
+const isRefusal = (e: unknown) =>
+  e instanceof Refused && e.status >= 400 && e.status < 500 && e.status !== 429 && e.status !== 401;

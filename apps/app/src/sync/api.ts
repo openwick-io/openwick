@@ -1,0 +1,129 @@
+import type { AuthSession } from '../market/auth';
+import { pack, unpack } from './codec';
+import { Refused, type Answer, type Item, type Sending, type Server } from './engine';
+
+export interface SyncDevice {
+  id: string;
+  name: string;
+  last_seen: number;
+  current: boolean;
+}
+/** Answer of `GET /api/v1/sync`. */
+export interface SyncInfo {
+  /** There is a cloud copy. */
+  on: boolean;
+  /** This device takes part. */
+  joined?: boolean;
+  generation?: string;
+  level: 'none' | 'chart' | 'workspace';
+  kinds: string[];
+  max_bytes: number;
+  bytes?: number;
+  devices?: SyncDevice[];
+}
+
+export class SyncApi implements Server {
+  constructor(
+    readonly base: string,
+    private readonly session: AuthSession,
+    private readonly fetchImpl: typeof fetch = (...a) => fetch(...a),
+  ) {}
+
+  private async call(method: string, path: string, body?: BodyInit): Promise<Response> {
+    // The token and the user's data only go through an encrypted connection (or to a server on this computer).
+    if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(this.base))
+      throw new Refused(400, 'insecure', 'Sync needs an https address.');
+    const send = async () => {
+      const token = await this.session.accessToken();
+      if (!token) throw new Refused(401, 'unauthorized', 'Not signed in.');
+      return this.fetchImpl(`${this.base}/api/v1/sync${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(body === undefined
+            ? {}
+            : {
+                'Content-Type':
+                  typeof body === 'string' ? 'application/json' : 'application/octet-stream',
+              }),
+        },
+        body,
+        credentials: 'omit',
+        signal: AbortSignal.timeout(60_000),
+      });
+    };
+    let res = await send();
+    if (res.status === 401 && (await this.session.refresh())) res = await send();
+    if (res.ok) return res;
+    const e = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    throw new Refused(res.status, e.error ?? `http_${res.status}`, e.message);
+  }
+  private async json<T>(method: string, path: string, body?: object): Promise<T> {
+    return (await this.call(method, path, body && JSON.stringify(body))).json() as Promise<T>;
+  }
+
+  info = () => this.json<SyncInfo>('GET', '');
+  join = (device: string, name: string, create: boolean) =>
+    this.json<{ generation: string; device: string }>('POST', '/join', { device, name, create });
+  trial = async () => {
+    const token = await this.session.accessToken();
+    const res = await this.fetchImpl(`${this.base}/api/v1/me/billing/trial`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: '{}',
+      credentials: 'omit',
+    });
+    if (res.ok) return;
+    const e = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    throw new Refused(res.status, e.error ?? '', e.message ?? 'The trial could not be started.');
+  };
+  deleteCode = () => this.json<{ dev_code?: string }>('POST', '/delete/code', {});
+  deleteCopy = (code: string) => this.json('DELETE', '', { code });
+
+  versions = (generation: string, name: string) =>
+    this.json<{ items: { rev: number; device: string; at: number }[] }>(
+      'GET',
+      `/history?${new URLSearchParams({ generation, kind: 'drawings', name })}`,
+    );
+  async version(generation: string, name: string, rev: number): Promise<Uint8Array> {
+    const q = new URLSearchParams({ generation, kind: 'drawings', name, rev: String(rev) });
+    const res = await this.call('GET', `/history?${q}`);
+    return unpack(new Uint8Array(await res.arrayBuffer())).rest.slice();
+  }
+
+  async pull(generation: string, since: number) {
+    const res = await this.call(
+      'GET',
+      `/pull?${new URLSearchParams({ generation, since: String(since) })}`,
+    );
+    const { header, rest } = unpack<{
+      seq: number;
+      more: boolean;
+      items: (Omit<Item, 'data'> & { size: number })[];
+    }>(new Uint8Array(await res.arrayBuffer()));
+    let at = 0;
+    const items = header.items.map(({ size, ...i }) => ({
+      ...i,
+      data: rest.slice(at, (at += size)),
+    }));
+    return { seq: header.seq, more: header.more, items };
+  }
+  async push(generation: string, items: Sending[]): Promise<Answer[]> {
+    const header = {
+      generation,
+      items: items.map(({ kind, name, base_rev, write_id, data }) => ({
+        kind,
+        name,
+        base_rev,
+        write_id,
+        ...(data ? { size: data.length } : { deleted: true }),
+      })),
+    };
+    const body = pack(
+      header,
+      items.flatMap((i) => (i.data ? [i.data] : [])),
+    );
+    const res = await this.call('POST', '/push', body as BodyInit);
+    return ((await res.json()) as { results: Answer[] }).results;
+  }
+}

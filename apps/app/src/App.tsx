@@ -60,6 +60,8 @@ import {
 } from './market';
 import { AppDialogs, type AppDialog } from './components/AppDialogs';
 import { useAuth } from './state/useAuth';
+import { useSync } from './state/useSync';
+import { notes } from './sync/sync';
 import { readJson, writeJson } from './lib/storage';
 import { applyTheme, getTheme, useThemeRevision } from './theme';
 import { useScriptDraft } from './scripts/useScriptDraft';
@@ -143,7 +145,10 @@ export function App() {
   const exitConfirm = useAndroidExitConfirm();
   const [ws, setWs] = useState<Workspace>(init.ws);
   const update = useCallback((patch: Partial<Workspace>) => setWs((w) => applyPatch(w, patch)), []);
-  useEffect(() => void writeJson(WORKSPACE_KEY, ws), [ws]);
+  useEffect(() => {
+    notes.presets(ws.presets);
+    writeJson(WORKSPACE_KEY, ws);
+  }, [ws]);
 
   const [forceDemo, setForceDemo] = useState(init.demo);
   const [tool, setTool] = useState<DrawingTool>('crosshair');
@@ -310,6 +315,14 @@ export function App() {
     [init.mock, init.embedded, platformUrl],
   );
   const authState = useAuth(auth);
+  const sync = useSync({
+    auth: init.embedded || forceDemo ? null : auth,
+    base: platformUrl,
+    ws: wsRef,
+    setWs,
+    cells,
+    toast,
+  });
   // A sign-in that failed while the page was away (tampered state, denied) must be visible.
   useEffect(() => {
     if (authState.status === 'error') setDialog({ kind: 'auth' });
@@ -1073,6 +1086,7 @@ export function App() {
         embedded={init.embedded}
         auth={auth}
         authState={authState}
+        sync={sync}
         platformUrl={platformUrl}
         onPlatformUrl={setPlatformUrl}
         onDisconnect={disconnect}

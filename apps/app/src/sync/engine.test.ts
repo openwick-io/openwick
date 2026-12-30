@@ -1,0 +1,715 @@
+import type { Drawing } from '@openwick/chart';
+import { describe, expect, it } from 'vitest';
+import { savePreset } from '../state/layouts';
+import { defaultWorkspace, type LayoutPreset } from '../state/workspace';
+import { compress } from './codec';
+import {
+  Busy,
+  Engine,
+  KEPT_FOR,
+  Refused,
+  StorageFull,
+  type Answer,
+  type Host,
+  type Item,
+  type KeptEntry,
+  type Main,
+  type Sending,
+  type Server,
+  type Store,
+} from './engine';
+import { same } from './json';
+import { LocalNotes, NO_NOTES, type Notes } from './notes';
+
+class Crash extends Error {}
+
+/** Repeatable random numbers. */
+function dice(seed: number) {
+  let s = seed;
+  const f = () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    f,
+    int: (n: number) => Math.floor(f() * n),
+    of: <T>(l: readonly T[]) => l[Math.floor(f() * l.length)] as T,
+  };
+}
+
+/** The rules of the real server that matter here (sync-object.ts on the website). */
+class Cloud {
+  seq = 0;
+  items = new Map<string, Item & { write_id: string }>();
+  old = new Map<string, number>();
+  pushes = 0;
+  generation = 'g1';
+  room = Infinity;
+  pageSize = 3;
+  pull(since: number) {
+    const all = [...this.items.values()].filter((i) => i.seq > since).sort((a, b) => a.seq - b.seq);
+    return { seq: this.seq, more: all.length > this.pageSize, items: all.slice(0, this.pageSize) };
+  }
+  push(list: Sending[], device: string): Answer[] {
+    this.pushes++;
+    return list.map((s) => {
+      const key = `${s.kind}/${s.name}`;
+      const cur = this.items.get(key);
+      if (cur?.write_id === s.write_id) return { status: 'saved', rev: cur.rev };
+      if ((cur?.rev ?? 0) !== s.base_rev) {
+        const before = this.old.get(s.write_id);
+        return before
+          ? { status: 'saved', rev: before }
+          : { status: 'conflict', rev: cur?.rev ?? 0 };
+      }
+      if (s.data && this.items.size >= this.room && !cur) return { status: 'full' };
+      const rev = s.base_rev + 1;
+      this.old.set(s.write_id, rev);
+      if (s.kind === 'kept' && !s.data) this.items.delete(key);
+      else
+        this.items.set(key, {
+          kind: s.kind,
+          name: s.name,
+          rev,
+          seq: ++this.seq,
+          deleted: !s.data,
+          device,
+          at: 1000 + this.seq,
+          data: s.data ?? new Uint8Array(),
+          write_id: s.write_id,
+        });
+      return { status: 'saved', rev };
+    });
+  }
+}
+
+class Device implements Host, Store, Server {
+  disk = new Map<string, string>();
+  db = new Map<string, unknown>();
+  notes: LocalNotes;
+  engine!: Engine;
+  isBusy = false;
+  diskFull = false;
+  alerts: string[] = [];
+  /** Called before and after everything that can be interrupted. */
+  step: (where: string) => void = () => undefined;
+  constructor(
+    readonly id: string,
+    readonly cloud: Cloud,
+    public clock: () => number,
+  ) {
+    this.notes = this.start();
+    const main: Main = {
+      user: 'u',
+      email: '',
+      device: id,
+      deviceName: id,
+      generation: cloud.generation,
+      kinds: ['drawings', 'layout', 'setup', 'kept'],
+      since: 0,
+      handled: '',
+      mark: 0,
+      setupAt: 0,
+      sending: null,
+    };
+    this.db.set('main', main);
+    this.disk.set('notes', JSON.stringify(NO_NOTES));
+  }
+  /** Starts the app again. */
+  start(): LocalNotes {
+    this.notes = new LocalNotes(
+      () => JSON.parse(this.disk.get('notes') ?? 'null') as Notes | null,
+      (n) => !this.diskFull && !!this.disk.set('notes', JSON.stringify(n)),
+      () => this.clock(),
+    );
+    this.notes.presets(this.readLayouts());
+    this.engine = new Engine(this, this, this, this.notes, () => this.clock());
+    return this.notes;
+  }
+  sync = (o: { send?: boolean; setupNow?: boolean } = {}) => this.engine.run({ send: true, ...o });
+
+  // the app
+  busy = () => this.isBusy;
+  markets = () => [...this.disk.keys()].filter((k) => k.startsWith('d/')).map((k) => k.slice(2));
+  readDrawings = (m: string) => JSON.parse(this.disk.get(`d/${m}`) ?? '[]') as Drawing[];
+  writeDrawings = (m: string, l: Drawing[]) =>
+    !this.diskFull && !!this.disk.set(`d/${m}`, JSON.stringify(l));
+  readLayouts = () => JSON.parse(this.disk.get('layouts') ?? '[]') as LayoutPreset[];
+  writeLayouts = (l: LayoutPreset[]) => {
+    if (this.diskFull) return false;
+    this.notes.presetsApplied(l);
+    this.disk.set('layouts', JSON.stringify(l));
+    return true;
+  };
+  setup = () => {
+    const { tree, cells, sync } = defaultWorkspace();
+    return { tree, cells: cells.map((c) => ({ ...c, studies: [] })), sync };
+  };
+  watched = () => this.alerts;
+  /** What the user does. */
+  draw(m: string, change: (l: Drawing[]) => Drawing[]) {
+    const before = this.readDrawings(m);
+    const after = change(before);
+    this.notes.drawings(m, before, after);
+    this.disk.set(`d/${m}`, JSON.stringify(after));
+  }
+  setLayouts(l: LayoutPreset[]) {
+    this.notes.presets(l);
+    this.disk.set('layouts', JSON.stringify(l));
+  }
+
+  // the database of the sync state
+  async load() {
+    this.step('load');
+    return new Map(structuredClone([...this.db]));
+  }
+  async save(changes: Map<string, unknown>) {
+    this.step('before save');
+    for (const [k, v] of structuredClone([...changes]))
+      if (v === undefined) this.db.delete(k);
+      else this.db.set(k, v);
+    this.step('after save');
+  }
+
+  // the network
+  async pull(generation: string, since: number) {
+    if (generation !== this.cloud.generation) throw new Refused(409, 'sync_replaced');
+    this.step('pull');
+    return structuredClone(this.cloud.pull(since));
+  }
+  async push(generation: string, items: Sending[]) {
+    if (generation !== this.cloud.generation) throw new Refused(409, 'sync_replaced');
+    this.step('before push');
+    const r = this.cloud.push(structuredClone(items), this.id);
+    this.step('answer lost');
+    return r;
+  }
+  main = () => this.db.get('main') as Main;
+  kept = () => [...this.db].filter(([k]) => k.startsWith('k/')).map(([, v]) => v as KeptEntry);
+}
+
+const line = (id: string, price = 1): Drawing => ({
+  id,
+  type: 'trend' as Drawing['type'],
+  points: [
+    { time: 1, price },
+    { time: 2, price },
+  ],
+  color: '#fff',
+});
+const move = (id: string, price: number) => (l: Drawing[]) =>
+  l.map((d) => (d.id === id ? line(id, price) : d));
+const add =
+  (...ids: string[]) =>
+  (l: Drawing[]) => [...l, ...ids.map((i) => line(i))];
+const del = (id: string) => (l: Drawing[]) => l.filter((d) => d.id !== id);
+const ids = (d: Device, m = 'BTCUSDT') => d.readDrawings(m).map((x) => x.id);
+const layout = (id: string, name: string, length = 21): LayoutPreset => {
+  const w = defaultWorkspace();
+  const c = w.cells.map((x, i) => ({
+    ...x,
+    studies: i
+      ? []
+      : [
+          {
+            id: 'ema-1',
+            type: 'ema' as const,
+            params: { length, source: 'close' },
+            colors: {},
+            visible: true,
+          },
+        ],
+  }));
+  return savePreset({ ...w, cells: c }, name, id).presets[0] as LayoutPreset;
+};
+function devices(...names: string[]) {
+  const time = { now: 1_000_000 };
+  const cloud = new Cloud();
+  return { cloud, time, all: names.map((n) => new Device(n, cloud, () => time.now++)) };
+}
+async function settle(all: Device[]) {
+  for (let i = 0; i < 4; i++) for (const d of all) await d.sync();
+}
+
+describe('two devices', () => {
+  it('have the same drawings and layouts afterwards, and then are quiet', async () => {
+    const { cloud, all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('a1', 'a2'));
+    b.draw('BTCUSDT', add('b1'));
+    b.draw('kraken:ETHUSD', add('e1'));
+    a.setLayouts([layout('lp-1', 'Main')]);
+    await settle(all);
+    for (const d of all) {
+      expect(ids(d).sort()).toEqual(['a1', 'a2', 'b1']);
+      expect(ids(d, 'kraken:ETHUSD')).toEqual(['e1']);
+      expect(d.readLayouts()).toEqual(a.readLayouts());
+    }
+    expect(a.readLayouts()).toHaveLength(1);
+    const { pushes } = cloud;
+    await settle(all);
+    expect(cloud.pushes).toBe(pushes);
+  });
+
+  it('delete only what was deleted', async () => {
+    const { all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1', '2', '3'));
+    a.setLayouts([layout('x', 'X'), layout('y', 'Y')]);
+    await settle(all);
+    b.draw('BTCUSDT', del('2'));
+    b.setLayouts(b.readLayouts().filter((p) => p.id !== 'x'));
+    a.disk.delete('d/BTCUSDT'); // lost, not deleted
+    a.disk.set('layouts', '[]');
+    a.start();
+    await settle(all);
+    for (const d of all) {
+      expect(ids(d).sort()).toEqual(['1', '3']);
+      expect(d.readLayouts().map((p) => p.id)).toEqual(['y']);
+    }
+    // Undo brings it back everywhere.
+    b.draw('BTCUSDT', add('2'));
+    await settle(all);
+    expect(ids(a).sort()).toEqual(['1', '2', '3']);
+  });
+
+  it('a drawing changed on both: the later one wins, the other one is kept', async () => {
+    const { all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1', '2'));
+    await settle(all);
+    a.draw('BTCUSDT', move('1', 5));
+    b.draw('BTCUSDT', move('1', 7));
+    a.draw('BTCUSDT', move('2', 9));
+    b.draw('BTCUSDT', del('2')); // changed there: the change wins
+    await settle(all);
+    for (const d of all) {
+      expect(d.readDrawings('BTCUSDT').find((x) => x.id === '1')).toEqual(line('1', 7));
+      expect(d.readDrawings('BTCUSDT').find((x) => x.id === '2')).toEqual(line('2', 9));
+      expect(d.kept().map((k) => k.kept)).toEqual([
+        { kind: 'drawing', market: 'BTCUSDT', drawing: line('1', 5) },
+      ]);
+    }
+  });
+
+  it('a layout changed on both stays as two, and names stay different', async () => {
+    const { all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.setLayouts([layout('x', 'Main')]);
+    await settle(all);
+    a.setLayouts([layout('x', 'Main', 50)]);
+    b.setLayouts([layout('x', 'Main', 99), layout('z', 'Other')]);
+    a.setLayouts([...a.readLayouts(), layout('w', 'other')]);
+    await settle(all);
+    const seen = all.map((d) =>
+      d
+        .readLayouts()
+        .map((p) => [p.name, p.cells[0]!.studies[0]!.params.length])
+        .sort(),
+    );
+    expect(seen[0]).toEqual(seen[1]);
+    expect(seen[0]).toHaveLength(4);
+    expect(seen[0]!.map((x) => x[0])).toEqual(expect.arrayContaining(['Main', 'Main (phone)']));
+    expect(new Set(seen[0]!.map((x) => String(x[0]).toLowerCase())).size).toBe(4);
+  });
+
+  it('an answer that got lost makes no second copy of a layout', async () => {
+    const { all, cloud } = devices('pc');
+    const a = all[0]!;
+    a.setLayouts([layout('x', 'Main')]);
+    await a.sync();
+    a.setLayouts([layout('x', 'Main', 30)]);
+    a.step = (w) => {
+      if (w === 'answer lost') throw new Crash();
+    };
+    await expect(a.sync()).rejects.toBeInstanceOf(Crash);
+    a.step = () => undefined;
+    a.setLayouts([layout('x', 'Main', 40)]);
+    await settle(all);
+    expect(a.readLayouts().map((p) => [p.name, p.cells[0]!.studies[0]!.params.length])).toEqual([
+      ['Main', 40],
+    ]);
+    expect(cloud.items.get('layout/x')!.rev).toBe(3);
+  });
+
+  it('a second copy of this phone does not matter for the data', async () => {
+    const { all, cloud, time } = devices('pc');
+    const a = all[0]!;
+    a.draw('BTCUSDT', add('1'));
+    await a.sync();
+    const twin = new Device('twin', cloud, () => time.now++);
+    twin.disk = new Map(a.disk);
+    twin.db = new Map(structuredClone([...a.db]));
+    twin.start();
+    twin.draw('BTCUSDT', add('t'));
+    a.draw('BTCUSDT', add('2'));
+    await settle([a, twin]);
+    expect(ids(a).sort()).toEqual(['1', '2', 't']);
+    expect(ids(twin).sort()).toEqual(['1', '2', 't']);
+  });
+});
+
+describe('things that go wrong', () => {
+  it('local changes that never reached the disk do not overwrite the cloud', async () => {
+    const { all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1', '2'));
+    a.setLayouts([layout('x', 'Main')]);
+    await settle(all);
+    const disk = new Map(b.disk); // the phone writes this to disk ...
+    b.draw('BTCUSDT', move('1', 5));
+    b.draw('BTCUSDT', del('2'));
+    b.setLayouts([layout('x', 'Main', 77)]);
+    await b.sync();
+    a.draw('BTCUSDT', add('3'));
+    await a.sync();
+    await b.sync();
+    b.disk = disk; // ... and is stopped before the rest
+    b.start();
+    await settle(all);
+    for (const d of all) {
+      expect(ids(d).sort()).toEqual(['1', '3']);
+      expect(d.readDrawings('BTCUSDT').find((x) => x.id === '1')).toEqual(line('1', 5));
+      expect(d.readLayouts().map((p) => p.cells[0]!.studies[0]!.params.length)).toEqual([77]);
+    }
+  });
+
+  it('a change from another device that never reached the disk comes back', async () => {
+    const { all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1'));
+    await settle(all);
+    a.draw('BTCUSDT', move('1', 5));
+    await a.sync();
+    const disk = new Map(b.disk);
+    await b.sync({ send: false });
+    b.disk = disk;
+    b.start();
+    await settle(all);
+    for (const d of all) expect(d.readDrawings('BTCUSDT')).toEqual([line('1', 5)]);
+  });
+
+  it('everything cleared on this device: it comes back from the cloud', async () => {
+    const { all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1'));
+    a.setLayouts([layout('x', 'Main')]);
+    await settle(all);
+    b.disk.clear();
+    b.disk.set('notes', JSON.stringify(NO_NOTES));
+    b.start();
+    await settle(all);
+    for (const d of all) expect([ids(d), d.readLayouts().length]).toEqual([['1'], 1]);
+  });
+
+  it('does not touch the charts while the user draws, and goes on afterwards', async () => {
+    const { all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1'));
+    await a.sync();
+    b.isBusy = true;
+    await expect(b.sync()).rejects.toBeInstanceOf(Busy);
+    expect(ids(b)).toEqual([]);
+    b.isBusy = false;
+    await b.sync();
+    expect(ids(b)).toEqual(['1']);
+  });
+
+  it('no room on this device: nothing moves on', async () => {
+    const { all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1'));
+    await a.sync();
+    b.diskFull = true;
+    await expect(b.sync()).rejects.toBeInstanceOf(StorageFull);
+    b.diskFull = false;
+    await settle(all);
+    expect(ids(a)).toEqual(['1']);
+    expect(ids(b)).toEqual(['1']);
+  });
+
+  it('leaves records of a newer app alone and shows them after the update', async () => {
+    const { all, cloud } = devices('pc');
+    const a = all[0]!;
+    a.draw('BTCUSDT', add('mine'));
+    const newer = { v: 1, items: [{ ...line('n'), type: 'hologram' }], t: {}, removed: {} };
+    cloud.push(
+      [
+        {
+          kind: 'drawings',
+          name: 'BTCUSDT',
+          base_rev: 0,
+          write_id: 'w',
+          data: await compress(newer),
+        },
+      ],
+      'new',
+    );
+    cloud.push(
+      [{ kind: 'layout', name: 'q', base_rev: 0, write_id: 'w2', data: await compress({ v: 2 }) }],
+      'new',
+    );
+    expect((await a.sync()).held).toBe(2);
+    await a.sync();
+    expect(cloud.items.get('drawings/BTCUSDT')!.rev).toBe(1);
+    expect(cloud.items.get('layout/q')!.rev).toBe(1);
+    expect(ids(a)).toEqual(['mine']);
+    // The update understands it: simulated by a version this app can read.
+    const e = a.db.get('r/drawings/BTCUSDT') as { held: { raw: unknown } };
+    e.held.raw = { ...newer, items: [line('n')] };
+    await a.sync();
+    expect(ids(a).sort()).toEqual(['mine', 'n']);
+    expect(cloud.items.get('drawings/BTCUSDT')!.rev).toBe(2);
+  });
+
+  it('refuses damaged and hostile records', async () => {
+    const { all, cloud } = devices('pc');
+    const a = all[0]!;
+    a.draw('BTCUSDT', add('1'));
+    await a.sync();
+    const bad: unknown[] = [
+      null,
+      5,
+      [],
+      { v: 1 },
+      { v: 1, items: [{}], t: {}, removed: {} },
+      { v: 1, items: [line('x'), line('x')], t: {}, removed: {} },
+      { v: 1, items: [{ ...line('x'), points: [{ time: 'now', price: 1 }] }], t: {}, removed: {} },
+      { v: 1, items: [], t: { a: 'b' }, removed: {} },
+    ];
+    for (const [i, raw] of bad.entries())
+      cloud.push(
+        [
+          {
+            kind: 'drawings',
+            name: 'BTCUSDT',
+            base_rev: i + 1,
+            write_id: `bad${i}`,
+            data: await compress(raw),
+          },
+        ],
+        'evil',
+      );
+    cloud.push(
+      [
+        {
+          kind: 'drawings',
+          name: 'BTCUSDT',
+          base_rev: bad.length + 1,
+          write_id: 'zip',
+          data: new Uint8Array([1, 2, 3]),
+        },
+      ],
+      'evil',
+    );
+    cloud.push(
+      [
+        {
+          kind: 'drawings',
+          name: '../../x',
+          base_rev: 0,
+          write_id: 'n1',
+          data: await compress({ v: 1, items: [line('x')], t: {}, removed: {} }),
+        },
+      ],
+      'evil',
+    );
+    cloud.push(
+      [{ kind: 'something', name: 'new', base_rev: 0, write_id: 'n2', data: new Uint8Array([1]) }],
+      'evil',
+    );
+    await a.sync();
+    expect(ids(a)).toEqual(['1']);
+    expect(a.markets()).toEqual(['BTCUSDT']);
+  });
+
+  it('leaves a market alone whose local drawings are not in order', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1'));
+    await a.sync();
+    b.disk.set('d/BTCUSDT', JSON.stringify([{ ...line('odd'), extra: 1 }]));
+    await settle(all);
+    expect(ids(b)).toEqual(['odd']);
+    expect(cloud.items.get('drawings/BTCUSDT')!.rev).toBe(1);
+    b.disk.set('d/BTCUSDT', '[]');
+    await settle(all);
+    expect(ids(b)).toEqual(['1']);
+  });
+
+  it('server restored from a backup: nothing is lost, nothing deleted returns', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1', '2'));
+    a.setLayouts([layout('x', 'X')]);
+    await settle(all);
+    const backup = structuredClone([...cloud.items]);
+    const { seq } = cloud;
+    a.draw('BTCUSDT', add('3'));
+    a.draw('BTCUSDT', del('1'));
+    a.setLayouts([layout('y', 'Y')]);
+    await settle(all);
+    cloud.items = new Map(backup);
+    cloud.seq = seq;
+    await settle(all);
+    for (const d of [a, b]) {
+      expect(ids(d).sort()).toEqual(['2', '3']);
+      expect(d.readLayouts().map((p) => p.id)).toEqual(['y']);
+    }
+  });
+
+  it('a full account and too large records do not stop the rest', async () => {
+    const { all, cloud } = devices('pc');
+    const a = all[0]!;
+    a.draw('BTCUSDT', add('1'));
+    await a.sync({ setupNow: true });
+    cloud.room = cloud.items.size;
+    a.draw('ETHUSDT', add('2'));
+    a.draw('BTCUSDT', add('3'));
+    expect((await a.sync()).full).toBe(true);
+    expect(cloud.items.get('drawings/BTCUSDT')!.rev).toBe(2);
+    cloud.room = Infinity;
+    const noise = Array.from({ length: 60_000 }, () => ({
+      time: Math.random(),
+      price: Math.random(),
+    }));
+    a.draw('ETHUSDT', () => [{ ...line('big'), points: noise }]);
+    expect((await a.sync()).tooBig).toEqual(['ETHUSDT']);
+  });
+
+  it('stops when the cloud copy was deleted, and starts again without bringing deleted things back', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1', '2'));
+    await settle(all);
+    a.draw('BTCUSDT', del('1'));
+    await a.sync();
+    await b.sync();
+    cloud.items.clear();
+    cloud.seq = 0;
+    cloud.generation = 'g2';
+    await expect(b.sync()).rejects.toMatchObject({ code: 'sync_replaced' });
+    expect(ids(b)).toEqual(['2']);
+    for (const d of all) {
+      const main = d.main();
+      for (const k of [...d.db.keys()]) if (/^[rs]\//.test(k)) d.db.delete(k);
+      d.db.set('main', { ...main, generation: 'g2', since: 0, sending: null });
+    }
+    await settle(all);
+    for (const d of all) expect(ids(d)).toEqual(['2']);
+  });
+
+  it('an alert keeps its price when another device moves its line, until the line is moved here', async () => {
+    const { all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1', '2'));
+    await settle(all);
+    b.alerts = ['1'];
+    a.draw('BTCUSDT', (l) => move('2', 5)(move('1', 5)(l)));
+    await settle(all);
+    expect(b.notes.get()!.far).toEqual(['BTCUSDT/1']);
+    b.draw('BTCUSDT', move('2', 6));
+    expect(b.notes.get()!.far).toEqual(['BTCUSDT/1']);
+    b.draw('BTCUSDT', move('1', 6));
+    expect(b.notes.get()!.far).toEqual([]);
+  });
+
+  it('removes kept versions after 30 days, everywhere', async () => {
+    const { all, cloud, time } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1'));
+    await settle(all);
+    a.draw('BTCUSDT', move('1', 5));
+    b.draw('BTCUSDT', move('1', 7));
+    await settle(all);
+    expect([...cloud.items.keys()].filter((k) => k.startsWith('kept/'))).toHaveLength(1);
+    time.now += KEPT_FOR + 1e7;
+    await settle(all);
+    expect([...cloud.items.keys()].filter((k) => k.startsWith('kept/'))).toHaveLength(0);
+    for (const d of all) expect(d.kept()).toEqual([]);
+  });
+});
+
+describe('by chance', () => {
+  const MARKETS = ['BTCUSDT', 'ETHUSDT', 'kraken:SOLUSD'];
+  /** Three devices with wrong clocks do random things and are stopped at random steps. */
+  async function story(seed: number) {
+    const r = dice(seed);
+    const cloud = new Cloud();
+    let time = 1_000_000;
+    const all = ['pc', 'phone', 'mac'].map((n) => {
+      const off = r.int(3) * 1e6 - 1e6;
+      return new Device(n, cloud, () => (time += 7) + off);
+    });
+    /** By drawing: every version that existed; who deleted it. */
+    const versions = new Map<string, Drawing[]>();
+    const deleted = new Set<string>();
+    let next = 0;
+    for (let i = 0; i < 70; i++) {
+      const d = r.of(all);
+      const m = r.of(MARKETS);
+      const have = ids(d, m);
+      const act = r.int(12);
+      if (act < 3 || (act < 6 && !have.length)) {
+        const x = `d${next++}`;
+        versions.set(x, [line(x)]);
+        d.draw(m, add(x));
+      } else if (act < 5) {
+        const x = r.of(have);
+        const price = 10 + i;
+        versions.get(x)!.push(line(x, price));
+        d.draw(m, move(x, price));
+      } else if (act < 6) {
+        const x = r.of(have);
+        deleted.add(x);
+        d.draw(m, del(x));
+      } else if (act < 7) {
+        const l = d.readLayouts();
+        const id = `l${r.int(4)}`;
+        if (l.some((p) => p.id === id) && r.int(3) === 0)
+          d.setLayouts(l.filter((p) => p.id !== id));
+        else
+          d.setLayouts([...l.filter((p) => p.id !== id), layout(id, `L${r.int(3)}${id}`, 5 + i)]);
+      } else {
+        // Stop at any step, with or without the latest changes on the disk.
+        let left = r.int(3) ? Infinity : r.int(14);
+        const disk = new Map(d.disk);
+        const unsaved = r.int(3) === 0;
+        d.step = () => {
+          if (left-- <= 0) throw new Crash();
+        };
+        try {
+          await d.sync();
+        } catch (e) {
+          if (!(e instanceof Crash)) throw e;
+          if (unsaved) d.disk = disk;
+          d.start();
+        }
+        d.step = () => undefined;
+      }
+    }
+    await settle(all);
+    await settle(all);
+    const [a, ...others] = all as [Device, Device, Device];
+    for (const m of MARKETS) {
+      for (const o of others)
+        expect(o.readDrawings(m), `seed ${seed} ${m}`).toEqual(a.readDrawings(m));
+    }
+    const byId = (d: Device) => Object.fromEntries(d.readLayouts().map((p) => [p.id, p]));
+    for (const o of others) expect(same(byId(o), byId(a)), `seed ${seed} layouts`).toBe(true);
+    const there = new Map(MARKETS.flatMap((m) => a.readDrawings(m)).map((x) => [x.id, x]));
+    for (const [id, v] of versions) {
+      if (!deleted.has(id)) expect(there.has(id), `seed ${seed}: ${id} disappeared`).toBe(true);
+      if (there.has(id)) expect(v.some((x) => same(x, there.get(id)))).toBe(true);
+    }
+    const { pushes } = cloud;
+    for (const d of all) await d.sync();
+    expect(cloud.pushes, `seed ${seed} is quiet at the end`).toBe(pushes);
+  }
+  for (let part = 0; part < 6; part++)
+    it(`all devices end the same and nothing disappears (${part + 1})`, async () => {
+      for (let i = 0; i < 25; i++) await story(Number(process.env.SEED ?? 0) + part * 1000 + i);
+    }, 60_000);
+});

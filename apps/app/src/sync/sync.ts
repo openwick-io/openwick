@@ -1,0 +1,491 @@
+import { useSyncExternalStore } from 'react';
+import { isTauri } from '../data/tauri';
+import { keysWith, readJson, removeKey, writeJson } from '../lib/storage';
+import type { AuthSession, AuthState } from '../market/auth';
+import type { Drawing } from '@openwick/chart';
+import { SyncApi, type SyncDevice, type SyncInfo } from './api';
+import { canCompress, decompress } from './codec';
+import {
+  Busy,
+  Engine,
+  Refused,
+  StorageFull,
+  type Host,
+  type KeptEntry,
+  type Main,
+  type SetupEntry,
+} from './engine';
+import { LocalNotes, NO_NOTES, type Notes } from './notes';
+import { readDrawings, readSetup, type Kept, type Setup } from './records';
+import { idbStore } from './store';
+
+/** Account sync in this window: when it runs, and what the user sees of it. */
+const FLAG_KEY = 'openwick.sync.v1';
+const NOTES_KEY = 'openwick.sync.notes.v1';
+const WANTED_KEY = 'openwick.sync.wanted';
+const DRAWINGS_PREFIX = 'openwick.drawings.';
+const AFTER_EDIT = 3_000;
+const EVERY = 5 * 60_000;
+const INFO_AGE = 60 * 60_000;
+
+interface Flag {
+  on: boolean;
+  user: string;
+  email: string;
+  base: string;
+  /** Session that joined. If the same session is not known any more, another copy of this app took its place. */
+  sid: string;
+}
+
+export interface SyncView {
+  /**
+   * `hidden`: nothing to offer (signed out, or the platform has no sync). `ask`: the data here belongs to another account.
+   * `plan`: needs a subscription. `allow`: has to be allowed (again) by signing in.
+   */
+  state: 'hidden' | 'off' | 'plan' | 'ask' | 'allow' | 'on';
+  working: boolean;
+  /** What is in the way, in words for the user. */
+  note: string | null;
+  last: number | null;
+  /** The account the data on this device was synced with. */
+  owner: string | null;
+  level: SyncInfo['level'];
+  copy: boolean;
+  devices: (SyncDevice & { setup: Setup | null })[];
+}
+const HIDDEN: SyncView = {
+  state: 'hidden',
+  working: false,
+  note: null,
+  last: null,
+  owner: null,
+  level: 'none',
+  copy: false,
+  devices: [],
+};
+
+export const notes = new LocalNotes(
+  () => readJson<Notes>(NOTES_KEY),
+  (n) => writeJson(NOTES_KEY, n),
+);
+
+/** Which session a token belongs to. Only to notice a change, so an unreadable one is fine. */
+function sessionOf(token: string | null): string {
+  try {
+    const part = (token ?? '').split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/');
+    return String((JSON.parse(atob(part)) as { sid?: unknown }).sid ?? '');
+  } catch {
+    return '';
+  }
+}
+function deviceName(): string {
+  const ua = navigator.userAgent;
+  const name = /Android/.test(ua)
+    ? 'Android phone'
+    : /iPhone|iPad/.test(ua)
+      ? 'iPhone'
+      : /Windows/.test(ua)
+        ? 'Windows PC'
+        : /Mac/.test(ua)
+          ? 'Mac'
+          : 'Linux PC';
+  return isTauri() ? name : `${name}, browser`;
+}
+const newId = () => crypto.randomUUID().replace(/-/g, '');
+
+export class SyncController {
+  private view: SyncView = HIDDEN;
+  private readonly listeners = new Set<() => void>();
+  private info: SyncInfo | null = null;
+  private infoAt = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private due = Infinity;
+  private running = false;
+  private again = false;
+  private failures = 0;
+  private stopped = false;
+  private readonly api: SyncApi;
+  private readonly offs: (() => void)[] = [];
+  private user: AuthState['user'] = null;
+
+  constructor(
+    private readonly session: AuthSession,
+    base: string,
+    private readonly host: Host,
+  ) {
+    this.api = new SyncApi(base, session);
+  }
+
+  start(): void {
+    this.stopped = false;
+    const onAuth = () => void this.account();
+    this.offs.push(this.session.onChange(onAuth));
+    this.offs.push(notes.onChange((what) => this.plan(what === 'setup' ? 60_000 : AFTER_EDIT)));
+    const front = () => (document.hidden ? this.on && void this.run(true) : this.plan(500));
+    const online = () => this.plan(500);
+    document.addEventListener('visibilitychange', front);
+    window.addEventListener('online', online);
+    this.offs.push(() => document.removeEventListener('visibilitychange', front));
+    this.offs.push(() => window.removeEventListener('online', online));
+    onAuth();
+  }
+  stop(): void {
+    this.stopped = true;
+    this.offs.splice(0).forEach((f) => f());
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.due = Infinity;
+  }
+
+  // ---- view
+  get = () => this.view;
+  subscribe = (l: () => void) => {
+    this.listeners.add(l);
+    return () => void this.listeners.delete(l);
+  };
+  private show(patch: Partial<SyncView>): void {
+    if (this.stopped) return;
+    this.view = { ...this.view, ...patch };
+    this.listeners.forEach((l) => l());
+  }
+
+  private get flag(): Flag | null {
+    return readJson<Flag>(FLAG_KEY);
+  }
+  private setFlag(f: Flag): void {
+    writeJson(FLAG_KEY, f);
+  }
+  /** Turned on here, for the account that is signed in. */
+  private get on(): boolean {
+    const f = this.flag;
+    return !!f?.on && f.user === this.user?.id && f.base === this.api.base;
+  }
+
+  private async account(): Promise<void> {
+    const { status, user, via } = this.session.current();
+    if (status === 'refreshing') return;
+    const now = status === 'signed-in' && (via === 'oauth' || via === 'device') ? user : null;
+    if (now?.id === this.user?.id) return;
+    this.user = now;
+    this.info = null;
+    if (!now || !canCompress()) return this.show(HIDDEN);
+    await this.look();
+    const wanted = Number(readJson(WANTED_KEY) ?? 0);
+    removeKey(WANTED_KEY);
+    // The sign-in restarted the app (phones) or this page.
+    if (Date.now() - wanted < 10 * 60_000) await this.turnOn();
+    else if (this.on) this.plan(0);
+  }
+
+  /** Asks the server what this account can do, and shows it. */
+  async look(): Promise<void> {
+    const id = this.user?.id;
+    if (!id) return;
+    try {
+      const info = await this.api.info();
+      if (this.user?.id !== id) return;
+      this.info = info;
+      this.infoAt = Date.now();
+      await this.present();
+    } catch (e) {
+      if (this.user?.id !== id) return;
+      if (e instanceof Refused && e.code === 'insufficient_scope')
+        this.show({ state: this.on ? 'allow' : 'off', copy: false });
+      else if (e instanceof Refused && e.status === 404 && !this.on) this.show(HIDDEN);
+      else if (this.on) this.fail(e);
+    }
+  }
+  private async present(): Promise<void> {
+    const i = this.info;
+    if (!i) return;
+    const f = this.flag;
+    const data = this.on ? await idbStore.load().catch(() => new Map<string, unknown>()) : null;
+    const devices = (i.devices ?? []).map((d) => ({
+      ...d,
+      setup: d.current
+        ? null
+        : readSetup((data?.get(`s/${d.id}`) as SetupEntry | undefined)?.raw ?? null),
+    }));
+    this.show({
+      state: this.on ? 'on' : i.level === 'none' && !i.on ? 'plan' : 'off',
+      owner: f?.email ?? null,
+      level: i.level,
+      copy: i.on,
+      devices,
+      ...(this.on && i.level === 'none'
+        ? { note: 'Your plan has ended. Changes stay on this device.' }
+        : {}),
+    });
+  }
+
+  // ---- on and off
+  /** `add`: the data here was synced with another account, and the user wants it in this one too. */
+  async turnOn(add = false): Promise<void> {
+    if (!this.user) return;
+    this.show({ working: true, note: null });
+    try {
+      try {
+        this.info = await this.api.info();
+      } catch (e) {
+        if (!(e instanceof Refused) || e.code !== 'insufficient_scope') throw e;
+        const { id } = this.user;
+        writeJson(WANTED_KEY, Date.now());
+        const ok = await this.session.allow('sync');
+        // Nothing to clean up if the page is leaving: it reads the wish again.
+        if (!ok) return;
+        removeKey(WANTED_KEY);
+        this.user = this.session.current().user;
+        if (this.user?.id !== id) return void (await this.look());
+        this.info = await this.api.info();
+      }
+      this.infoAt = Date.now();
+      const f = this.flag;
+      if (this.info.level === 'none' && !this.info.on) return void (await this.present());
+      const other = !!f && (f.user !== this.user.id || f.base !== this.api.base);
+      if (other && !add) return this.show({ state: 'ask', owner: f.email });
+      await this.join(true, other);
+      await this.present();
+      this.plan(0);
+    } catch (e) {
+      this.show({ note: message(e) });
+    } finally {
+      this.show({ working: false });
+    }
+  }
+
+  private async join(create: boolean, reset: boolean, freshDevice = false): Promise<void> {
+    const user = this.user!;
+    const data = await idbStore.load();
+    const old = reset ? undefined : (data.get('main') as Main | undefined);
+    const wanted = (!freshDevice && old?.device) || newId();
+    const name = deviceName();
+    const { generation, device } = await this.api.join(wanted, name, create);
+    const changes = new Map<string, unknown>();
+    // Another cloud copy: compare everything again. What was deleted here is in the notes and stays deleted.
+    if (old?.generation !== generation)
+      for (const k of data.keys())
+        if (reset ? k !== 'main' : /^[rs]\//.test(k)) changes.set(k, undefined);
+    const same = old?.generation === generation ? old : undefined;
+    const known = notes.get();
+    changes.set('main', {
+      since: 0,
+      handled: '',
+      sending: null,
+      setupAt: 0,
+      mark: known?.mark ?? 0,
+      ...same,
+      user: user.id,
+      email: user.email ?? '',
+      device,
+      deviceName: name,
+      generation,
+      kinds: this.info?.kinds ?? same?.kinds ?? [],
+    } satisfies Main);
+    if ((!known || reset) && !notes.set({ ...NO_NOTES, mark: known?.mark ?? 0 }))
+      throw new StorageFull();
+    await idbStore.save(changes);
+    this.setFlag({
+      on: true,
+      user: user.id,
+      email: user.email ?? '',
+      base: this.api.base,
+      sid: sessionOf(this.session.currentToken()),
+    });
+  }
+
+  turnOff(): void {
+    const f = this.flag;
+    if (f) this.setFlag({ ...f, on: false });
+    this.show({ note: null, last: null });
+    void this.present();
+  }
+  async startTrial(): Promise<void> {
+    try {
+      await this.api.trial();
+      await this.turnOn();
+    } catch (e) {
+      this.show({ note: message(e) });
+    }
+  }
+  sendDeleteCode = () => this.api.deleteCode();
+  async deleteCopy(code: string): Promise<void> {
+    await this.api.deleteCopy(code);
+    this.turnOff();
+    this.info = null;
+    await this.look();
+  }
+
+  // ---- older versions of the drawings of a market
+  async versions(
+    market: string,
+  ): Promise<{ id: string; at: number; device: string; kept?: Kept; rev?: number }[]> {
+    const data = await idbStore.load();
+    const main = data.get('main') as Main | undefined;
+    if (!main) return [];
+    const names = new Map(this.info?.devices?.map((d) => [d.id, d.name]));
+    const { items } = await this.api.versions(main.generation, market);
+    const kept = [...data]
+      .filter(([k]) => k.startsWith('k/'))
+      .map(([k, v]) => ({ id: k, ...(v as KeptEntry) }))
+      .filter((k) => k.kept.kind === 'drawing' && k.kept.market === market);
+    return [
+      ...items.map((i) => ({
+        id: `v${i.rev}`,
+        rev: i.rev,
+        at: i.at,
+        device: names.get(i.device) ?? 'Removed device',
+      })),
+      ...kept.map((k) => ({ id: k.id, at: k.at, device: '', kept: k.kept })),
+    ].sort((a, b) => b.at - a.at);
+  }
+  async version(market: string, rev: number): Promise<Drawing[]> {
+    const main = (await idbStore.load()).get('main') as Main;
+    const doc = readDrawings(
+      await decompress(await this.api.version(main.generation, market, rev)),
+    );
+    if (!doc) throw new Error('This version was made by a newer app. Please update Openwick.');
+    return doc.items;
+  }
+
+  // ---- running
+  /** Runs in `ms`, or earlier if something else is planned before. */
+  plan(ms: number): void {
+    if (this.stopped || !this.on) return;
+    const at = Date.now() + ms;
+    if (this.timer && this.due <= at) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.due = at;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.due = Infinity;
+      void this.run();
+    }, ms);
+  }
+
+  async run(setupNow = false): Promise<void> {
+    if (this.running) {
+      this.again = true;
+      return;
+    }
+    if (!this.on || this.stopped) return;
+    this.running = true;
+    let next = EVERY;
+    try {
+      const locks = (navigator as Navigator & { locks?: LockManager }).locks;
+      const work = () => this.round(setupNow);
+      // Another window of the app may sync already; this one tries again later.
+      if (locks)
+        await locks.request('openwick-sync', { ifAvailable: true }, (l) =>
+          l ? work() : undefined,
+        );
+      else await work();
+      this.failures = 0;
+    } catch (e) {
+      next = await this.trouble(e);
+    } finally {
+      this.running = false;
+      this.show({ working: false });
+    }
+    if (this.again) [this.again, next] = [false, Math.min(next, AFTER_EDIT)];
+    this.plan(next);
+  }
+
+  private async round(setupNow: boolean): Promise<void> {
+    this.show({ working: true });
+    if (!this.info || Date.now() - this.infoAt > INFO_AGE) {
+      this.info = await this.api.info();
+      this.infoAt = Date.now();
+    }
+    if (this.info.on && this.info.joined === false) throw new Refused(409, 'sync_join');
+    const data = await idbStore.load();
+    const main = data.get('main') as Main | undefined;
+    if (!main || main.user !== this.user?.id) {
+      // The sync state is gone (cleared by the system): start again, nothing here is lost.
+      await this.join(false, false);
+    } else if (main.kinds.join() !== this.info.kinds.join() && this.info.kinds.length)
+      await idbStore.save(new Map([['main', { ...main, kinds: this.info.kinds }]]));
+    const out = await new Engine(idbStore, this.api, this.host, notes).run({
+      send: this.info.level !== 'none',
+      setupNow,
+    });
+    const note =
+      this.info.level === 'none'
+        ? 'Your plan has ended. Changes stay on this device.'
+        : out.full
+          ? 'Your account is full. New changes stay on this device.'
+          : out.tooBig.length
+            ? `Too large to sync: ${out.tooBig.slice(0, 3).join(', ')}.`
+            : out.held
+              ? 'Some of your charts were made with a newer version. Please update Openwick.'
+              : null;
+    this.show({ note, last: Date.now() });
+    await this.present();
+  }
+
+  /** What to do about it, and when to try again. */
+  private async trouble(e: unknown): Promise<number> {
+    if (e instanceof Busy) return 1_500;
+    if (e instanceof Refused) {
+      if (e.code === 'sync_replaced') {
+        this.turnOff();
+        this.info = null;
+        await this.look();
+        this.show({ note: 'The cloud copy was deleted. Everything on this device is still here.' });
+        return EVERY;
+      }
+      if (e.code === 'sync_join') {
+        try {
+          // The same session was replaced: this app was copied to another phone. Both go on as separate devices.
+          const copied = this.flag?.sid === sessionOf(this.session.currentToken());
+          await this.join(false, false, copied);
+          this.info = null;
+          return 0;
+        } catch (x) {
+          if (x instanceof Refused && x.code === 'sync_replaced') return this.trouble(x);
+          this.fail(x);
+        }
+      }
+      if (e.code === 'plan_needed') {
+        this.info = null;
+        return this.failures++ ? EVERY : 0;
+      }
+      if (e.code === 'insufficient_scope') {
+        this.show({ state: 'allow' });
+        return EVERY;
+      }
+      if (e.code === 'sync_day_limit' || e.status === 404) {
+        this.fail(e);
+        return 60 * 60_000;
+      }
+    }
+    this.fail(e);
+    return Math.min(EVERY, 15_000 * 2 ** this.failures++);
+  }
+  private fail(e: unknown): void {
+    this.show({ state: 'on', note: message(e) });
+  }
+}
+
+function message(e: unknown): string {
+  if (e instanceof StorageFull) return 'There is no room left on this device.';
+  if (e instanceof Refused && e.status === 401) return 'Sign in to continue syncing.';
+  if (e instanceof Refused && e.status < 500 && e.message !== e.code) return e.message;
+  if (
+    e instanceof Refused ||
+    e instanceof TypeError ||
+    (e instanceof DOMException && e.name === 'TimeoutError')
+  )
+    return 'Openwick is not reachable. Your changes are saved on this device.';
+  return e instanceof Error && e.message
+    ? e.message
+    : 'Sync did not work. It tries again by itself.';
+}
+
+export const marketsWithDrawings = (): string[] =>
+  keysWith(DRAWINGS_PREFIX).map((k) => k.slice(DRAWINGS_PREFIX.length));
+
+const none = () => () => undefined;
+const hidden = () => HIDDEN;
+export function useSyncView(c: SyncController | null): SyncView {
+  return useSyncExternalStore(c?.subscribe ?? none, c?.get ?? hidden);
+}

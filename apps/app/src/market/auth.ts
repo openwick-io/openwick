@@ -81,6 +81,11 @@ export interface AuthSession {
   onChange(cb: (s: AuthState) => void): () => void;
   /** Resolves when the attempt ends; failures are reported through `current().error`, not thrown. */
   signIn(method: SignInMethod, opts?: SignInOptions): Promise<void>;
+  /**
+   * Signs in once more to get another permission (account sync). Whoever is signed in stays so if it fails or is cancelled.
+   * Throws the reason; false when cancelled or when the page is leaving for the sign-in.
+   */
+  allow(scope: string): Promise<boolean>;
   signOut(): Promise<void>;
   /** Abort a pending `signIn` (browser wait, device polling). */
   cancel(): void;
@@ -750,6 +755,36 @@ export abstract class BaseAuth implements AuthSession {
     }
   }
 
+  async allow(scope: string): Promise<boolean> {
+    if (this.#state.status !== 'signed-in') throw new MarketError('Sign in first.');
+    this.cancel();
+    const ctrl = new AbortController();
+    this.#abort = ctrl;
+    const normal = this.ctx.scope;
+    this.ctx.scope = `${normal} ${scope}`;
+    try {
+      const grant = await this.acquire(
+        { kind: 'provider' },
+        {
+          signal: ctrl.signal,
+          waiting: (waiting) => this.set({ waiting }),
+          device: () => undefined,
+          remember: this.#persisted,
+        },
+      );
+      if (ctrl.signal.aborted || grant.kind === 'navigating') return false;
+      await this.adopt(grant, this.#persisted);
+      return true;
+    } catch (e) {
+      if (isAbort(e) || ctrl.signal.aborted) return false;
+      throw new MarketError(errMsg(e, 'Sign-in failed.'));
+    } finally {
+      this.ctx.scope = normal;
+      if (this.#abort === ctrl) this.#abort = null;
+      this.set({ waiting: null });
+    }
+  }
+
   cancel(): void {
     this.#abort?.abort();
     this.#abort = null;
@@ -778,12 +813,36 @@ export abstract class BaseAuth implements AuthSession {
     }
     const t = grant.tokens;
     let user = t.user ?? null;
+    const before = this.#refreshToken ?? (await this.storedRefresh());
     this.applyTokens(t);
     if (!user) user = await fetchMe(this.ctx, t.access_token);
     this.#persisted = this.#persistRefresh || remember;
     // A keychain that cannot be written must not block signing in: the session just won't survive a restart.
     await this.persistRefresh().catch(() => undefined);
     this.set({ ...SIGNED_OUT, status: 'signed-in', user, via: grant.via });
+    // The session this one replaces would otherwise stay in the list of devices.
+    if (before && before !== this.#refreshToken) void this.revoke(before);
+  }
+
+  private async storedRefresh(): Promise<string | null> {
+    try {
+      const v = JSON.parse((await this.store.get(REFRESH_KEY)) ?? 'null') as {
+        siteUrl?: string;
+        refresh_token?: string;
+      } | null;
+      return v?.siteUrl === this.ctx.base && typeof v.refresh_token === 'string'
+        ? v.refresh_token
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  private async revoke(token: string): Promise<void> {
+    await postForm(this.ctx, '/oauth/revoke', {
+      client_id: CLIENT_ID,
+      token,
+      token_type_hint: 'refresh_token',
+    }).catch(() => undefined);
   }
 
   private applyTokens(t: TokenResponse): void {
@@ -1218,6 +1277,9 @@ export class MockAuth implements AuthSession {
       user: this.user,
       via: m.kind === 'token' ? 'token' : 'oauth',
     });
+  }
+  async allow(): Promise<boolean> {
+    return true;
   }
   async signOut() {
     this.#token = null;

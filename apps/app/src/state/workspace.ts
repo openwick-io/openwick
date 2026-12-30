@@ -418,7 +418,6 @@ export function applyUrlParams(ws: Workspace, search: string): Workspace {
   return out;
 }
 
-export function drawingsKey(symbol: string): string {
-  // Binance keeps the pre-sources key, so drawings made before data sources still load.
-  return `openwick.drawings.${legacyStorageSymbol(symbol)}`;
-}
+/** Binance keeps the pre-sources name, so drawings made before data sources still load. */
+export const drawingsName = (symbol: string): string => legacyStorageSymbol(symbol);
+export const drawingsKey = (symbol: string): string => `openwick.drawings.${drawingsName(symbol)}`;

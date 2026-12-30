@@ -1,0 +1,96 @@
+import { isDrawingType, type Drawing } from '@openwick/chart';
+import { sanitizePresets, type LayoutPreset } from '../state/workspace';
+import { packCharts, unpackCharts } from './codec';
+import { same } from './json';
+import type { DrawingsDoc, LayoutDoc } from './merge';
+
+/**
+ * Records as they travel. What comes in is untrusted. `null` means: made by a newer app, or not in order. Such a record is left
+ * alone. This device neither shows it nor writes over it, because it would lose what it does not understand.
+ */
+const VERSION = 1;
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isId = (v: unknown): v is string => typeof v === 'string' && !!v && v.length <= 64;
+
+const FIELDS: Record<string, (v: unknown) => boolean> = {
+  id: isId,
+  type: isDrawingType,
+  points: (v) =>
+    Array.isArray(v) && v.length > 0 && v.every((p) => isObj(p) && isNum(p.time) && isNum(p.price)),
+  color: (v) => typeof v === 'string' && v.length <= 64,
+  text: (v) => typeof v === 'string',
+  hidden: (v) => typeof v === 'boolean',
+  width: isNum,
+  dash: (v) => v === 'solid' || v === 'dashed' || v === 'dotted',
+  extendLeft: (v) => typeof v === 'boolean',
+  extendRight: (v) => typeof v === 'boolean',
+  levels: (v) => Array.isArray(v) && v.every(isNum),
+  levelColors: (v) => isObj(v) && Object.values(v).every((c) => typeof c === 'string'),
+  fillAlpha: isNum,
+  fontSize: isNum,
+  showLabels: (v) => typeof v === 'boolean',
+  locked: (v) => typeof v === 'boolean',
+};
+const isDrawing = (v: unknown): v is Drawing =>
+  isObj(v) &&
+  ['id', 'type', 'points', 'color'].every((k) => k in v) &&
+  Object.entries(v).every(([k, x]) => Object.hasOwn(FIELDS, k) && FIELDS[k]!(x));
+function times(v: unknown): Record<string, number> | null {
+  if (!isObj(v)) return null;
+  return Object.entries(v).every(([id, t]) => isId(id) && isNum(t) && t >= 0)
+    ? (v as Record<string, number>)
+    : null;
+}
+
+export const packDrawings = (d: DrawingsDoc): object => ({ v: VERSION, ...d });
+export function readDrawings(raw: unknown): DrawingsDoc | null {
+  if (!isObj(raw) || raw.v !== VERSION || !Array.isArray(raw.items)) return null;
+  const [t, removed] = [times(raw.t), times(raw.removed)];
+  if (!t || !removed || !raw.items.every(isDrawing)) return null;
+  if (new Set(raw.items.map((d) => d.id)).size !== raw.items.length) return null;
+  return { items: raw.items, t, removed };
+}
+
+/** What the app itself would make of it after a restart, so that both sides compare the same thing. */
+export const cleanPreset = (p: unknown): LayoutPreset | null =>
+  sanitizePresets([JSON.parse(JSON.stringify(p))])[0] ?? null;
+
+export const packLayout = (d: Extract<LayoutDoc, { layout: unknown }>): object => ({
+  v: VERSION,
+  t: d.t,
+  layout: packCharts(d.layout),
+});
+export function readLayout(raw: unknown, name: string): LayoutDoc | null {
+  if (!isObj(raw) || raw.v !== VERSION || !isNum(raw.t)) return null;
+  const plain = unpackCharts(raw.layout);
+  const layout = isObj(plain) ? cleanPreset(plain) : null;
+  return layout && layout.id === name && same(layout, plain) ? { layout, t: raw.t } : null;
+}
+
+/** The charts that are open on a device. */
+export type Setup = Pick<LayoutPreset, 'tree' | 'cells' | 'sync'>;
+export const packSetup = (s: Setup): object => ({ v: VERSION, setup: packCharts(s) });
+export function readSetup(raw: unknown): Setup | null {
+  const plain = isObj(raw) && raw.v === VERSION ? unpackCharts(raw.setup) : null;
+  const p = isObj(plain) ? cleanPreset({ ...plain, id: 'setup', name: 'setup' }) : null;
+  return p && { tree: p.tree, cells: p.cells, sync: p.sync };
+}
+
+/** The version that lost when two devices changed the same thing. */
+export type Kept =
+  { kind: 'drawing'; market: string; drawing: Drawing } | { kind: 'layout'; layout: LayoutPreset };
+export const packKept = (k: Kept): object => ({
+  v: VERSION,
+  ...(k.kind === 'layout' ? { kind: k.kind, layout: packCharts(k.layout) } : k),
+});
+export function readKept(raw: unknown): Kept | null {
+  if (!isObj(raw) || raw.v !== VERSION) return null;
+  if (raw.kind === 'drawing')
+    return typeof raw.market === 'string' && isDrawing(raw.drawing)
+      ? { kind: 'drawing', market: raw.market, drawing: raw.drawing }
+      : null;
+  const layout = raw.kind === 'layout' ? cleanPreset(unpackCharts(raw.layout)) : null;
+  return layout && { kind: 'layout', layout };
+}

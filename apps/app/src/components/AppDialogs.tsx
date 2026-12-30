@@ -8,6 +8,7 @@ import { savePlatformUrl, type createAuthSession } from '../market';
 import { LIBRARY_URL_KEY } from '../scripts/library-url';
 import type { MyScript } from '../scripts/types';
 import type { useAuth } from '../state/useAuth';
+import type { SyncUi } from '../state/useSync';
 import type { useMarketplace } from '../state/useMarketplace';
 import type { StudyConfig, Workspace } from '../state/workspace';
 import { addProjectToStore } from '../studio/store';
@@ -15,6 +16,7 @@ import { AlertDialog } from './AlertDialog';
 import { AuthDialog } from './AuthDialog';
 import { ScriptSettingsDialog, SettingsDialog, StudySettingsDialog, TextDialog } from './Dialogs';
 import type { AddScriptSpec } from './Library';
+import { SyncSection } from './SyncSection';
 import type { useToasts } from './Toasts';
 
 const LibraryDialog = lazy(() => import('./Library').then((m) => ({ default: m.LibraryDialog })));
@@ -57,6 +59,7 @@ interface Props {
   embedded: boolean;
   auth: ReturnType<typeof createAuthSession> | null;
   authState: ReturnType<typeof useAuth>;
+  sync: SyncUi;
   platformUrl: string;
   onPlatformUrl: (url: string) => void;
   onDisconnect: () => void;
@@ -89,6 +92,7 @@ export function AppDialogs({
   embedded,
   auth,
   authState,
+  sync,
   platformUrl,
   onPlatformUrl,
   onDisconnect,
@@ -196,6 +200,7 @@ export function AppDialogs({
           embedded={embedded}
           mock={mock}
           signedIn={authState.status === 'signed-in'}
+          sync={<SyncSection sync={sync} siteUrl={siteUrl} onDone={() => setDialog(null)} />}
           platformUrl={platformUrl}
           onPlatformUrl={(u) => {
             const n = savePlatformUrl(u);

@@ -1,5 +1,5 @@
 import { AgentSettings } from './AgentSettings';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   SOURCES,
   getIndicator,
@@ -270,6 +270,8 @@ export function SettingsDialog(p: {
   embedded: boolean;
   mock: boolean;
   signedIn: boolean;
+  /** Account sync (nothing while there is none). */
+  sync: ReactNode;
   platformUrl: string;
   /** Returns false when the URL is invalid. */
   onPlatformUrl(url: string): boolean;
@@ -347,6 +349,7 @@ export function SettingsDialog(p: {
                   <button type="button" className="btn danger" onClick={p.onDisconnect}>
                     Sign out
                   </button>
+                  {p.sync}
                 </>
               ) : (
                 <>

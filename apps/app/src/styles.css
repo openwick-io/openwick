@@ -1774,6 +1774,35 @@ table {
   display: flex;
   justify-content: flex-end;
 }
+.sync-section {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.sync-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 10px;
+}
+.sync-devices {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sync-devices li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  border-top: 1px solid var(--line);
+}
+.sync-devices small {
+  margin-left: 10px;
+  color: var(--muted);
+}
 .seg {
   display: inline-flex;
   padding: 2px;
