@@ -1,11 +1,11 @@
-use crate::{Env, MarketKey};
+use crate::{Env, Margin, MarketKey};
 use fs4::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,6 +45,8 @@ pub struct Entry {
 pub struct Journal {
     file: File,
     last: BTreeMap<String, Entry>,
+    /// Next to it: cross or isolated per market, for exchanges that want it with every order.
+    margins: PathBuf,
     /// For tests: how many more lines fit on the disk.
     #[cfg(test)]
     pub(crate) room: Option<usize>,
@@ -83,6 +85,7 @@ impl Journal {
         Ok(Self {
             file,
             last,
+            margins: path.with_extension("margin.json"),
             #[cfg(test)]
             room: None,
         })
@@ -109,6 +112,26 @@ impl Journal {
         }
         self.last.insert(e.id.clone(), e);
         Ok(())
+    }
+
+    /// What the user chose. Nothing when it cannot be read: then the user is asked again.
+    pub(crate) fn margins(&self) -> BTreeMap<String, Margin> {
+        std::fs::read(&self.margins)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn save_margins(&self, all: &BTreeMap<String, Margin>) {
+        let tmp = self.margins.with_extension("tmp");
+        // Not saved only means that the user is asked again after a restart. An old choice must not come back.
+        let saved = serde_json::to_vec(all)
+            .map_err(std::io::Error::from)
+            .and_then(|b| std::fs::write(&tmp, b))
+            .and_then(|()| std::fs::rename(&tmp, &self.margins));
+        if saved.is_err() {
+            let _ = std::fs::remove_file(&self.margins);
+        }
     }
 
     /// For the next one that opens it.

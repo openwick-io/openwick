@@ -689,3 +689,12 @@ fn bitget_counts_what_waiting_orders_hold_and_sets_both_sides_at_once() {
     assert_eq!(set(Margin::Isolated, false).len(), 2);
     assert_eq!(set(Margin::Cross, true).len(), 1);
 }
+
+#[test]
+fn a_key_without_a_list_of_rights_is_not_called_safe() {
+    let r = Bitget.read_rights(&json!({ "permType": "unknown", "permissions": [], "ips": "" }));
+    assert_eq!((r.trade, r.withdraw), (None, None));
+    let r =
+        Bitget.read_rights(&json!({ "permType": "read-and-write", "permissions": ["uta_trade"] }));
+    assert_eq!((r.trade, r.withdraw), (Some(true), Some(false)));
+}

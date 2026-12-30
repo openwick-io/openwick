@@ -50,6 +50,8 @@ open:
 - Bitget was tried with a demo account, spot and futures, in one-way and hedge mode: leverage, limit order, cancel, open,
   close, reverse, take profit and stop loss, grid, cancel all. Moving a limit order was not possible: the key was not allowed
   to. The other exchanges were not tried with an account.
+- Bitget has a leverage for cross and one for isolated in each market, and takes the mode from each order. The choice made in
+  Openwick is kept next to the journal. Without one, no order is sent.
 - If a stop loss is missing after a change, it is set again. When that fails too, the app says so.
 - An overloaded Binance Futures (-1008) is treated as "unclear", so the market is locked until the order was looked up.
 - There is no limit for a total of orders or for orders per minute, and a limit price far from the market is only a warning.

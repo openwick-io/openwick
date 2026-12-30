@@ -386,7 +386,7 @@ impl Connection {
                 tp,
                 sl,
             } => self.guard(&market, dir, tp, sl).await,
-            Step::Leverage(m, x, mode) => self.set(&m, x, mode).await,
+            Step::Leverage(m, x, mode) => self.set(&j, &m, x, mode).await,
             Step::Reverse {
                 market,
                 close,
@@ -403,6 +403,8 @@ impl Connection {
     async fn plan_place(&self, ask: &Ask) -> Result<(Show, Step), String> {
         let (m, last, acc) = self.around(&ask.market).await?;
         let o = prepare(self.info(), &m, ask, last, &acc)?;
+        // Only built, not sent: what the exchange cannot do is said before the question.
+        self.adapter.place(&o, &m, self.stamp())?;
         let open = o.action == Action::Open;
         if open {
             self.within_limit(worth(&o), &m)?;
@@ -465,6 +467,7 @@ impl Connection {
         let value: Decimal = orders.iter().map(|o| o.qty * price(o)).sum();
         let qty: Decimal = orders.iter().map(|o| o.qty).sum();
         let first = orders.first().ok_or("Enter a size.")?;
+        self.adapter.place(first, &m, self.stamp())?;
         let open = g.action == Action::Open;
         if open {
             self.within_limit(orders.iter().map(worth).sum(), &m)?;
@@ -1179,7 +1182,13 @@ impl Connection {
         Ok(())
     }
 
-    async fn set(&self, m: &Market, x: Decimal, margin: Margin) -> Result<Done, String> {
+    async fn set(
+        &self,
+        j: &Journal,
+        m: &Market,
+        x: Decimal,
+        margin: Margin,
+    ) -> Result<Done, String> {
         let acc = self.account(Some(m)).await?;
         let of = |s: &Snapshot| s.settings.iter().find(|s| s.symbol == m.symbol).cloned();
         let good =
@@ -1191,7 +1200,12 @@ impl Connection {
             .adapter
             .set_leverage(m, (x, margin), of(&acc).as_ref(), acc.hedge)?;
         let sent = self.all(calls).await;
-        Ok(self.confirm(m, sent, good).await)
+        let before = self.choose_margin(j, &m.symbol, Some(margin));
+        let done = self.confirm(m, sent, good).await;
+        if done != Done::ok() {
+            self.choose_margin(j, &m.symbol, before);
+        }
+        Ok(done)
     }
 
     async fn turn(

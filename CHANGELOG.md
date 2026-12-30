@@ -21,6 +21,8 @@ All notable changes to Openwick are documented here. The format follows
   orders hold is shown as "In orders".
 - Bitget: take profit and stop loss can be changed in one-way mode.
 - A stop loss that got lost during a change, for example because the connection broke, is set again.
+- Bitget: cross and isolated are never mixed up. Bitget keeps a leverage for each, and Openwick could use the wrong one.
+- Bitget: a key whose rights are not listed is no longer taken for one that cannot withdraw.
 - Bitunix contracts in USD and USDC are left out: they count in another unit, so orders would have had a wrong size.
 - Kraken Futures: an order that was filled while the answer got lost is found again.
 - Bybit: money that futures positions use no longer counts as free.

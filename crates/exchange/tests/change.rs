@@ -34,6 +34,8 @@ struct Books {
     fail: HashMap<&'static str, (usize, Fail)>,
     /// Fills just before a cancellation arrives.
     fill: Option<&'static str>,
+    /// Leverage and mode, when both modes were used before.
+    modes: Vec<(String, String)>,
     /// Other than 50,000.
     price: Option<&'static str>,
     /// The clock jumps when a position is closed.
@@ -114,10 +116,16 @@ fn bitget() -> Arc<Exchange> {
         Ok(match path.trim_start_matches("/api/v3/") {
             "market/instruments" => all[usize::from(!spot)].clone(),
             "market/tickers" => json!([{ "lastPrice": b.price.unwrap_or("50000") }]),
-            "account/settings" => json!({ "holdMode": "one_way_mode", "symbolConfigList": [{
-                "category": "USDT-FUTURES", "symbol": "BTCUSDT",
-                "marginMode": b.leverage.1, "leverage": b.leverage.0,
-            }]}),
+            "account/settings" => {
+                let one = |x: &(String, String)| {
+                    json!({ "category": "USDT-FUTURES", "symbol": "BTCUSDT",
+                    "marginMode": x.1, "leverage": x.0 })
+                };
+                // As seen at Bitget: one for cross and one for isolated, side by side.
+                let one_only = b.modes.is_empty().then_some(&b.leverage);
+                let all: Vec<_> = b.modes.iter().chain(one_only).map(one).collect();
+                json!({ "holdMode": "one_way_mode", "symbolConfigList": all })
+            }
             "account/assets" => json!({ "assets": [
                 { "coin": "USDT", "balance": "10000", "available": "9000" } ]}),
             "account/set-leverage" => {
@@ -125,6 +133,10 @@ fn bitget() -> Arc<Exchange> {
                     v["leverage"].as_str().unwrap().into(),
                     v["marginMode"].as_str().unwrap().into(),
                 );
+                let new = b.leverage.clone();
+                for x in b.modes.iter_mut().filter(|x| x.1 == new.1) {
+                    *x = new.clone();
+                }
                 json!("success")
             }
             "position/current-position" => {
@@ -1224,4 +1236,54 @@ async fn a_stop_loss_that_came_with_the_order_goes_when_the_new_one_is_there() {
             "place-strategy-order"
         ]
     );
+}
+
+#[tokio::test]
+async fn cross_and_isolated_are_never_mixed_up() {
+    let net = bitget();
+    net.books.lock().unwrap().modes = vec![
+        ("10".into(), "crossed".into()),
+        ("5".into(), "isolated".into()),
+    ];
+    let path = journal_path();
+    let mode =
+        |net: &Exchange| net.books.lock().unwrap().sent.last().unwrap().1["marginMode"].clone();
+    let order = || limit(Product::Linear, "49000", "0.1");
+    let set = |x: &str, margin| Command::Leverage {
+        symbol: "BTCUSDT".into(),
+        leverage: d(x),
+        margin,
+    };
+    let c = open(Box::new(Bitget), &net, &path, None);
+    // Both are there and nobody chose: not guessed.
+    assert_eq!(
+        c.plan(&order()).await.err().unwrap(),
+        "Choose cross or isolated for this market first."
+    );
+    for (x, margin, word) in [
+        ("5", Margin::Isolated, "isolated"),
+        ("10", Margin::Cross, "crossed"),
+        ("7", Margin::Isolated, "isolated"),
+    ] {
+        assert_eq!(note(act(&c, set(x, margin)).await.unwrap()), "ok");
+        assert_eq!(note(act(&c, order()).await.unwrap()), "ok");
+        assert_eq!(mode(&net), word);
+        let s = c.snapshot(None).await.unwrap().settings;
+        assert_eq!(
+            (s.len(), s[0].leverage, s[0].margin),
+            (1, Some(d(x)), Some(margin))
+        );
+    }
+    // A change that is refused does not change the choice.
+    net.books
+        .lock()
+        .unwrap()
+        .fail
+        .insert("set-leverage", (0, Fail::No));
+    assert_ne!(note(act(&c, set("20", Margin::Cross)).await.unwrap()), "ok");
+    drop(c);
+    // Remembered after a restart.
+    let c = open(Box::new(Bitget), &net, &path, None);
+    assert_eq!(note(act(&c, order()).await.unwrap()), "ok");
+    assert_eq!(mode(&net), "isolated");
 }

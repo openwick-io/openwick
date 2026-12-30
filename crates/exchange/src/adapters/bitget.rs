@@ -243,8 +243,10 @@ impl Adapter for Bitget {
     }
     fn read_rights(&self, v: &Value) -> Rights {
         let has = |p: &str| {
+            // Seen with a demo key that can trade: an empty list. That says nothing, least of all "cannot withdraw".
             v["permissions"]
                 .as_array()
+                .filter(|a| !a.is_empty() && v["permType"] != "unknown")
                 .map(|a| a.iter().any(|x| x == p))
         };
         Rights {
@@ -438,7 +440,7 @@ impl Adapter for Bitget {
             match o.margin {
                 Some(Margin::Isolated) => b["marginMode"] = "isolated".into(),
                 Some(Margin::Cross) => b["marginMode"] = "crossed".into(),
-                None => return Err("Set the margin mode of this market at Bitget first.".into()),
+                None => return Err("Choose cross or isolated for this market first.".into()),
             }
         }
         for (field, kind, p) in [

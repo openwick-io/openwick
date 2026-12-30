@@ -3,7 +3,7 @@ use openwick_trade::Side;
 use rust_decimal::Decimal;
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, RwLock,
@@ -72,6 +72,8 @@ pub struct Connection {
     pub(crate) journal: Mutex<Journal>,
     /// Our order id to its grid. A copy, readable while orders are being sent.
     grids: std::sync::Mutex<HashMap<String, String>>,
+    /// Cross or isolated per futures market, as the user chose it here.
+    margins: std::sync::Mutex<BTreeMap<String, Margin>>,
     /// Set by a cancellation: a grid that is being placed ends early.
     pub(crate) stop: AtomicBool,
 }
@@ -107,6 +109,7 @@ impl Connection {
                     .collect(),
             ),
             stop: AtomicBool::new(false),
+            margins: std::sync::Mutex::new(journal.margins()),
             journal: Mutex::new(journal),
         })
     }
@@ -226,12 +229,53 @@ impl Connection {
             }
             (p.take_profit, p.stop_loss) = (tp, sl);
         }
+        self.one_setting(&mut s);
         if let Ok(grids) = self.grids.lock() {
             for o in &mut s.orders {
                 o.grid = o.client_id.as_ref().and_then(|id| grids.get(id).cloned());
             }
         }
         Ok(s)
+    }
+
+    /// Bitget keeps one setting for cross and one for isolated, and takes the mode from each order. So the one that counts
+    /// is that of the open position, or the one chosen here. Without either there is none: it must not be guessed.
+    fn one_setting(&self, s: &mut Snapshot) {
+        let all = std::mem::take(&mut s.settings);
+        let chosen = self.margins.lock().map(|m| m.clone()).unwrap_or_default();
+        for x in &all {
+            if s.settings.iter().any(|y| y.symbol == x.symbol) {
+                continue;
+            }
+            let same: Vec<_> = all.iter().filter(|y| y.symbol == x.symbol).collect();
+            if same.len() < 2 {
+                s.settings.push(x.clone());
+                continue;
+            }
+            let held = s.positions.iter().find(|p| p.symbol == x.symbol);
+            let want = held
+                .and_then(|p| p.margin)
+                .or_else(|| chosen.get(&x.symbol).copied());
+            if let Some(y) = same.iter().find(|y| want.is_some() && y.margin == want) {
+                s.settings.push((*y).clone());
+            }
+        }
+    }
+
+    /// Returns what was chosen before.
+    pub(crate) fn choose_margin(
+        &self,
+        j: &Journal,
+        symbol: &str,
+        margin: Option<Margin>,
+    ) -> Option<Margin> {
+        let mut all = self.margins.lock().ok()?;
+        let old = match margin {
+            Some(m) => all.insert(symbol.into(), m),
+            None => all.remove(symbol),
+        };
+        j.save_margins(&all);
+        old
     }
 
     pub async fn price(&self, key: &MarketKey) -> Result<Decimal, String> {
