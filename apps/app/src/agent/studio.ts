@@ -31,9 +31,9 @@ function current(): StudioState {
 }
 
 function store(state: StudioState, changed: StudioProject): void {
-  saveStudio(state);
+  const fits = saveStudio(state, true);
   const saved = loadStudio().projects.find((p) => p.id === changed.id);
-  if (JSON.stringify(saved?.files) !== JSON.stringify(changed.files))
+  if (!fits || JSON.stringify(saved?.files) !== JSON.stringify(changed.files))
     fail('The project could not be saved: the storage of the app is full.');
   liveStudio()?.reload();
 }

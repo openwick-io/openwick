@@ -96,8 +96,9 @@ export function loadStudio(): StudioState {
   return sanitizeStudio(readJson<unknown>(STUDIO_KEY));
 }
 
-export function saveStudio(s: StudioState): void {
-  writeJson(STUDIO_KEY, s);
+/** `orNothing`: when it does not fit, what was stored stays and the answer is false. */
+export function saveStudio(s: StudioState, orNothing = false): boolean {
+  return writeJson(STUDIO_KEY, s, orNothing);
 }
 
 /**

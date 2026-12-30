@@ -140,7 +140,13 @@ mod store {
 
     fn save(app: &tauri::AppHandle, m: &BTreeMap<String, String>) -> Result<(), String> {
         let b = serde_json::to_vec(m).map_err(|e| format!("keychain error: {e}"))?;
-        std::fs::write(file(app)?, b).map_err(|e| format!("keychain error: {e}"))
+        // Written next to it first: Android may stop the app at any moment, and half a file would sign the user out.
+        // Both names are left out of backups (gen/android, res/xml).
+        let path = file(app)?;
+        let new = path.with_extension("json.new");
+        std::fs::write(&new, b)
+            .and_then(|()| std::fs::rename(&new, &path))
+            .map_err(|e| format!("keychain error: {e}"))
     }
 
     pub async fn keychain_get(

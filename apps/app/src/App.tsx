@@ -105,6 +105,7 @@ import {
   type StudyConfig,
   type Workspace,
 } from './state/workspace';
+import { useStorageNotice } from './state/useStorageNotice';
 import type { AddScriptSpec } from './components/Library';
 import type { ComputedStudy } from './studies/build';
 
@@ -142,7 +143,7 @@ export function App() {
   const exitConfirm = useAndroidExitConfirm();
   const [ws, setWs] = useState<Workspace>(init.ws);
   const update = useCallback((patch: Partial<Workspace>) => setWs((w) => applyPatch(w, patch)), []);
-  useEffect(() => writeJson(WORKSPACE_KEY, ws), [ws]);
+  useEffect(() => void writeJson(WORKSPACE_KEY, ws), [ws]);
 
   const [forceDemo, setForceDemo] = useState(init.demo);
   const [tool, setTool] = useState<DrawingTool>('crosshair');
@@ -155,6 +156,7 @@ export function App() {
   const [unseen, setUnseen] = useState(0);
   const [hiddenMarket, setHiddenMarket] = useState<Record<string, boolean>>({});
   const { toasts, push: toast, dismiss } = useToasts();
+  useStorageNotice(toast, dismiss);
   const [libSetting, setLibSetting] = useState<string>(
     () => readJson<string>(LIBRARY_URL_KEY) ?? '',
   );
