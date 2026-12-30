@@ -1,0 +1,2031 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Heikin-Ashi without volume, scaled by hand 1`] = `
+"{
+ "full": true,
+ "width": 900,
+ "height": 600,
+ "axisX": 836,
+ "timeAxis": {
+  "x": 0,
+  "y": 572,
+  "w": 900,
+  "h": 28
+ },
+ "xScale": {
+  "d0": 1767615000000,
+  "d1": 1767616200000,
+  "r0": 0,
+  "r1": 836
+ },
+ "timeTicks": [
+  {
+   "value": 1767615000000,
+   "label": "12:10",
+   "major": false
+  },
+  {
+   "value": 1767615300000,
+   "label": "12:15",
+   "major": false
+  },
+  {
+   "value": 1767615600000,
+   "label": "12:20",
+   "major": false
+  },
+  {
+   "value": 1767615900000,
+   "label": "12:25",
+   "major": false
+  },
+  {
+   "value": 1767616200000,
+   "label": "12:30",
+   "major": false
+  }
+ ],
+ "visible": {
+  "start": 10,
+  "end": 31
+ },
+ "interval": 60000,
+ "chartType": "heikin-ashi",
+ "volume": null,
+ "lastPriceLine": {
+  "y": 122.744567,
+  "color": "#ff5d6c"
+ },
+ "overlayLines": [],
+ "trades": [],
+ "crosshair": null,
+ "drawings": [],
+ "markers": [],
+ "precision": 2,
+ "theme": "#131418",
+ "lastBar": {
+  "time": 1767617940000,
+  "open": 109.139651,
+  "close": 107.96451,
+  "high": 109.394153,
+  "low": 106.534867,
+  "volume": 100
+ },
+ "panes": [
+  {
+   "id": "price",
+   "main": true,
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 836,
+    "h": 572
+   },
+   "yScale": {
+    "mode": "linear",
+    "t0": 86.80002,
+    "t1": 113.199996,
+    "pxBottom": 572,
+    "pxTop": 0,
+    "base": 109.949514
+   },
+   "ticks": [
+    {
+     "value": 88,
+     "label": "88"
+    },
+    {
+     "value": 90,
+     "label": "90"
+    },
+    {
+     "value": 92,
+     "label": "92"
+    },
+    {
+     "value": 94,
+     "label": "94"
+    },
+    {
+     "value": 96,
+     "label": "96"
+    },
+    {
+     "value": 98,
+     "label": "98"
+    },
+    {
+     "value": 100,
+     "label": "100"
+    },
+    {
+     "value": 102,
+     "label": "102"
+    },
+    {
+     "value": 104,
+     "label": "104"
+    },
+    {
+     "value": 106,
+     "label": "106"
+    },
+    {
+     "value": 108,
+     "label": "108"
+    },
+    {
+     "value": 110,
+     "label": "110"
+    },
+    {
+     "value": 112,
+     "label": "112"
+    }
+   ],
+   "studies": [],
+   "tags": [
+    {
+     "y": 122.744567,
+     "text": "107.53",
+     "bg": "#ff5d6c",
+     "fg": "#ffffff",
+     "sub": "00:40"
+    }
+   ],
+   "crosshairTag": null
+  }
+ ]
+}"
+`;
+
+exports[`drawings: selected, hidden, and one being drawn by finger > being drawn 1`] = `
+"{
+ "full": true,
+ "width": 900,
+ "height": 600,
+ "axisX": 836,
+ "timeAxis": {
+  "x": 0,
+  "y": 572,
+  "w": 900,
+  "h": 28
+ },
+ "xScale": {
+  "d0": 1767614400000,
+  "d1": 1767618480000,
+  "r0": 0,
+  "r1": 836
+ },
+ "timeTicks": [
+  {
+   "value": 1767614400000,
+   "label": "12:00",
+   "major": false
+  },
+  {
+   "value": 1767615000000,
+   "label": "12:10",
+   "major": false
+  },
+  {
+   "value": 1767615600000,
+   "label": "12:20",
+   "major": false
+  },
+  {
+   "value": 1767616200000,
+   "label": "12:30",
+   "major": false
+  },
+  {
+   "value": 1767616800000,
+   "label": "12:40",
+   "major": false
+  },
+  {
+   "value": 1767617400000,
+   "label": "12:50",
+   "major": false
+  },
+  {
+   "value": 1767618000000,
+   "label": "13:00",
+   "major": false
+  }
+ ],
+ "visible": {
+  "start": 0,
+  "end": 60
+ },
+ "interval": 60000,
+ "chartType": "candles",
+ "volume": {
+  "mode": "linear",
+  "t0": 0,
+  "t1": 130,
+  "pxBottom": 572,
+  "pxTop": 469.04,
+  "base": 1
+ },
+ "lastPriceLine": {
+  "y": 116.899588,
+  "color": "#ff5d6c"
+ },
+ "overlayLines": [],
+ "trades": [],
+ "crosshair": {
+  "x": 202.852941,
+  "y": 200,
+  "timeLabel": "2026-01-05 12:16",
+  "lines": true
+ },
+ "drawings": [
+  {
+   "drawing": {
+    "id": "one",
+    "type": "trend",
+    "color": "#5d9cff",
+    "points": [
+     {
+      "time": 1767615000000,
+      "price": 95
+     },
+     {
+      "time": 1767616800000,
+      "price": 105
+     }
+    ]
+   },
+   "pts": [
+    {
+     "x": 122.941176,
+     "y": 375.555814
+    },
+    {
+     "x": 491.764706,
+     "y": 169.20642
+    }
+   ],
+   "shapes": [
+    {
+     "k": "line",
+     "a": {
+      "x": 122.941176,
+      "y": 375.555814
+     },
+     "b": {
+      "x": 491.764706,
+      "y": 169.20642
+     }
+    }
+   ],
+   "axis": [],
+   "selected": false,
+   "hovered": false,
+   "touch": true
+  },
+  {
+   "drawing": {
+    "id": "new",
+    "type": "rect",
+    "points": [
+     {
+      "time": 1767615376076.555,
+      "price": 103.507697
+     },
+     {
+      "time": 1767615376076.555,
+      "price": 103.507697
+     }
+    ],
+    "color": "#5d9cff"
+   },
+   "pts": [
+    {
+     "x": 200,
+     "y": 200
+    },
+    {
+     "x": 200,
+     "y": 200
+    }
+   ],
+   "shapes": [
+    {
+     "k": "poly",
+     "pts": [
+      {
+       "x": 200,
+       "y": 200
+      },
+      {
+       "x": 200,
+       "y": 200
+      },
+      {
+       "x": 200,
+       "y": 200
+      },
+      {
+       "x": 200,
+       "y": 200
+      }
+     ],
+     "closed": true,
+     "fill": 0.14
+    }
+   ],
+   "axis": [],
+   "selected": true,
+   "hovered": false,
+   "touch": true,
+   "activeHandle": 1
+  }
+ ],
+ "markers": [],
+ "precision": 2,
+ "theme": "#131418",
+ "lastBar": {
+  "time": 1767617940000,
+  "open": 108.394153,
+  "close": 107.534867,
+  "high": 109.394153,
+  "low": 106.534867,
+  "volume": 100
+ },
+ "panes": [
+  {
+   "id": "price",
+   "main": true,
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 836,
+    "h": 572
+   },
+   "yScale": {
+    "mode": "linear",
+    "t0": 85.480021,
+    "t1": 113.199996,
+    "pxBottom": 572,
+    "pxTop": 0,
+    "base": 101.423717
+   },
+   "ticks": [
+    {
+     "value": 86,
+     "label": "86"
+    },
+    {
+     "value": 88,
+     "label": "88"
+    },
+    {
+     "value": 90,
+     "label": "90"
+    },
+    {
+     "value": 92,
+     "label": "92"
+    },
+    {
+     "value": 94,
+     "label": "94"
+    },
+    {
+     "value": 96,
+     "label": "96"
+    },
+    {
+     "value": 98,
+     "label": "98"
+    },
+    {
+     "value": 100,
+     "label": "100"
+    },
+    {
+     "value": 102,
+     "label": "102"
+    },
+    {
+     "value": 104,
+     "label": "104"
+    },
+    {
+     "value": 106,
+     "label": "106"
+    },
+    {
+     "value": 108,
+     "label": "108"
+    },
+    {
+     "value": 110,
+     "label": "110"
+    },
+    {
+     "value": 112,
+     "label": "112"
+    }
+   ],
+   "studies": [],
+   "tags": [
+    {
+     "y": 116.899588,
+     "text": "107.53",
+     "bg": "#ff5d6c",
+     "fg": "#ffffff",
+     "sub": "00:40"
+    }
+   ],
+   "crosshairTag": {
+    "y": 200,
+    "text": "103.51",
+    "bg": "#2a2d35",
+    "fg": "#f1efea"
+   }
+  }
+ ]
+}"
+`;
+
+exports[`drawings: selected, hidden, and one being drawn by finger > selected 1`] = `
+"{
+ "full": true,
+ "width": 900,
+ "height": 600,
+ "axisX": 836,
+ "timeAxis": {
+  "x": 0,
+  "y": 572,
+  "w": 900,
+  "h": 28
+ },
+ "xScale": {
+  "d0": 1767614400000,
+  "d1": 1767618480000,
+  "r0": 0,
+  "r1": 836
+ },
+ "timeTicks": [
+  {
+   "value": 1767614400000,
+   "label": "12:00",
+   "major": false
+  },
+  {
+   "value": 1767615000000,
+   "label": "12:10",
+   "major": false
+  },
+  {
+   "value": 1767615600000,
+   "label": "12:20",
+   "major": false
+  },
+  {
+   "value": 1767616200000,
+   "label": "12:30",
+   "major": false
+  },
+  {
+   "value": 1767616800000,
+   "label": "12:40",
+   "major": false
+  },
+  {
+   "value": 1767617400000,
+   "label": "12:50",
+   "major": false
+  },
+  {
+   "value": 1767618000000,
+   "label": "13:00",
+   "major": false
+  }
+ ],
+ "visible": {
+  "start": 0,
+  "end": 60
+ },
+ "interval": 60000,
+ "chartType": "candles",
+ "volume": {
+  "mode": "linear",
+  "t0": 0,
+  "t1": 130,
+  "pxBottom": 572,
+  "pxTop": 469.04,
+  "base": 1
+ },
+ "lastPriceLine": {
+  "y": 116.899588,
+  "color": "#ff5d6c"
+ },
+ "overlayLines": [],
+ "trades": [],
+ "crosshair": null,
+ "drawings": [
+  {
+   "drawing": {
+    "id": "one",
+    "type": "trend",
+    "color": "#5d9cff",
+    "points": [
+     {
+      "time": 1767615000000,
+      "price": 95
+     },
+     {
+      "time": 1767616800000,
+      "price": 105
+     }
+    ]
+   },
+   "pts": [
+    {
+     "x": 122.941176,
+     "y": 375.555814
+    },
+    {
+     "x": 491.764706,
+     "y": 169.20642
+    }
+   ],
+   "shapes": [
+    {
+     "k": "line",
+     "a": {
+      "x": 122.941176,
+      "y": 375.555814
+     },
+     "b": {
+      "x": 491.764706,
+      "y": 169.20642
+     }
+    }
+   ],
+   "axis": [],
+   "selected": true,
+   "hovered": false
+  }
+ ],
+ "markers": [],
+ "precision": 2,
+ "theme": "#131418",
+ "lastBar": {
+  "time": 1767617940000,
+  "open": 108.394153,
+  "close": 107.534867,
+  "high": 109.394153,
+  "low": 106.534867,
+  "volume": 100
+ },
+ "panes": [
+  {
+   "id": "price",
+   "main": true,
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 836,
+    "h": 572
+   },
+   "yScale": {
+    "mode": "linear",
+    "t0": 85.480021,
+    "t1": 113.199996,
+    "pxBottom": 572,
+    "pxTop": 0,
+    "base": 101.423717
+   },
+   "ticks": [
+    {
+     "value": 86,
+     "label": "86"
+    },
+    {
+     "value": 88,
+     "label": "88"
+    },
+    {
+     "value": 90,
+     "label": "90"
+    },
+    {
+     "value": 92,
+     "label": "92"
+    },
+    {
+     "value": 94,
+     "label": "94"
+    },
+    {
+     "value": 96,
+     "label": "96"
+    },
+    {
+     "value": 98,
+     "label": "98"
+    },
+    {
+     "value": 100,
+     "label": "100"
+    },
+    {
+     "value": 102,
+     "label": "102"
+    },
+    {
+     "value": 104,
+     "label": "104"
+    },
+    {
+     "value": 106,
+     "label": "106"
+    },
+    {
+     "value": 108,
+     "label": "108"
+    },
+    {
+     "value": 110,
+     "label": "110"
+    },
+    {
+     "value": 112,
+     "label": "112"
+    }
+   ],
+   "studies": [],
+   "tags": [
+    {
+     "y": 116.899588,
+     "text": "107.53",
+     "bg": "#ff5d6c",
+     "fg": "#ffffff",
+     "sub": "00:40"
+    }
+   ],
+   "crosshairTag": null
+  }
+ ]
+}"
+`;
+
+exports[`markers, price lines and trades 1`] = `
+"{
+ "full": true,
+ "width": 900,
+ "height": 600,
+ "axisX": 820,
+ "timeAxis": {
+  "x": 0,
+  "y": 572,
+  "w": 900,
+  "h": 28
+ },
+ "xScale": {
+  "d0": 1767614400000,
+  "d1": 1767618480000,
+  "r0": 0,
+  "r1": 820
+ },
+ "timeTicks": [
+  {
+   "value": 1767614400000,
+   "label": "12:00",
+   "major": false
+  },
+  {
+   "value": 1767615000000,
+   "label": "12:10",
+   "major": false
+  },
+  {
+   "value": 1767615600000,
+   "label": "12:20",
+   "major": false
+  },
+  {
+   "value": 1767616200000,
+   "label": "12:30",
+   "major": false
+  },
+  {
+   "value": 1767616800000,
+   "label": "12:40",
+   "major": false
+  },
+  {
+   "value": 1767617400000,
+   "label": "12:50",
+   "major": false
+  },
+  {
+   "value": 1767618000000,
+   "label": "13:00",
+   "major": false
+  }
+ ],
+ "visible": {
+  "start": 0,
+  "end": 60
+ },
+ "interval": 60000,
+ "chartType": "candles",
+ "volume": {
+  "mode": "linear",
+  "t0": 0,
+  "t1": 130,
+  "pxBottom": 572,
+  "pxTop": 469.04,
+  "base": 1
+ },
+ "lastPriceLine": {
+  "y": 116.899588,
+  "color": "#ff5d6c"
+ },
+ "overlayLines": [
+  {
+   "y": 189.84136,
+   "color": "#fa0"
+  }
+ ],
+ "trades": [
+  {
+   "line": {
+    "id": "t",
+    "price": 102,
+    "color": "#0a0",
+    "chips": [
+     {
+      "text": "Long 1"
+     },
+     {
+      "text": "×",
+      "action": "x"
+     }
+    ]
+   },
+   "y": 231.111239,
+   "active": false,
+   "label": {
+    "x": 739,
+    "y": 221.111239,
+    "w": 73,
+    "h": 20,
+    "chips": [
+     {
+      "x": 739,
+      "w": 53,
+      "chip": {
+       "text": "Long 1"
+      }
+     },
+     {
+      "x": 792,
+      "w": 20,
+      "chip": {
+       "text": "×",
+       "action": "x"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "line": {
+    "id": "q",
+    "price": 98,
+    "color": "#a00",
+    "quiet": true,
+    "chips": [
+     {
+      "text": "Sell 1"
+     }
+    ]
+   },
+   "y": 313.650996,
+   "active": false,
+   "label": {
+    "x": 759,
+    "y": 303.650996,
+    "w": 53,
+    "h": 20,
+    "chips": [
+     {
+      "x": 759,
+      "w": 53,
+      "chip": {
+       "text": "Sell 1"
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "crosshair": null,
+ "drawings": [],
+ "markers": [
+  {
+   "marker": {
+    "id": "a",
+    "time": 1767615600000,
+    "side": "buy",
+    "price": 101,
+    "stop": 95,
+    "target": 110
+   },
+   "x": 247.205882,
+   "y": 275.896029,
+   "hovered": false,
+   "entryY": 251.746178,
+   "stopY": 375.555814,
+   "targetY": 66.031724
+  },
+  {
+   "marker": {
+    "id": "b",
+    "time": 1767615600000,
+    "side": "buy",
+    "price": 101.5
+   },
+   "x": 247.205882,
+   "y": 291.896029,
+   "hovered": false,
+   "entryY": 241.428708,
+   "stopY": null,
+   "targetY": null
+  },
+  {
+   "marker": {
+    "id": "c",
+    "time": 1767616200000,
+    "side": "sell",
+    "price": 96
+   },
+   "x": 367.794118,
+   "y": 427.595718,
+   "hovered": false,
+   "entryY": 354.920875,
+   "stopY": null,
+   "targetY": null
+  },
+  {
+   "marker": {
+    "id": "d",
+    "time": 1767616200000,
+    "side": "close",
+    "price": 97
+   },
+   "x": 367.794118,
+   "y": 334.285935,
+   "hovered": false,
+   "entryY": 334.285935,
+   "stopY": null,
+   "targetY": null
+  }
+ ],
+ "precision": 2,
+ "theme": "#131418",
+ "lastBar": {
+  "time": 1767617940000,
+  "open": 108.394153,
+  "close": 107.534867,
+  "high": 109.394153,
+  "low": 106.534867,
+  "volume": 100
+ },
+ "panes": [
+  {
+   "id": "price",
+   "main": true,
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 820,
+    "h": 572
+   },
+   "yScale": {
+    "mode": "linear",
+    "t0": 85.480021,
+    "t1": 113.199996,
+    "pxBottom": 572,
+    "pxTop": 0,
+    "base": 101.423717
+   },
+   "ticks": [
+    {
+     "value": 86,
+     "label": "86"
+    },
+    {
+     "value": 88,
+     "label": "88"
+    },
+    {
+     "value": 90,
+     "label": "90"
+    },
+    {
+     "value": 92,
+     "label": "92"
+    },
+    {
+     "value": 94,
+     "label": "94"
+    },
+    {
+     "value": 96,
+     "label": "96"
+    },
+    {
+     "value": 98,
+     "label": "98"
+    },
+    {
+     "value": 100,
+     "label": "100"
+    },
+    {
+     "value": 102,
+     "label": "102"
+    },
+    {
+     "value": 104,
+     "label": "104"
+    },
+    {
+     "value": 106,
+     "label": "106"
+    },
+    {
+     "value": 108,
+     "label": "108"
+    },
+    {
+     "value": 110,
+     "label": "110"
+    },
+    {
+     "value": 112,
+     "label": "112"
+    }
+   ],
+   "studies": [],
+   "tags": [
+    {
+     "y": 116.899588,
+     "text": "107.53",
+     "bg": "#ff5d6c",
+     "fg": "#ffffff",
+     "sub": "00:40"
+    },
+    {
+     "y": 231.111239,
+     "text": "102.00",
+     "bg": "#0a0",
+     "fg": "#ffffff",
+     "hideOffscreen": true
+    },
+    {
+     "y": 189.84136,
+     "text": "104.00",
+     "bg": "#fa0",
+     "fg": "#1a1205",
+     "icon": "bell",
+     "hideOffscreen": true
+    },
+    {
+     "y": -7981.594635,
+     "text": "500.00",
+     "bg": "#fa0",
+     "fg": "#ffffff",
+     "hideOffscreen": true
+    }
+   ],
+   "crosshairTag": null
+  }
+ ]
+}"
+`;
+
+exports[`no candles 1`] = `
+"{
+ "full": true,
+ "width": 900,
+ "height": 600,
+ "axisX": 844,
+ "timeAxis": {
+  "x": 0,
+  "y": 572,
+  "w": 900,
+  "h": 28
+ },
+ "xScale": {
+  "d0": 0,
+  "d1": 9000000,
+  "r0": 0,
+  "r1": 844
+ },
+ "timeTicks": [
+  {
+   "value": 0,
+   "label": "Jan",
+   "major": true
+  },
+  {
+   "value": 1800000,
+   "label": "00:30",
+   "major": false
+  },
+  {
+   "value": 3600000,
+   "label": "01:00",
+   "major": false
+  },
+  {
+   "value": 5400000,
+   "label": "01:30",
+   "major": false
+  },
+  {
+   "value": 7200000,
+   "label": "02:00",
+   "major": false
+  },
+  {
+   "value": 9000000,
+   "label": "02:30",
+   "major": false
+  }
+ ],
+ "visible": {
+  "start": 0,
+  "end": 0
+ },
+ "interval": 60000,
+ "chartType": "candles",
+ "volume": {
+  "mode": "linear",
+  "t0": 0,
+  "t1": 1,
+  "pxBottom": 572,
+  "pxTop": 469.04,
+  "base": 1
+ },
+ "lastPriceLine": null,
+ "overlayLines": [],
+ "trades": [],
+ "crosshair": null,
+ "drawings": [],
+ "markers": [],
+ "precision": 2,
+ "theme": "#131418",
+ "panes": [
+  {
+   "id": "price",
+   "main": true,
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 844,
+    "h": 572
+   },
+   "yScale": {
+    "mode": "linear",
+    "t0": -0.16,
+    "t1": 1.1,
+    "pxBottom": 572,
+    "pxTop": 0,
+    "base": 1
+   },
+   "ticks": [
+    {
+     "value": -0.1,
+     "label": "-0.1"
+    },
+    {
+     "value": 0,
+     "label": "0.0"
+    },
+    {
+     "value": 0.1,
+     "label": "0.1"
+    },
+    {
+     "value": 0.2,
+     "label": "0.2"
+    },
+    {
+     "value": 0.3,
+     "label": "0.3"
+    },
+    {
+     "value": 0.4,
+     "label": "0.4"
+    },
+    {
+     "value": 0.5,
+     "label": "0.5"
+    },
+    {
+     "value": 0.6,
+     "label": "0.6"
+    },
+    {
+     "value": 0.7,
+     "label": "0.7"
+    },
+    {
+     "value": 0.8,
+     "label": "0.8"
+    },
+    {
+     "value": 0.9,
+     "label": "0.9"
+    },
+    {
+     "value": 1,
+     "label": "1.0"
+    },
+    {
+     "value": 1.1,
+     "label": "1.1"
+    }
+   ],
+   "studies": [],
+   "tags": [],
+   "crosshairTag": null
+  }
+ ]
+}"
+`;
+
+exports[`plain chart, linear 1`] = `
+"{
+ "full": true,
+ "width": 900,
+ "height": 600,
+ "axisX": 836,
+ "timeAxis": {
+  "x": 0,
+  "y": 572,
+  "w": 900,
+  "h": 28
+ },
+ "xScale": {
+  "d0": 1767614400000,
+  "d1": 1767618480000,
+  "r0": 0,
+  "r1": 836
+ },
+ "timeTicks": [
+  {
+   "value": 1767614400000,
+   "label": "12:00",
+   "major": false
+  },
+  {
+   "value": 1767615000000,
+   "label": "12:10",
+   "major": false
+  },
+  {
+   "value": 1767615600000,
+   "label": "12:20",
+   "major": false
+  },
+  {
+   "value": 1767616200000,
+   "label": "12:30",
+   "major": false
+  },
+  {
+   "value": 1767616800000,
+   "label": "12:40",
+   "major": false
+  },
+  {
+   "value": 1767617400000,
+   "label": "12:50",
+   "major": false
+  },
+  {
+   "value": 1767618000000,
+   "label": "13:00",
+   "major": false
+  }
+ ],
+ "visible": {
+  "start": 0,
+  "end": 60
+ },
+ "interval": 60000,
+ "chartType": "candles",
+ "volume": {
+  "mode": "linear",
+  "t0": 0,
+  "t1": 130,
+  "pxBottom": 572,
+  "pxTop": 469.04,
+  "base": 1
+ },
+ "lastPriceLine": {
+  "y": 116.899588,
+  "color": "#ff5d6c"
+ },
+ "overlayLines": [],
+ "trades": [],
+ "crosshair": null,
+ "drawings": [],
+ "markers": [],
+ "precision": 2,
+ "theme": "#131418",
+ "lastBar": {
+  "time": 1767617940000,
+  "open": 108.394153,
+  "close": 107.534867,
+  "high": 109.394153,
+  "low": 106.534867,
+  "volume": 100
+ },
+ "panes": [
+  {
+   "id": "price",
+   "main": true,
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 836,
+    "h": 572
+   },
+   "yScale": {
+    "mode": "linear",
+    "t0": 85.480021,
+    "t1": 113.199996,
+    "pxBottom": 572,
+    "pxTop": 0,
+    "base": 101.423717
+   },
+   "ticks": [
+    {
+     "value": 86,
+     "label": "86"
+    },
+    {
+     "value": 88,
+     "label": "88"
+    },
+    {
+     "value": 90,
+     "label": "90"
+    },
+    {
+     "value": 92,
+     "label": "92"
+    },
+    {
+     "value": 94,
+     "label": "94"
+    },
+    {
+     "value": 96,
+     "label": "96"
+    },
+    {
+     "value": 98,
+     "label": "98"
+    },
+    {
+     "value": 100,
+     "label": "100"
+    },
+    {
+     "value": 102,
+     "label": "102"
+    },
+    {
+     "value": 104,
+     "label": "104"
+    },
+    {
+     "value": 106,
+     "label": "106"
+    },
+    {
+     "value": 108,
+     "label": "108"
+    },
+    {
+     "value": 110,
+     "label": "110"
+    },
+    {
+     "value": 112,
+     "label": "112"
+    }
+   ],
+   "studies": [],
+   "tags": [
+    {
+     "y": 116.899588,
+     "text": "107.53",
+     "bg": "#ff5d6c",
+     "fg": "#ffffff",
+     "sub": "00:40"
+    }
+   ],
+   "crosshairTag": null
+  }
+ ]
+}"
+`;
+
+exports[`plain chart, log 1`] = `
+"{
+ "full": true,
+ "width": 900,
+ "height": 600,
+ "axisX": 836,
+ "timeAxis": {
+  "x": 0,
+  "y": 572,
+  "w": 900,
+  "h": 28
+ },
+ "xScale": {
+  "d0": 1767614400000,
+  "d1": 1767618480000,
+  "r0": 0,
+  "r1": 836
+ },
+ "timeTicks": [
+  {
+   "value": 1767614400000,
+   "label": "12:00",
+   "major": false
+  },
+  {
+   "value": 1767615000000,
+   "label": "12:10",
+   "major": false
+  },
+  {
+   "value": 1767615600000,
+   "label": "12:20",
+   "major": false
+  },
+  {
+   "value": 1767616200000,
+   "label": "12:30",
+   "major": false
+  },
+  {
+   "value": 1767616800000,
+   "label": "12:40",
+   "major": false
+  },
+  {
+   "value": 1767617400000,
+   "label": "12:50",
+   "major": false
+  },
+  {
+   "value": 1767618000000,
+   "label": "13:00",
+   "major": false
+  }
+ ],
+ "visible": {
+  "start": 0,
+  "end": 60
+ },
+ "interval": 60000,
+ "chartType": "candles",
+ "volume": {
+  "mode": "linear",
+  "t0": 0,
+  "t1": 130,
+  "pxBottom": 572,
+  "pxTop": 469.04,
+  "base": 1
+ },
+ "lastPriceLine": {
+  "y": 110.575813,
+  "color": "#ff5d6c"
+ },
+ "overlayLines": [],
+ "trades": [],
+ "crosshair": null,
+ "drawings": [],
+ "markers": [],
+ "precision": 2,
+ "theme": "#131418",
+ "lastBar": {
+  "time": 1767617940000,
+  "open": 108.394153,
+  "close": 107.534867,
+  "high": 109.394153,
+  "low": 106.534867,
+  "volume": 100
+ },
+ "panes": [
+  {
+   "id": "price",
+   "main": true,
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 836,
+    "h": 572
+   },
+   "yScale": {
+    "mode": "log",
+    "t0": 4.453294,
+    "t1": 4.73162,
+    "pxBottom": 572,
+    "pxTop": 0,
+    "base": 101.423717
+   },
+   "ticks": [
+    {
+     "value": 86,
+     "label": "86"
+    },
+    {
+     "value": 88,
+     "label": "88"
+    },
+    {
+     "value": 90,
+     "label": "90"
+    },
+    {
+     "value": 92,
+     "label": "92"
+    },
+    {
+     "value": 94,
+     "label": "94"
+    },
+    {
+     "value": 96,
+     "label": "96"
+    },
+    {
+     "value": 98,
+     "label": "98"
+    },
+    {
+     "value": 100,
+     "label": "100"
+    },
+    {
+     "value": 102,
+     "label": "102"
+    },
+    {
+     "value": 104,
+     "label": "104"
+    },
+    {
+     "value": 106,
+     "label": "106"
+    },
+    {
+     "value": 108,
+     "label": "108"
+    },
+    {
+     "value": 110,
+     "label": "110"
+    },
+    {
+     "value": 112,
+     "label": "112"
+    }
+   ],
+   "studies": [],
+   "tags": [
+    {
+     "y": 110.575813,
+     "text": "107.53",
+     "bg": "#ff5d6c",
+     "fg": "#ffffff",
+     "sub": "00:40"
+    }
+   ],
+   "crosshairTag": null
+  }
+ ]
+}"
+`;
+
+exports[`plain chart, percent 1`] = `
+"{
+ "full": true,
+ "width": 900,
+ "height": 600,
+ "axisX": 836,
+ "timeAxis": {
+  "x": 0,
+  "y": 572,
+  "w": 900,
+  "h": 28
+ },
+ "xScale": {
+  "d0": 1767614400000,
+  "d1": 1767618480000,
+  "r0": 0,
+  "r1": 836
+ },
+ "timeTicks": [
+  {
+   "value": 1767614400000,
+   "label": "12:00",
+   "major": false
+  },
+  {
+   "value": 1767615000000,
+   "label": "12:10",
+   "major": false
+  },
+  {
+   "value": 1767615600000,
+   "label": "12:20",
+   "major": false
+  },
+  {
+   "value": 1767616200000,
+   "label": "12:30",
+   "major": false
+  },
+  {
+   "value": 1767616800000,
+   "label": "12:40",
+   "major": false
+  },
+  {
+   "value": 1767617400000,
+   "label": "12:50",
+   "major": false
+  },
+  {
+   "value": 1767618000000,
+   "label": "13:00",
+   "major": false
+  }
+ ],
+ "visible": {
+  "start": 0,
+  "end": 60
+ },
+ "interval": 60000,
+ "chartType": "candles",
+ "volume": {
+  "mode": "linear",
+  "t0": 0,
+  "t1": 130,
+  "pxBottom": 572,
+  "pxTop": 469.04,
+  "base": 1
+ },
+ "lastPriceLine": {
+  "y": 116.899588,
+  "color": "#ff5d6c"
+ },
+ "overlayLines": [],
+ "trades": [],
+ "crosshair": null,
+ "drawings": [],
+ "markers": [],
+ "precision": 2,
+ "theme": "#131418",
+ "lastBar": {
+  "time": 1767617940000,
+  "open": 108.394153,
+  "close": 107.534867,
+  "high": 109.394153,
+  "low": 106.534867,
+  "volume": 100
+ },
+ "panes": [
+  {
+   "id": "price",
+   "main": true,
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 836,
+    "h": 572
+   },
+   "yScale": {
+    "mode": "percent",
+    "t0": -15.719889,
+    "t1": 11.610971,
+    "pxBottom": 572,
+    "pxTop": 0,
+    "base": 101.423717
+   },
+   "ticks": [
+    {
+     "value": 87.224397,
+     "label": "-14%"
+    },
+    {
+     "value": 89.252871,
+     "label": "-12%"
+    },
+    {
+     "value": 91.281346,
+     "label": "-10%"
+    },
+    {
+     "value": 93.30982,
+     "label": "-8%"
+    },
+    {
+     "value": 95.338294,
+     "label": "-6%"
+    },
+    {
+     "value": 97.366769,
+     "label": "-4%"
+    },
+    {
+     "value": 99.395243,
+     "label": "-2%"
+    },
+    {
+     "value": 101.423717,
+     "label": "0%"
+    },
+    {
+     "value": 103.452192,
+     "label": "+2%"
+    },
+    {
+     "value": 105.480666,
+     "label": "+4%"
+    },
+    {
+     "value": 107.50914,
+     "label": "+6%"
+    },
+    {
+     "value": 109.537615,
+     "label": "+8%"
+    },
+    {
+     "value": 111.566089,
+     "label": "+10%"
+    }
+   ],
+   "studies": [],
+   "tags": [
+    {
+     "y": 116.899588,
+     "text": "+6.03%",
+     "bg": "#ff5d6c",
+     "fg": "#ffffff",
+     "sub": "00:40"
+    }
+   ],
+   "crosshairTag": null
+  }
+ ]
+}"
+`;
+
+exports[`studies on the price and in their own panes 1`] = `
+"{
+ "full": true,
+ "width": 900,
+ "height": 600,
+ "axisX": 836,
+ "timeAxis": {
+  "x": 0,
+  "y": 572,
+  "w": 900,
+  "h": 28
+ },
+ "xScale": {
+  "d0": 1767614400000,
+  "d1": 1767618480000,
+  "r0": 0,
+  "r1": 836
+ },
+ "timeTicks": [
+  {
+   "value": 1767614400000,
+   "label": "12:00",
+   "major": false
+  },
+  {
+   "value": 1767615000000,
+   "label": "12:10",
+   "major": false
+  },
+  {
+   "value": 1767615600000,
+   "label": "12:20",
+   "major": false
+  },
+  {
+   "value": 1767616200000,
+   "label": "12:30",
+   "major": false
+  },
+  {
+   "value": 1767616800000,
+   "label": "12:40",
+   "major": false
+  },
+  {
+   "value": 1767617400000,
+   "label": "12:50",
+   "major": false
+  },
+  {
+   "value": 1767618000000,
+   "label": "13:00",
+   "major": false
+  }
+ ],
+ "visible": {
+  "start": 0,
+  "end": 60
+ },
+ "interval": 60000,
+ "chartType": "line",
+ "volume": {
+  "mode": "linear",
+  "t0": 0,
+  "t1": 130,
+  "pxBottom": 286,
+  "pxTop": 234.52,
+  "base": 1
+ },
+ "lastPriceLine": {
+  "y": 114.762657,
+  "color": "#ff5d6c"
+ },
+ "overlayLines": [],
+ "trades": [],
+ "crosshair": null,
+ "drawings": [],
+ "markers": [],
+ "precision": 2,
+ "theme": "#131418",
+ "lastBar": {
+  "time": 1767617940000,
+  "open": 108.394153,
+  "close": 107.534867,
+  "high": 109.394153,
+  "low": 106.534867,
+  "volume": 100
+ },
+ "panes": [
+  {
+   "id": "price",
+   "main": true,
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 836,
+    "h": 286
+   },
+   "yScale": {
+    "mode": "linear",
+    "t0": 85.28,
+    "t1": 122.45,
+    "pxBottom": 286,
+    "pxTop": 0,
+    "base": 101.423717
+   },
+   "ticks": [
+    {
+     "value": 90,
+     "label": "90"
+    },
+    {
+     "value": 95,
+     "label": "95"
+    },
+    {
+     "value": 100,
+     "label": "100"
+    },
+    {
+     "value": 105,
+     "label": "105"
+    },
+    {
+     "value": 110,
+     "label": "110"
+    },
+    {
+     "value": 115,
+     "label": "115"
+    },
+    {
+     "value": 120,
+     "label": "120"
+    }
+   ],
+   "studies": [
+    "ma"
+   ],
+   "tags": [
+    {
+     "y": 22.698413,
+     "text": "119.50",
+     "bg": "#ff0",
+     "fg": "#ffffff"
+    },
+    {
+     "y": 114.762657,
+     "text": "107.53",
+     "bg": "#ff5d6c",
+     "fg": "#ffffff",
+     "sub": "00:40"
+    }
+   ],
+   "crosshairTag": null
+  },
+  {
+   "id": "rsi",
+   "main": false,
+   "rect": {
+    "x": 0,
+    "y": 286,
+    "w": 836,
+    "h": 95
+   },
+   "yScale": {
+    "mode": "linear",
+    "t0": -6,
+    "t1": 106,
+    "pxBottom": 381,
+    "pxTop": 286,
+    "base": 1
+   },
+   "ticks": [
+    {
+     "value": 0,
+     "label": "0"
+    },
+    {
+     "value": 50,
+     "label": "50"
+    },
+    {
+     "value": 100,
+     "label": "100"
+    }
+   ],
+   "studies": [
+    "rsi"
+   ],
+   "tags": [
+    {
+     "y": 300.419643,
+     "text": "89.0",
+     "bg": "#0ff",
+     "fg": "#ffffff"
+    }
+   ],
+   "crosshairTag": null
+  },
+  {
+   "id": "osc",
+   "main": false,
+   "rect": {
+    "x": 0,
+    "y": 381,
+    "w": 836,
+    "h": 95
+   },
+   "yScale": {
+    "mode": "linear",
+    "t0": -0.7,
+    "t1": 7.7,
+    "pxBottom": 476,
+    "pxTop": 381,
+    "base": 1
+   },
+   "ticks": [
+    {
+     "value": 0,
+     "label": "0"
+    },
+    {
+     "value": 2,
+     "label": "2"
+    },
+    {
+     "value": 4,
+     "label": "4"
+    },
+    {
+     "value": 6,
+     "label": "6"
+    }
+   ],
+   "studies": [
+    "osc"
+   ],
+   "tags": [],
+   "crosshairTag": null
+  },
+  {
+   "id": "vol",
+   "main": false,
+   "rect": {
+    "x": 0,
+    "y": 476,
+    "w": 836,
+    "h": 96
+   },
+   "yScale": {
+    "mode": "linear",
+    "t0": 941000,
+    "t1": 1649000,
+    "pxBottom": 572,
+    "pxTop": 476,
+    "base": 1
+   },
+   "ticks": [
+    {
+     "value": 1000000,
+     "label": "1M"
+    },
+    {
+     "value": 1200000,
+     "label": "1.2M"
+    },
+    {
+     "value": 1400000,
+     "label": "1.4M"
+    },
+    {
+     "value": 1600000,
+     "label": "1.6M"
+    }
+   ],
+   "studies": [
+    "vol"
+   ],
+   "tags": [
+    {
+     "y": 484,
+     "text": "1.59M",
+     "bg": "#fff",
+     "fg": "#ffffff"
+    }
+   ],
+   "crosshairTag": null
+  }
+ ]
+}"
+`;
+
+exports[`the crosshair is added to the scene that is there already > price pane 1`] = `
+{
+  "crosshair": {
+    "lines": true,
+    "timeLabel": "2026-01-05 12:24",
+    "x": 301.20588235294116,
+    "y": 150,
+  },
+  "tags": [
+    {
+      "bg": "#2a2d35",
+      "fg": "#f1efea",
+      "text": "102.39",
+      "y": 150,
+    },
+    null,
+    null,
+    null,
+  ],
+}
+`;
+
+exports[`the crosshair is added to the scene that is there already > study pane 1`] = `
+[
+  null,
+  null,
+  {
+    "bg": "#2a2d35",
+    "fg": "#f1efea",
+    "text": "6.02",
+    "y": 400,
+  },
+  null,
+]
+`;
