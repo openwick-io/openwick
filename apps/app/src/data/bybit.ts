@@ -6,6 +6,7 @@ import {
   type ExchangeOptions,
   isObj,
   sourceSymbol,
+  stepText,
   toNum,
   type SourceSymbol,
   type TfMap,
@@ -81,7 +82,8 @@ export function parseBybitSymbols(raw: unknown, perp = false): SourceSymbol[] {
     if (perp && it.contractType !== 'LinearPerpetual') continue;
     const base = String(it.baseCoin ?? '');
     const quote = String(it.quoteCoin ?? '');
-    out.push(sourceSymbol('bybit', it.symbol, base, quote, perp));
+    const tick = stepText(isObj(it.priceFilter) ? it.priceFilter.tickSize : undefined);
+    out.push(sourceSymbol('bybit', it.symbol, base, quote, perp, tick));
   }
   return out;
 }

@@ -10,7 +10,22 @@ export interface SourceSymbol {
   base: string;
   quote: string;
   name: string;
+  /** The smallest step of its price, as a plain decimal. */
+  tick?: string;
 }
+
+/** `0.10` or `1e-7` as `0.1` and `0.0000001`; nothing when it is no step. */
+export function stepText(v: unknown): string | undefined {
+  const n = typeof v === 'string' && v.trim() === '' ? NaN : toNum(v);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  const s = n.toFixed(12).replace(/\.?0+$/, '');
+  return Number(s) > 0 ? s : undefined;
+}
+/** The step of a price with this many decimals. */
+export const stepOf = (decimals: unknown): string | undefined => {
+  const n = typeof decimals === 'string' && decimals.trim() === '' ? NaN : toNum(decimals);
+  return Number.isInteger(n) && n >= 0 && n <= 12 ? stepText(10 ** -n) : undefined;
+};
 
 /** A list entry; the name says when it is a perpetual future. */
 export function sourceSymbol(
@@ -19,6 +34,7 @@ export function sourceSymbol(
   base: string,
   quote: string,
   perp = false,
+  tick?: string,
 ): SourceSymbol {
   const sym = perp ? `${symbol}.P` : symbol;
   const pair = quote ? `${base}/${quote}` : base;
@@ -29,6 +45,7 @@ export function sourceSymbol(
     base,
     quote,
     name: perp ? `${pair} perpetual` : pair,
+    ...(tick ? { tick } : {}),
   };
 }
 

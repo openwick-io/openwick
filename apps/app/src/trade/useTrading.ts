@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Chart, TradeHandlers, TradeLine } from '@openwick/chart';
-import { createStreamingProvider, displaySymbol, sourceOf } from '../data';
+import { createStreamingProvider, displaySymbol, priceStep, sourceOf } from '../data';
 import { symbolParts, isPerp, parseSymbolId } from '../data';
 import type { Cell } from '../state/useCell';
 import type { CellConfig } from '../state/workspace';
@@ -239,11 +239,21 @@ export function useTrading(o: {
     [marks, seen, own],
   );
   const price = prices[o.symbol] ?? 0;
+  /** Price steps of the exchanges. Demo data has no exchange to ask. */
+  const [steps, setSteps] = useState<Record<string, string>>({});
+  const ask = wanted && !live && !o.demo;
+  useEffect(() => {
+    if (!ask) return;
+    void priceStep(o.symbol).then(
+      (tick) => tick && setSteps((s) => (s[o.symbol] ? s : { ...s, [o.symbol]: tick })),
+      () => undefined, // the step that fits the price will do
+    );
+  }, [ask, o.symbol]);
   const paperMarket = useMemo(
-    () => paperInstrument(o.symbol, price, paper.account),
+    () => paperInstrument(o.symbol, price, paper.account, steps[o.symbol]),
     // The step may not change with every tick, only with the size of the price.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [o.symbol, paper.account, price > 0 && Math.ceil(Math.log10(price))],
+    [o.symbol, paper.account, steps[o.symbol], price > 0 && Math.ceil(Math.log10(price))],
   );
   const instrument = live ? (price > 0 ? exchange.instrument(o.symbol) : null) : paperMarket;
   const parts = symbolParts(o.symbol);

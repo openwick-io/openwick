@@ -14,6 +14,7 @@ export {
   createFallbackProvider,
   createStreamingProvider,
   listSourceSymbols,
+  priceStep,
   availableSources,
 } from './registry';
 export { importedSymbols, curatedBinanceSymbols } from './registry';

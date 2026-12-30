@@ -1,5 +1,5 @@
 import type { Candle } from '@openwick/chart';
-import { BinanceRestProvider, fetchBinancePerps } from './binance';
+import { BinanceRestProvider, fetchBinancePerps, fetchBinanceTick } from './binance';
 import { BINANCE_PERP_WS, BinanceStream } from './binance-ws';
 import { BitgetProvider, BitgetStream, fetchBitgetSymbols } from './bitget';
 import { BitunixProvider, BitunixStream, fetchBitunixSymbols } from './bitunix';
@@ -166,20 +166,22 @@ export function createStreamingProvider(demo: boolean): StreamingProvider {
 
 const LIST_TTL_MS = 12 * 3600_000;
 const memory = new Map<SourceId, SourceSymbol[]>();
-const cacheKey = (source: SourceId) => `openwick.symbols.v2.${source}`;
+const cacheKey = (source: SourceId) => `openwick.symbols.v3.${source}`;
 
-/** `[symbol, base, quote]`: some exchanges list thousands, and the storage is shared with everything else. */
-type Packed = [string, string, string];
+/** `[symbol, base, quote, price step]`: some exchanges list thousands, and the storage is shared with everything else. */
+type Packed = [string, string, string, string?];
 
 function readCached(source: SourceId): SourceSymbol[] | null {
   try {
-    localStorage.removeItem(`openwick.symbols.${source}.v1`);
+    localStorage.removeItem(`openwick.symbols.v2.${source}`);
     const raw = JSON.parse(localStorage.getItem(cacheKey(source)) ?? 'null') as {
       at: number;
       list: Packed[];
     } | null;
     if (raw && Array.isArray(raw.list) && Date.now() - raw.at < LIST_TTL_MS)
-      return raw.list.map(([s, b, q]) => sourceSymbol(source, withoutPerp(s), b, q, isPerp(s)));
+      return raw.list.map(([s, b, q, tick]) =>
+        sourceSymbol(source, withoutPerp(s), b, q, isPerp(s), tick),
+      );
   } catch {
     /* ignore */
   }
@@ -257,10 +259,29 @@ export async function listSourceSymbols(
   memory.set(source, list);
   if (failed) return list; // asked again on the next start
   try {
-    const packed = list.map((s): Packed => [s.symbol, s.base, s.quote]);
+    const packed = list.map((s): Packed =>
+      s.tick ? [s.symbol, s.base, s.quote, s.tick] : [s.symbol, s.base, s.quote],
+    );
     localStorage.setItem(cacheKey(source), JSON.stringify({ at: Date.now(), list: packed }));
   } catch {
     /* too big or disabled: memory cache is enough */
   }
   return list;
+}
+
+const ticks = new Map<string, string>();
+
+/** The smallest price step of a market at its exchange, or null when the exchange does not say. */
+export async function priceStep(id: string): Promise<string | null> {
+  const { source, symbol } = parseSymbolId(id);
+  if (source === 'csv') return null;
+  const key = makeSymbolId(source, symbol);
+  const known = ticks.get(key);
+  if (known) return known;
+  const tick =
+    source === 'binance' && !isPerp(symbol)
+      ? await fetchBinanceTick(symbol)
+      : (await listSourceSymbols(source)).find((s) => s.symbol === symbol)?.tick;
+  if (tick) ticks.set(key, tick);
+  return tick ?? null;
 }
