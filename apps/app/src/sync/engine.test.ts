@@ -124,7 +124,7 @@ class Device implements Host, Store, Server {
       device: id,
       deviceName: id,
       generation: cloud.generation,
-      kinds: ['drawings', 'layout', 'setup', 'kept', 'watchlist'],
+      kinds: ['drawings', 'layout', 'setup', 'kept', 'watchlist', 'paper'],
       since: 0,
       handled: '',
       mark: 0,
@@ -189,6 +189,28 @@ class Device implements Host, Store, Server {
     const after = change(before);
     this.notes.drawings(m, before, after);
     this.disk.set(`d/${m}`, JSON.stringify(after));
+  }
+  // a paper account that only writes down what happened
+  readPaper = () => this.disk.get('paper') ?? null;
+  swapPaper = async (before: string | null, next: string | null) => {
+    this.step('before swap');
+    if (this.readPaper() !== before) return 'changed' as const;
+    if (this.diskFull) return 'full' as const;
+    if (next === null) this.disk.delete('paper');
+    else this.disk.set('paper', next);
+    return 'done' as const;
+  };
+  checkPaper = async (a: Record<string, unknown>) => Array.isArray(a.history);
+  lost: string[] = [];
+  paperLost = (a: Record<string, unknown>) =>
+    void this.lost.push((a.history as string[]).join(' '));
+  paper = () => (JSON.parse(this.readPaper() ?? '{"history":[]}') as { history: string[] }).history;
+  runs = () => this.notes.get()!.paper.away === null;
+  /** An order of the user, or one that is filled. As in PaperStore: only on the device that runs the account. */
+  trade(what: string, byUser = true) {
+    if (!this.runs()) throw new Error('away');
+    this.disk.set('paper', JSON.stringify({ history: [...this.paper(), what] }));
+    this.notes.paper(byUser);
   }
   setLayouts(l: LayoutPreset[]) {
     this.notes.presets(l);
@@ -801,7 +823,7 @@ describe('the watchlist', () => {
     a.watch(() => mine);
     await a.sync();
     await backUp(a, a, 'account', 'one@example.com');
-    clearDevice(a, a.notes);
+    await clearDevice(a, a.notes);
     expect(a.readWatchlist()).toEqual(DEFAULTS);
     const [b] = await backups(a);
     expect(b).toMatchObject({ markets: 2, drawings: 0 });
@@ -994,7 +1016,7 @@ describe('backups on the device', () => {
     await m.sync();
     a.chart = 'ETHUSDT';
     await backUp(a, a, 'account', 'one@example.com');
-    clearDevice(a, a.notes);
+    await clearDevice(a, a.notes);
     expect(a.chart).toBe('BTCUSDT');
     const here = new Device('here', two.cloud, () => two.time.now++);
     here.disk = a.disk;
@@ -1011,7 +1033,7 @@ describe('backups on the device', () => {
     const open = a.readLayouts().find((p) => p.name === 'Open charts');
     expect(open!.cells[0]!.symbol).toContain('ETHUSDT');
     // Stopped after clearing, signed in to the first account again: nothing is missing.
-    clearDevice(a, a.notes);
+    await clearDevice(a, a.notes);
     a.start();
     await settle([a]);
     expect(ids(a)).toEqual(['a1']);
@@ -1116,4 +1138,180 @@ describe('by chance', () => {
     it(`all devices end the same and nothing disappears (${part + 1})`, async () => {
       for (let i = 0; i < 25; i++) await story(Number(process.env.SEED ?? 0) + part * 1000 + i);
     }, 60_000);
+});
+
+describe('the paper account', () => {
+  const pair = async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.trade('a1');
+    await settle(all);
+    return { a, b, all, cloud };
+  };
+  const claim = (d: Device) => d.engine.run({ send: true, decision: ALL, claim: true });
+
+  it('is run by one device and shown on the others, until one takes over', async () => {
+    const { a, b, all, cloud } = await pair();
+    expect([a.runs(), b.runs()]).toEqual([true, false]);
+    expect(b.paper()).toEqual(['a1']);
+    a.trade('fill', false);
+    await a.sync();
+    await claim(b); // with what the other one did last
+    expect(b.runs()).toBe(true);
+    b.trade('b1');
+    await settle(all);
+    expect([a.runs(), b.runs()]).toEqual([false, true]);
+    for (const d of all) expect(d.paper()).toEqual(['a1', 'fill', 'b1']);
+    for (const d of all) expect([d.kept(), d.lost]).toEqual([[], []]);
+    const { pushes } = cloud;
+    await settle(all);
+    expect(cloud.pushes).toBe(pushes);
+  });
+
+  it('only one of two gets it when both take over at once', async () => {
+    const { all } = devices('pc', 'phone', 'tablet');
+    const [a, b, c] = all as [Device, Device, Device];
+    a.trade('a1');
+    await settle(all);
+    await Promise.all([claim(b), claim(c)]);
+    await settle(all);
+    expect(all.filter((d) => d.runs())).toHaveLength(1);
+    expect(a.runs()).toBe(false);
+  });
+
+  it('orders filled on a device that had lost it do not count, what the user did is kept', async () => {
+    const { a, b, all } = await pair();
+    await claim(b);
+    a.trade('late fill', false); // it does not know yet
+    b.trade('b1');
+    await settle(all);
+    for (const d of all) expect(d.paper()).toEqual(['a1', 'b1']);
+    expect([a.lost, a.kept()]).toEqual([[], []]);
+
+    await claim(a);
+    b.trade('b2');
+    a.trade('a2');
+    await settle(all);
+    for (const d of all) {
+      expect(d.paper()).toEqual(['a1', 'b1', 'a2']);
+      expect(d.kept().map((k) => k.kept)).toEqual([
+        { kind: 'paper', account: { history: ['a1', 'b1', 'b2'] } },
+      ]);
+    }
+    expect(b.lost).toEqual(['a1 b1 b2']);
+  });
+
+  it('an unused one gives way, of two used ones the other is kept', async () => {
+    const { all } = devices('pc', 'phone', 'tablet');
+    const [a, b, c] = all as [Device, Device, Device];
+    a.disk.set('paper', '{"history":[]}');
+    await a.sync();
+    b.trade('b1');
+    c.trade('c1');
+    for (const d of [b, a, c]) await d.sync();
+    await settle(all);
+    for (const d of all) expect(d.paper()).toEqual(['b1']);
+    expect([a.lost, b.lost, c.lost]).toEqual([[], [], ['c1']]);
+    expect(all.map((d) => d.runs())).toEqual([false, true, false]);
+  });
+
+  it('without a plan every device has its own', async () => {
+    const { a, b, all } = await pair();
+    await b.sync({ send: false });
+    expect(b.runs()).toBe(true);
+    b.trade('b1');
+    await settle(all);
+    for (const d of all) expect(d.paper()).toEqual(['a1', 'b1']);
+    expect([a.runs(), b.runs()]).toEqual([false, true]);
+  });
+
+  it('does not use one it cannot handle, and shows it after the update', async () => {
+    const { a, b, cloud } = await pair();
+    const push = async (raw: unknown, rev: number) =>
+      cloud.push(
+        [
+          {
+            kind: 'paper',
+            name: 'main',
+            base_rev: rev,
+            write_id: `n${rev}`,
+            data: await compress(raw),
+          },
+        ],
+        'new',
+      );
+    await push({ v: 1, device: 'new', account: { orders: [] } }, 1);
+    expect((await b.sync()).held).toBe(1);
+    expect(b.paper()).toEqual(['a1']);
+    expect(await a.sync()).toMatchObject({ paperNewer: true, paper: false });
+    expect(a.runs()).toBe(false); // it goes on over there
+    await push({ v: 1, device: 'new', account: { history: ['n'] } }, 2);
+    expect((await b.sync()).held).toBe(0);
+    await a.sync();
+    expect([a.paper(), b.paper()]).toEqual([['n'], ['n']]);
+  });
+
+  it('is in the backup, and comes back without replacing one that is in use', async () => {
+    const { a } = await pair();
+    await backUp(a, a, 'account');
+    await clearDevice(a, a.notes);
+    expect(a.readPaper()).toBeNull();
+    const { id } = (await backups(a))[0]!;
+    a.trade('new');
+    await restoreBackup(a, a, a.notes, id, 50);
+    expect(a.paper()).toEqual(['new']);
+    expect(a.kept().map((k) => k.kept)).toEqual([{ kind: 'paper', account: { history: ['a1'] } }]);
+    a.disk.delete('paper');
+    await restoreBackup(a, a, a.notes, id, 50);
+    expect(a.paper()).toEqual(['a1']);
+  });
+
+  it('stopped anywhere, at random: one account, one device runs it, nothing the user did is gone', async () => {
+    for (let seed = 1; seed <= 100; seed++) {
+      const r = dice(seed);
+      const { all } = devices('pc', 'phone', 'tablet');
+      const acts: string[] = [];
+      let n = 0;
+      for (let i = 0; i < 30; i++) {
+        const d = r.of(all);
+        const what = r.int(6);
+        if (what < 2 && d.runs()) {
+          const name = `${what ? 'u' : 'f'}${++n}`;
+          d.trade(name, what === 1);
+          if (what) acts.push(name);
+          continue;
+        }
+        const crash = r.int(3) === 0 ? r.int(12) : -1;
+        let at = 0;
+        const before = new Map(d.disk);
+        d.step = () => {
+          if (at++ === crash) throw new Crash();
+        };
+        try {
+          await d.engine.run({ send: true, decision: ALL, claim: what === 5 });
+        } catch (e) {
+          if (!(e instanceof Crash)) throw e;
+          if (r.int(4) === 0) d.disk = before; // killed before it was on disk
+        }
+        d.step = () => undefined;
+        d.start();
+      }
+      await settle(all);
+      await settle(all);
+      const [a] = all as [Device];
+      for (const d of all) expect(d.paper(), `seed ${seed}`).toEqual(a.paper());
+      expect(new Set(a.paper()).size, `seed ${seed}`).toBe(a.paper().length);
+      if (a.paper().length)
+        expect(all.filter((d) => d.runs()).length, `seed ${seed}`).toBeLessThanOrEqual(1);
+      const there = new Set([
+        ...a.paper(),
+        ...all.flatMap((d) =>
+          d
+            .kept()
+            .flatMap((k) => (k.kept.kind === 'paper' ? (k.kept.account.history as string[]) : [])),
+        ),
+      ]);
+      for (const x of acts) expect(there.has(x), `seed ${seed}: ${x}`).toBe(true);
+    }
+  });
 });

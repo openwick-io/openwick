@@ -329,14 +329,16 @@ export function App() {
     openSettings: () => setDialog({ kind: 'settings', market: true }),
   });
   const syncState =
-    !auth || init.embedded || forceDemo ? null : syncStatus(sync.view, authState.status);
+    !auth || init.embedded || forceDemo
+      ? null
+      : syncStatus(sync.view, authState.status, authState.offline);
   // Every part of the cloud goes in here, and as a card into the account settings.
   const cloud = mostImportant([syncState]);
   const openAccount = () => setDialog({ kind: 'settings', market: true });
   // A sign-in that failed while the page was away (tampered state, denied) must be visible.
   useEffect(() => {
-    if (authState.status === 'error') setDialog({ kind: 'auth' });
-  }, [authState.status]);
+    if (authState.status === 'error' && !authState.offline) setDialog({ kind: 'auth' });
+  }, [authState.status, authState.offline]);
   // A forced sign-out (refresh token rejected) is announced once; local data is untouched.
   const lastAuthNotice = useRef<string | null>(null);
   useEffect(() => {

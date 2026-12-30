@@ -15,8 +15,16 @@ export interface Notes {
   gone: Record<string, Record<string, number>>;
   /** Drawings with an alert that another device moved last: `<market>/<id>`. The alert keeps its price. */
   far: string[];
+  /** The paper account. `away`: the device that runs it, if it is another one. `acts`: counts what the user did with it here. */
+  paper: { away: string | null; acts: number };
 }
-export const NO_NOTES: Notes = { mark: 0, t: {}, gone: {}, far: [] };
+export const NO_NOTES: Notes = {
+  mark: 0,
+  t: {},
+  gone: {},
+  far: [],
+  paper: { away: null, acts: 0 },
+};
 export const drawingsRec = (name: string) => `drawings/${name}`;
 
 export class LocalNotes {
@@ -43,6 +51,14 @@ export class LocalNotes {
   }
   changed(what: 'content' | 'setup'): void {
     for (const l of this.listeners) l(what);
+  }
+
+  /** The paper account was changed here: by the user, or because an order was filled. */
+  paper(byUser: boolean): void {
+    const n = this.get();
+    if (!n) return;
+    if (byUser) this.set({ ...n, paper: { ...n.paper, acts: n.paper.acts + 1 } });
+    this.changed('content');
   }
 
   private edit(rec: string, edited: string[], deleted: string[]): void {

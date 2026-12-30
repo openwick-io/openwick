@@ -1,6 +1,6 @@
 import type { Drawing } from '@openwick/chart';
 import { DEFAULT_WATCHLIST, migrateSymbolList } from '../data';
-import { canSync } from './records';
+import { canSync, isUnusedPaper, parsePaper, type Kept, type PaperAccount } from './records';
 import type { LayoutPreset } from '../state/workspace';
 import { compress, decompress } from './codec';
 import {
@@ -9,6 +9,7 @@ import {
   MAX_WATCHED,
   StorageFull,
   type Host,
+  type KeptEntry,
   type Store,
 } from './engine';
 import { nameFrom, same } from './json';
@@ -26,11 +27,14 @@ export interface Backup {
   layouts: number;
   /** Markets in the watchlist, if the user has one of their own. */
   markets: number;
+  /** With a paper trading account that was used. */
+  paper?: boolean;
 }
 interface Content {
   drawings: Record<string, Drawing[]>;
   layouts: LayoutPreset[];
   watchlist: string[];
+  paper?: PaperAccount | null;
 }
 type Saved = Omit<Backup, 'id'> & { data: Uint8Array };
 
@@ -66,9 +70,11 @@ export async function backUp(
   }
   const all = host.readWatchlist();
   const watchlist = isDefaultWatchlist(all) ? [] : all;
-  const content: Content = { drawings, layouts, watchlist };
+  const used = parsePaper(host.readPaper());
+  const paper = used && !isUnusedPaper(used) ? used : null;
+  const content: Content = { drawings, layouts, watchlist, paper };
   const count = Object.values(drawings).reduce((n, l) => n + l.length, 0);
-  if (!count && !layouts.length && !watchlist.length) return;
+  if (!count && !layouts.length && !watchlist.length && !paper) return;
   const data = await compress(content);
   const old = await backups(store);
   if (old[0] && same([...old[0].data], [...data])) return; // nothing changed since
@@ -80,6 +86,7 @@ export async function backUp(
     drawings: count,
     layouts: layouts.length,
     markets: watchlist.length,
+    paper: !!paper,
     data,
   };
   await store.save(
@@ -101,7 +108,10 @@ export async function restoreBackup(
 ): Promise<void> {
   const saved = (await backups(store)).find((b) => b.id === id);
   if (!saved) throw new Error('This backup is not there any more.');
-  const { drawings, layouts, watchlist } = (await decompress(saved.data, MAX_SIZE)) as Content;
+  const { drawings, layouts, watchlist, paper } = (await decompress(
+    saved.data,
+    MAX_SIZE,
+  )) as Content;
   await backUp(store, host, 'restore', owner);
   const add = <T extends { id: string }>(now: T[], old: T[]): T[] => {
     const back = new Map(old.map((x) => [x.id, x]));
@@ -115,6 +125,7 @@ export async function restoreBackup(
     if (!host.writeDrawings(market, next)) throw new StorageFull();
     notes.drawings(market, now, next);
   }
+  if (paper) await restorePaper(store, host, notes, paper);
   const all = host.readWatchlist();
   const watched = isDefaultWatchlist(all) ? all.filter((x) => !canSync(x)) : all;
   const more = [...new Set([...watched, ...watchlist])].slice(0, MAX_WATCHED);
@@ -130,13 +141,38 @@ export async function restoreBackup(
   if (!host.writeLayouts(next)) throw new StorageFull();
 }
 
+/** Two accounts cannot be added up: if one is in use here, the old one goes to the older versions, where it can be chosen. */
+async function restorePaper(
+  store: Store,
+  host: Host,
+  notes: LocalNotes,
+  paper: PaperAccount,
+): Promise<void> {
+  const raw = host.readPaper();
+  const now = parsePaper(raw);
+  if (same(now, paper)) return;
+  if (!now || isUnusedPaper(now)) {
+    const done = await host.swapPaper(raw, JSON.stringify(paper));
+    if (done === 'full') throw new StorageFull();
+    if (done === 'done') return notes.paper(true);
+  }
+  await keepPaper(store, paper);
+}
+export async function keepPaper(store: Store, account: PaperAccount): Promise<void> {
+  const kept: Kept = { kind: 'paper', account };
+  const entry: KeptEntry = { kept, at: Date.now(), rev: 0 };
+  await store.save(new Map([[`k/${nameFrom(kept)}`, entry]]));
+}
+
 /** Makes room for the data of another account. Nothing of this counts as deleted by the user. */
-export function clearDevice(host: Host, notes: LocalNotes): void {
+export async function clearDevice(host: Host, notes: LocalNotes): Promise<void> {
   if (!notes.set({ ...NO_NOTES, mark: notes.get()?.mark ?? 0 })) throw new StorageFull();
   for (const m of host.markets())
     if (isSyncedMarket(m) && host.readDrawings(m).length && !host.writeDrawings(m, []))
       throw new StorageFull();
   if (host.readLayouts().length && !host.writeLayouts([])) throw new StorageFull();
+  for (let raw = host.readPaper(); raw !== null; raw = host.readPaper())
+    if ((await host.swapPaper(raw, null)) === 'full') throw new StorageFull();
   const files = host.readWatchlist().filter((x) => !canSync(x));
   if (!host.writeWatchlist([...migrateSymbolList(DEFAULT_WATCHLIST), ...files]))
     throw new StorageFull();

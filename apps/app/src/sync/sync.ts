@@ -4,7 +4,7 @@ import { isTauri } from '../data/tauri';
 import { keysWith, readJson, removeKey, writeJson } from '../lib/storage';
 import type { AuthSession, AuthState } from '../market/auth';
 import type { Drawing } from '@openwick/chart';
-import { backups, backUp, clearDevice, restoreBackup, type Backup } from './backup';
+import { backups, backUp, clearDevice, keepPaper, restoreBackup, type Backup } from './backup';
 import { SyncApi, type SyncDevice, type SyncInfo } from './api';
 import { canCompress, decompress } from './codec';
 import {
@@ -22,17 +22,27 @@ import {
 } from './engine';
 import { nameFrom } from './json';
 import { LocalNotes, NO_NOTES, type Notes } from './notes';
-import { readDrawings, readSetup, type Kept, type Setup } from './records';
+import {
+  isUnusedPaper,
+  parsePaper,
+  readDrawings,
+  readSetup,
+  type Kept,
+  type PaperAccount,
+  type Setup,
+} from './records';
 import { idbStore } from './store';
 
 /** Account sync in this window: when it runs, and what the user sees of it. */
 const FLAG_KEY = 'openwick.sync.v1';
-const NOTES_KEY = 'openwick.sync.notes.v1';
+export const NOTES_KEY = 'openwick.sync.notes.v1';
 const WANTED_KEY = 'openwick.sync.wanted';
 const DRAWINGS_PREFIX = 'openwick.drawings.';
 const AFTER_EDIT = 3_000;
 const EVERY = 5 * 60_000;
 const INFO_AGE = 60 * 60_000;
+/** News of another device can be this old before a paper order. */
+const FRESH = 30_000;
 
 interface Flag {
   on: boolean;
@@ -68,6 +78,8 @@ export interface SyncView {
   plan: PlanInfo | null;
   copy: boolean;
   devices: (SyncDevice & { setup: Setup | null })[];
+  /** The device that runs the paper account, if it is another one. */
+  paperOn: string | null;
 }
 const HIDDEN: SyncView = {
   state: 'hidden',
@@ -83,6 +95,7 @@ const HIDDEN: SyncView = {
   plan: null,
   copy: false,
   devices: [],
+  paperOn: null,
 };
 
 export const notes = new LocalNotes(
@@ -135,6 +148,14 @@ export class SyncController {
   private choosing = false;
   /** Counts the changes on this device. */
   private edits = 0;
+  /** When the server was last asked for news. */
+  private pulledAt = 0;
+  /** Counts how often sync replaced the paper account here. */
+  private swaps = 0;
+  private paperNewer = false;
+  /** The device whose name was asked for. */
+  private named: string | null = null;
+  private readonly startedAt = Date.now();
   /** Sync was wanted, but there is no plan yet: maybe one is chosen on the website now. */
   private setUp = false;
 
@@ -162,7 +183,10 @@ export class SyncController {
     const online = () => this.plan(500);
     document.addEventListener('visibilitychange', front);
     window.addEventListener('online', online);
-    const back = () => void this.back();
+    const back = () => {
+      if (Date.now() - this.pulledAt > FRESH) this.plan(0);
+      void this.back();
+    };
     window.addEventListener('focus', back);
     this.offs.push(() => window.removeEventListener('focus', back));
     this.offs.push(() => document.removeEventListener('visibilitychange', front));
@@ -185,7 +209,7 @@ export class SyncController {
   };
   private show(patch: Partial<SyncView>): void {
     if (this.stopped) return;
-    this.view = { ...this.view, ...patch };
+    this.view = { ...this.view, ...patch, paperOn: this.paperAway() };
     this.listeners.forEach((l) => l());
   }
 
@@ -206,6 +230,8 @@ export class SyncController {
     if (status === 'refreshing') return;
     const now = status === 'signed-in' && (via === 'oauth' || via === 'device') ? user : null;
     if (now?.id === this.user?.id) return;
+    // Signed out: the paper account of this device is its own again.
+    if (this.user && !now && status === 'signed-out') this.ownPaper();
     this.user = now;
     this.info = null;
     this.decision = undefined;
@@ -370,7 +396,7 @@ export class SyncController {
       kinds: this.info?.kinds ?? same?.kinds ?? [],
     } satisfies Main);
     // If this is interrupted, the flag still names the other account: nothing is mixed, and the backup is there.
-    if (replace) clearDevice(this.host, notes);
+    if (replace) await clearDevice(this.host, notes);
     else if ((!known || reset) && !notes.set({ ...NO_NOTES, mark: known?.mark ?? 0 }))
       throw new StorageFull();
     await idbStore.save(changes);
@@ -392,6 +418,7 @@ export class SyncController {
   turnOff(): void {
     const f = this.flag;
     if (f) this.setFlag({ ...f, on: false });
+    this.ownPaper();
     this.choosing = false;
     this.ask(null);
     this.show({ note: null, last: null, pending: false });
@@ -453,7 +480,7 @@ export class SyncController {
     const kept = [...data]
       .filter(([k]) => k.startsWith('k/'))
       .map(([k, v]) => ({ id: k, ...(v as KeptEntry) }))
-      .filter((k) => k.kept.kind === 'layout' || k.kept.market === market);
+      .filter((k) => !('market' in k.kept) || k.kept.market === market);
     return [
       ...items.map((i) => ({
         id: `v${i.rev}`,
@@ -533,7 +560,7 @@ export class SyncController {
     this.plan(next);
   }
 
-  private async round(setupNow: boolean): Promise<void> {
+  private async round(setupNow: boolean, claim = false): Promise<void> {
     this.show({ working: true });
     if (!this.info || Date.now() - this.infoAt > INFO_AGE) {
       this.info = await this.api.info();
@@ -556,8 +583,18 @@ export class SyncController {
     const out = await new Engine(idbStore, this.api, this.host, notes).run({
       send: this.info.level !== 'none',
       setupNow,
+      claim,
       ...(this.decision ? { decision: this.decision } : {}),
     });
+    this.pulledAt = Date.now();
+    if (out.paper) this.swaps++;
+    this.paperNewer = out.paperNewer;
+    // A device that joined since the list was read: ask for its name, once.
+    const runs = notes.get()?.paper.away ?? null;
+    if (runs && runs !== this.named && !this.info.devices?.some((d) => d.id === runs)) {
+      this.named = runs;
+      this.info = await this.api.info();
+    }
     this.decision = undefined;
     this.ask(out.ask);
     const note =
@@ -576,6 +613,90 @@ export class SyncController {
                   : null;
     this.show({ note: note ?? (out.ask ? 'Waiting for your answer.' : null), last: Date.now() });
     await this.present();
+  }
+
+  // ---- paper trading: one device runs the account
+  private ownPaper(): void {
+    const n = notes.get();
+    if (!n?.paper.away) return;
+    notes.set({ ...n, paper: { ...n.paper, away: null } });
+    this.host.paperMoved?.();
+    this.show({});
+  }
+  /** Prices fill nothing before the first round after a start: another device may have taken over. */
+  paperWaits = (): boolean =>
+    !!this.flag?.on && !this.pulledAt && Date.now() - this.startedAt < 10_000;
+  deviceName = (id: string): string =>
+    this.info?.devices?.find((d) => d.id === id)?.name ?? 'another device';
+  /** The name of the device that runs it, if it is another one. */
+  paperAway(): string | null {
+    const away = this.flag?.on ? notes.get()?.paper.away : null;
+    return away ? this.deviceName(away) : null;
+  }
+  /** Before the user trades here. Afterwards this device runs the account, or it throws. `look`: no order follows. */
+  async paperTurn(look = false): Promise<void> {
+    if (!this.flag?.on || !notes.get()) return;
+    const away = () => !!notes.get()?.paper.away;
+    if (!this.on) {
+      const { user, status } = this.session.current();
+      if (away() && !user && status !== 'signed-out') throw new Error(NOT_NOW);
+      return this.ownPaper();
+    }
+    if (!away() && Date.now() - this.pulledAt < FRESH) return;
+    const before = this.swaps;
+    if (!away()) {
+      // Another device may have taken over. Without an answer this one goes on.
+      const wait = new Promise((r) => setTimeout(r, 2_500));
+      await Promise.race([this.roundNow(false).catch(() => undefined), wait]);
+    }
+    if (away()) {
+      try {
+        await this.roundNow(true).catch(async (e: unknown) => {
+          // The plan ended, or the cloud copy is gone: after that this device may have its own account again.
+          if (!(e instanceof Refused)) throw e;
+          await this.trouble(e);
+          if (away()) await this.roundNow(true);
+        });
+      } catch (e) {
+        throw new Error(e instanceof Refused && e.status < 500 ? message(e) : NOT_NOW, {
+          cause: e,
+        });
+      }
+      if (away() && this.paperNewer)
+        throw new Error('Your paper account was used with a newer app. Please update Openwick.');
+      if (away()) throw new Error('Another device took over at the same time. Please try again.');
+    }
+    if (!look && before !== this.swaps)
+      throw new Error('The paper account was updated. Please check it and try again.');
+  }
+  /** A round that waits for its turn. */
+  private async roundNow(claim: boolean): Promise<void> {
+    while (this.running) await new Promise((r) => setTimeout(r, 50));
+    this.running = true;
+    try {
+      const { locks } = navigator as Navigator & { locks?: LockManager };
+      const work = () => this.round(false, claim);
+      await (locks ? locks.request('openwick-sync', work) : work());
+    } finally {
+      this.running = false;
+      this.show({ working: false });
+      this.plan(this.again ? AFTER_EDIT : EVERY);
+      this.again = false;
+    }
+  }
+  /** Goes on with an older paper account. The one that is here now can be brought back for 30 days. */
+  async usePaper(account: PaperAccount): Promise<void> {
+    if (!(await this.host.checkPaper(account)))
+      throw new Error('This account was made by a newer app. Please update Openwick.');
+    await this.paperTurn(true);
+    for (;;) {
+      const raw = this.host.readPaper();
+      const now = parsePaper(raw);
+      if (now && !isUnusedPaper(now)) await keepPaper(idbStore, now);
+      const done = await this.host.swapPaper(raw, JSON.stringify(account));
+      if (done === 'full') throw new StorageFull();
+      if (done === 'done') return notes.paper(true);
+    }
   }
 
   /** What to do about it, and when to try again. */
@@ -621,6 +742,9 @@ export class SyncController {
     this.show({ state: 'on', note: message(e) });
   }
 }
+
+const NOT_NOW =
+  'Paper trading runs on another device. You need a connection to Openwick to trade here.';
 
 function planNote(i: SyncInfo): string {
   const end = i.delete_at

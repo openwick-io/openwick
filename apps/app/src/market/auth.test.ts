@@ -314,6 +314,50 @@ describe('LoopbackAuth (desktop)', () => {
     });
   });
 
+  it('started without a connection: says so, stays quiet, and signs in later', async () => {
+    let online = false;
+    const f = (async (url: string) => {
+      if (!online) throw new TypeError('offline');
+      return String(url).endsWith('/oauth/token')
+        ? new Response(JSON.stringify({ access_token: 'a2', refresh_token: 'r2', expires_in: 900 }))
+        : new Response(JSON.stringify({ id: 'u1', display_name: 'One' }));
+    }) as typeof fetch;
+    const saved = new Map([
+      [
+        'openwick.auth.refresh',
+        JSON.stringify({ v: 1, siteUrl: 'https://p.test', refresh_token: 'r1' }),
+      ],
+    ]);
+    const s = new LoopbackAuth({
+      platformUrl: 'https://p.test',
+      fetchImpl: f,
+      invoke: (async () => undefined) as never,
+      store: {
+        get: async (k: string) => saved.get(k) ?? null,
+        set: async (k: string, v: string) => void saved.set(k, v),
+        delete: async (k: string) => void saved.delete(k),
+      },
+      env: null as never,
+    });
+    await s.restore();
+    expect(s.current()).toMatchObject({ status: 'error', offline: true, user: null });
+    const seen: string[] = [];
+    s.onChange((x) => seen.push(x.status));
+    await s.retry();
+    expect(seen).toEqual([]);
+    expect(saved.size).toBe(1);
+    online = true;
+    await s.retry();
+    expect(s.current()).toMatchObject({
+      status: 'signed-in',
+      offline: false,
+      via: 'oauth',
+      user: { id: 'u1' },
+    });
+    expect(saved.get('openwick.auth.refresh')).toContain('r2');
+    s.dispose();
+  });
+
   it('restores from the keychain with a rotating refresh', async () => {
     const s = setup(
       (path, body) => {

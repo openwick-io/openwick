@@ -3,7 +3,8 @@ import type { AuthStatus } from '../market/auth';
 import type { SyncView } from './sync';
 
 /** Sync as one part of the cloud. `null`: this platform has no sync, or it is not known yet. */
-export function syncStatus(v: SyncView, auth: AuthStatus): CloudStatus | null {
+export function syncStatus(v: SyncView, auth: AuthStatus, offline = false): CloudStatus | null {
+  if (offline) return { kind: 'problem', text: 'Offline' };
   if (auth === 'error') return { kind: 'problem', text: 'Not signed in' };
   if (auth === 'signed-out' || auth === 'signing-in') return { kind: 'off', text: 'Sync is off' };
   if (v.browser) return { kind: 'busy', text: 'Waiting for your browser' };

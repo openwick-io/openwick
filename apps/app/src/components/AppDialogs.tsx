@@ -206,6 +206,7 @@ export function AppDialogs({
             <AccountSettings
               user={authState.status === 'signed-in' ? authState.user : null}
               status={syncState}
+              offline={authState.offline}
               sync={sync}
               siteUrl={siteUrl}
               platformUrl={platformUrl}

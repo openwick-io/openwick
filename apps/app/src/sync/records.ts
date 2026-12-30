@@ -88,6 +88,37 @@ export function readLayout(raw: unknown, name: string): LayoutDoc | null {
   return layout && layout.id === name && same(layout, plain) ? { layout, t: raw.t } : null;
 }
 
+/** The paper trading account and the device that runs it: only that one fills its orders. */
+export interface PaperDoc {
+  account: PaperAccount;
+  device: string;
+}
+/** As `crates/trade` writes it. That checks it as well, before it is used (Host.checkPaper). */
+export type PaperAccount = Record<string, unknown>;
+export const packPaper = (d: PaperDoc): object => ({
+  v: VERSION,
+  account: d.account,
+  device: d.device,
+});
+export const readPaper = (raw: unknown): PaperDoc | null =>
+  isObj(raw) && raw.v === VERSION && isId(raw.device) && isObj(raw.account)
+    ? { account: raw.account, device: raw.device }
+    : null;
+export function parsePaper(text: string | null): PaperAccount | null {
+  try {
+    const v = JSON.parse(text ?? 'null') as unknown;
+    return isObj(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+/** Started, but nothing was done with it: it gives way to one that was used. */
+export const isUnusedPaper = (a: PaperAccount): boolean =>
+  ['open', 'history', 'holdings', 'positions'].every((k) => {
+    const v = a[k];
+    return v === undefined || (typeof v === 'object' && v !== null && !Object.keys(v).length);
+  });
+
 /** The charts that are open on a device. */
 export type Setup = Pick<LayoutPreset, 'tree' | 'cells' | 'sync'>;
 export const packSetup = (s: Setup): object => ({ v: VERSION, setup: packCharts(s) });
@@ -101,13 +132,16 @@ export function readSetup(raw: unknown): Setup | null {
 export type Kept =
   | { kind: 'drawings'; market: string; items: Drawing[] }
   | { kind: 'drawing'; market: string; drawing: Drawing }
-  | { kind: 'layout'; layout: LayoutPreset };
+  | { kind: 'layout'; layout: LayoutPreset }
+  | { kind: 'paper'; account: PaperAccount };
 export const packKept = (k: Kept): object => ({
   v: VERSION,
   ...(k.kind === 'layout' ? { kind: k.kind, layout: packCharts(k.layout) } : k),
 });
 export function readKept(raw: unknown): Kept | null {
   if (!isObj(raw) || raw.v !== VERSION) return null;
+  if (raw.kind === 'paper')
+    return isObj(raw.account) ? { kind: 'paper', account: raw.account } : null;
   if (raw.kind === 'drawing')
     return typeof raw.market === 'string' && isDrawing(raw.drawing)
       ? { kind: 'drawing', market: raw.market, drawing: raw.drawing }

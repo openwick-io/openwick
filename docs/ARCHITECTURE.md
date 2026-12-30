@@ -207,3 +207,11 @@ user-supplied API keys will need OS keychain storage on desktop before they are 
 turns its state into one (`src/sync/status.ts`). `App.tsx` passes the most important one to the cloud button in the top bar
 and the phone header, and Settings → Account shows a `CloudCard` for each part (`components/Cloud.tsx`), next to the plan of the account (`src/cloud/plan.ts`). A new part needs a
 function that returns its status, an entry in `mostImportant([...])` and a card.
+
+## Paper trading on several devices
+
+Two paper accounts cannot be added up, so with account sync one device runs it and fills its orders, and the others show it.
+`PaperStore` (`src/trade/paper.ts`) asks its `link` before it writes. Before every order of the user, `SyncController.paperTurn`
+makes this device the one that runs it: it fetches the newest state, saves it with its own id, and goes on only when the server
+has accepted that. If the account changed on the way, the order is not placed and the user sees the new state first. The rules for
+merging are in `mergePaper` (`src/sync/engine.ts`). The demo account is never synced.

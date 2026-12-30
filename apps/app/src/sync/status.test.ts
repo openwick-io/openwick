@@ -17,6 +17,7 @@ const view = (v: Partial<SyncView>): SyncView => ({
   plan: null,
   copy: true,
   devices: [],
+  paperOn: null,
   ...v,
 });
 const kind = (v: Partial<SyncView>) => syncStatus(view(v), 'signed-in')?.kind;
@@ -39,6 +40,7 @@ describe('the state of the cloud', () => {
     expect(kind({ state: 'hidden' })).toBeUndefined();
     expect(syncStatus(view({ state: 'hidden' }), 'signed-out')?.kind).toBe('off');
     expect(syncStatus(view({ state: 'hidden' }), 'error')?.kind).toBe('problem');
+    expect(syncStatus(view({ state: 'hidden' }), 'error', true)?.text).toBe('Offline');
   });
   it('shows the part that needs the user most', () => {
     const s = (k: 'off' | 'ok' | 'busy' | 'problem') => ({ kind: k, text: k });

@@ -68,6 +68,8 @@ export interface AuthState {
   /** What `signing-in` is waiting for. */
   waiting: 'browser' | 'device' | null;
   device: DeviceChallenge | null;
+  /** Status `error`, but only because Openwick could not be reached at the start: `retry` signs in again without asking. */
+  offline: boolean;
 }
 
 export interface SignInOptions {
@@ -97,6 +99,8 @@ export interface AuthSession {
   refresh(): Promise<boolean>;
   /** Pick up an existing session on startup (callback URL, keychain, cookie). */
   restore(): Promise<void>;
+  /** After an `offline` start. Changes nothing while Openwick is still out of reach. */
+  retry(): Promise<void>;
   dispose(): void;
 }
 
@@ -658,6 +662,7 @@ const SIGNED_OUT: AuthState = {
   via: null,
   waiting: null,
   device: null,
+  offline: false,
 };
 
 export abstract class BaseAuth implements AuthSession {
@@ -725,7 +730,7 @@ export abstract class BaseAuth implements AuthSession {
     return () => this.#listeners.delete(cb);
   }
   protected set(patch: Partial<AuthState>): void {
-    this.#state = { ...this.#state, ...patch };
+    this.#state = { ...this.#state, offline: false, ...patch };
     for (const l of [...this.#listeners]) l(this.#state);
   }
   currentToken(): string | null {
@@ -905,7 +910,7 @@ export abstract class BaseAuth implements AuthSession {
       return false;
     }
     const prev = this.#state;
-    this.set({ status: 'refreshing' });
+    if (!prev.offline) this.set({ status: 'refreshing' });
     try {
       const json = await postForm(this.ctx, '/oauth/token', {
         grant_type: 'refresh_token',
@@ -916,7 +921,12 @@ export abstract class BaseAuth implements AuthSession {
       if (!t.refresh_token) throw new MarketError('Unexpected response from the platform');
       this.applyTokens(t);
       await this.persistRefresh();
-      this.set({ status: 'signed-in', user: t.user ?? prev.user, error: null });
+      this.set({
+        status: 'signed-in',
+        user: t.user ?? prev.user,
+        error: null,
+        via: prev.via ?? 'oauth',
+      });
       return true;
     } catch (e) {
       if (e instanceof OAuthError && (e.status === 400 || e.status === 401)) {
@@ -924,6 +934,7 @@ export abstract class BaseAuth implements AuthSession {
         await this.forceSignedOut('Your session expired. Please sign in again.');
         return false;
       }
+      if (prev.offline) return false;
       // Network trouble: keep what we have and try again later.
       this.set({ status: 'signed-in', user: prev.user, via: prev.via });
       if (!this.#disposed && Number.isFinite(this.#expiresAt)) {
@@ -1074,6 +1085,18 @@ export abstract class BaseAuth implements AuthSession {
       return false;
     }
     this.set({ status: 'refreshing', via: 'oauth' });
+    const ok = await this.refreshWithUser();
+    if (!ok && this.#state.status !== 'signed-out')
+      // Offline: keep the stored refresh token and report; `retry` goes on with it.
+      this.set({
+        ...SIGNED_OUT,
+        status: 'error',
+        error: 'Could not reach the Openwick platform.',
+        offline: true,
+      });
+    return true;
+  }
+  private async refreshWithUser(): Promise<boolean> {
     const ok = await this.refresh();
     if (ok && !this.#state.user) {
       try {
@@ -1082,10 +1105,13 @@ export abstract class BaseAuth implements AuthSession {
         /* user fills in on the next market call */
       }
     }
-    if (!ok && this.#state.status !== 'signed-out')
-      // Offline: keep the stored refresh token and report; a reload tries again.
-      this.set({ ...SIGNED_OUT, status: 'error', error: 'Could not reach the Openwick platform.' });
-    return true;
+    return ok;
+  }
+
+  async retry(): Promise<void> {
+    if (!this.#state.offline) return;
+    if (this.#refreshToken) await this.refreshWithUser();
+    else await this.restoreManual();
   }
 
   private async restoreManual(): Promise<void> {
@@ -1100,7 +1126,7 @@ export abstract class BaseAuth implements AuthSession {
       /* ignore */
     }
     if (!token) return;
-    this.set({ status: 'signing-in' });
+    if (!this.#state.offline) this.set({ status: 'signing-in' });
     try {
       this.#access = token;
       this.set({
@@ -1119,6 +1145,7 @@ export abstract class BaseAuth implements AuthSession {
           ...SIGNED_OUT,
           status: 'error',
           error: errMsg(e, 'Could not reach the Openwick platform.'),
+          offline: true,
         });
       }
     }
@@ -1314,6 +1341,7 @@ export class MockAuth implements AuthSession {
     return true;
   }
   async restore() {}
+  async retry() {}
   dispose() {}
 }
 

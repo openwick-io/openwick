@@ -12,11 +12,13 @@ import { alertStore } from '../alerts/store';
 import type { useToasts } from '../components/Toasts';
 import { readJson, storageState, writeJson } from '../lib/storage';
 import type { AuthSession } from '../market/auth';
+import { paperStores } from '../trade/paper';
 import type { Host } from '../sync/engine';
 import type { Setup } from '../sync/records';
 import {
   marketsWithDrawings,
   notes,
+  NOTES_KEY,
   SyncController,
   useSyncView,
   type SyncView,
@@ -88,6 +90,7 @@ export function useSync(o: {
         flushSync(() => setWs((w) => ({ ...w, watchlist: watchlist as string[] })));
       }
     };
+    const paper = paperStores.live;
     let asked: number | null = null;
     const host: Host = {
       busy: () => now.current.cells.some((c) => c.chart?.busy),
@@ -141,6 +144,23 @@ export function useSync(o: {
           .get()
           .alerts.filter((a) => a.status === 'active' && drawingsName(a.symbol) === m)
           .flatMap((a) => (a.condition.kind === 'drawing' ? [a.condition.drawingId] : [])),
+      readPaper: () => window.localStorage.getItem(paper.key),
+      swapPaper: (before, next) => paper.swap(before, next),
+      checkPaper: (a) => paper.check(a),
+      paperMoved: () => void paper.reload(),
+      paperLost: (account, device) => {
+        const at = made.controller.deviceName(device);
+        now.current.toast({
+          title: `Paper trading goes on as on ${at}`,
+          body: 'You also traded here. Click to use the account of this device instead.',
+          sticky: true,
+          testId: 'paper-lost',
+          onClick: () =>
+            void made.controller
+              .usePaper(account)
+              .catch((e: Error) => now.current.toast({ tone: 'error', title: e.message })),
+        });
+      },
       ask: (l) => {
         if (asked !== null) now.current.dismiss(asked);
         asked =
@@ -160,15 +180,27 @@ export function useSync(o: {
           sticky: true,
         }),
     };
-    return { controller: new SyncController(auth, base, host), adopt };
+    const made = { controller: new SyncController(auth, base, host), adopt };
+    return made;
   }, [auth, base, setWs]);
   const controller = made?.controller ?? null;
   useEffect(() => {
     if (!made) return;
-    made.controller.start();
+    const { controller } = made;
+    controller.start();
+    const paper = paperStores.live;
+    const alone = paper.link;
+    paper.link = {
+      away: () => controller.paperAway(),
+      waiting: controller.paperWaits,
+      turn: (look) => controller.paperTurn(look),
+      changed: (byUser) => notes.paper(byUser),
+    };
+    void paper.reload();
     const other = (e: StorageEvent) => {
       if (!notes.get() || !e.newValue) return;
-      if (e.key === WORKSPACE_KEY) made.adopt();
+      if (e.key === NOTES_KEY) void paper.reload();
+      else if (e.key === WORKSPACE_KEY) made.adopt();
       else if (
         e.key?.startsWith('openwick.drawings.') &&
         !now.current.cells.some((c) => c.chart?.busy)
@@ -178,10 +210,14 @@ export function useSync(o: {
     window.addEventListener('storage', other);
     return () => {
       window.removeEventListener('storage', other);
-      made.controller.stop();
+      controller.stop();
+      paper.link = alone;
     };
   }, [made]);
   const view = useSyncView(controller);
+  // Who runs the paper account, and the name of that device.
+  const { paperOn } = view;
+  useEffect(() => void paperStores.live.reload(), [paperOn]);
 
   // The charts that are open, for "Open its charts" on another device.
   const w = o.ws.current as Workspace;

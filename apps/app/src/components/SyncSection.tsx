@@ -17,6 +17,7 @@ const text = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Tha
 export function AccountSettings({
   user,
   status,
+  offline,
   sync,
   siteUrl,
   platformUrl,
@@ -26,6 +27,8 @@ export function AccountSettings({
 }: {
   user: User | null;
   status: CloudStatus | null;
+  /** Openwick could not be reached at the start. It is tried again by itself. */
+  offline: boolean;
   sync: SyncUi;
   siteUrl: string;
   /** Shown if it is not openwick.io. */
@@ -34,6 +37,14 @@ export function AccountSettings({
   onSignOut(): void;
   onDone(): void;
 }) {
+  if (!user && offline)
+    return (
+      <CloudCard
+        status={{ kind: 'problem', text: 'Offline' }}
+        line="Openwick is not reachable. You are signed in again by itself when it is."
+        testId="account-offline"
+      />
+    );
   if (!user)
     return (
       <div className="set-card">
@@ -42,8 +53,8 @@ export function AccountSettings({
           <span className="set-text">
             <b>Not signed in</b>
             <small>
-              Sign in to sync your drawings, layouts and watchlist. Sync is a paid cloud service.
-              The app itself is free and works without an account.
+              Sign in to sync your drawings, layouts, watchlist and paper trading. Sync is a paid
+              cloud service. The app itself is free and works without an account.
             </small>
           </span>
           <button type="button" className="btn primary" onClick={onSignIn}>
@@ -127,7 +138,7 @@ function SyncSection({
         : (v.note ??
           (on && v.last
             ? `Last synced ${when(v.last)}`
-            : 'Drawings, layouts and watchlist on all your devices.'));
+            : 'Drawings, layouts, watchlist and paper trading on all your devices.'));
   const button = v.browser ? (
     <button type="button" className="btn" onClick={() => c.cancel()}>
       Cancel
@@ -350,6 +361,7 @@ function DeviceName(p: { name: string; save(name: string): Promise<void>; childr
 function label(x: { device: string; kept?: Kept }): string {
   if (!x.kept) return x.device;
   if (x.kept.kind === 'layout') return `Layout “${x.kept.layout.name}”, changed on two devices`;
+  if (x.kept.kind === 'paper') return 'Paper trading account';
   return x.kept.kind === 'drawings' ? 'Before a restore' : 'One drawing, changed on two devices';
 }
 
@@ -377,6 +389,7 @@ function Versions({ sync, onDone }: { sync: SyncUi; onDone(): void }) {
       if (!k) await sync.restoreDrawings(await c.version(market, x.rev!));
       else if (k.kind === 'layout') sync.restoreLayout(k.layout);
       else if (k.kind === 'drawings') await sync.restoreDrawings(k.items);
+      else if (k.kind === 'paper') await c.usePaper(k.account);
       else {
         const { drawing } = k;
         await sync.restoreDrawings([...sync.current().filter((d) => d.id !== drawing.id), drawing]);
@@ -416,7 +429,8 @@ function Backups({ sync, list, onDone }: { sync: SyncUi; list: Backup[]; onDone(
   return (
     <div className="set-inner">
       <p className="fine">
-        Restore brings these back. Newer charts stay.
+        Restore brings these back. Newer charts stay. If you have a paper account here already, the
+        old one goes to the older versions.
         {list.some(foreign) && ` Charts of another account are added to ${email}.`}
       </p>
       <ul className="sync-devices">
@@ -425,9 +439,13 @@ function Backups({ sync, list, onDone }: { sync: SyncUi; list: Backup[]; onDone(
             <span>
               {when(b.at)}
               <small>
-                {[foreign(b) ? `Charts of ${b.owner}` : WHY[b.why], howMany(b) || 'watchlist'].join(
-                  ', ',
-                )}
+                {[
+                  foreign(b) ? `Charts of ${b.owner}` : WHY[b.why],
+                  b.paper && 'paper trading',
+                  howMany(b) || (!b.paper && 'watchlist'),
+                ]
+                  .filter(Boolean)
+                  .join(', ')}
               </small>
             </span>
             <button

@@ -6,7 +6,13 @@ import { orderPrice, type Instrument, type Order } from '../../trade/types';
 import type { Trading } from '../../trade/useTrading';
 import { Icon } from '../icons';
 import { Modal } from '../ui';
-import { AccountMenu, AccountTools, ExchangeNotes, StartTrading } from './AccountMenu';
+import {
+  AccountMenu,
+  AccountTools,
+  ExchangeNotes,
+  RunsElsewhere,
+  StartTrading,
+} from './AccountMenu';
 import './trade.css';
 
 type Tab = 'positions' | 'orders' | 'history' | 'balances';
@@ -515,6 +521,7 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
         )}
       </div>
       <ExchangeNotes t={t} />
+      <RunsElsewhere t={t} />
       {'partial' in t.state && t.state.partial === true && (
         <div className="acc-note" role="status">
           <span>There is more in this account than Openwick can show.</span>

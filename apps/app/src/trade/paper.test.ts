@@ -85,6 +85,54 @@ describe('paper account', () => {
     expect(a.preview(buy('0.1'), '50000').quote).toMatchObject({ qty: '0.1', value: '5001' });
   });
 
+  it('another device runs it: it is shown, but prices and orders change nothing', async () => {
+    const a = await open();
+    await a.start('USDT');
+    await a.place(buy('0.1', { kind: { type: 'limit', price: '49000' } }), '50000');
+    let away: string | null = 'pc';
+    let waiting = false;
+    const changed: boolean[] = [];
+    a.link = {
+      away: () => away,
+      waiting: () => waiting,
+      turn: async () => undefined,
+      changed: (u) => changed.push(u),
+    };
+    await a.reload();
+    expect(a.get()).toMatchObject({ status: 'ready', away: 'pc' });
+    const before = data.get('p');
+    await a.price(BTC.id, '48000');
+    await expect(a.place(buy('0.1'), '50000')).rejects.toThrow('another device');
+    away = null;
+    waiting = true;
+    await a.price(BTC.id, '48000');
+    expect(data.get('p')).toBe(before);
+    waiting = false;
+    await a.price(BTC.id, '48000');
+    expect(a.get().account?.holdings[BTC.id]?.qty).toBe('0.1');
+    await a.place(buy('0.1'), '50000');
+    expect(changed).toEqual([false, true]);
+  });
+
+  it('takes an account from sync only as a whole, and only if nothing changed meanwhile', async () => {
+    const a = await open();
+    await a.start('USDT');
+    await a.place(buy('0.1'), '50000');
+    const raw = data.get('p') as string;
+    const account = JSON.parse(raw) as Record<string, unknown>;
+    expect(await a.check(account)).toBe(true);
+    expect(await a.check({ ...account, options: { x: 1 } })).toBe(false); // from a newer app
+    expect(await a.check({ cash: 5 })).toBe(false);
+    expect(await a.swap('old', '{}')).toBe('changed');
+    await a.reset('USDT');
+    const now = data.get('p') as string;
+    expect(await a.swap(now, raw)).toBe('done');
+    expect(a.get().account?.holdings[BTC.id]?.qty).toBe('0.1');
+    full = true;
+    expect(await a.swap(raw, now)).toBe('full');
+    expect(data.get('p')).toBe(raw);
+  });
+
   it('a damaged account is reported and can be started again', async () => {
     data.set('p', '{"cash":');
     const a = await open();

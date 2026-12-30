@@ -23,14 +23,20 @@ import {
   packDrawings,
   packKept,
   packLayout,
+  packPaper,
   packSetup,
   canSync,
   packWatch,
   readDrawings,
   readKept,
   readLayout,
+  readPaper,
   readWatch,
+  isUnusedPaper,
+  parsePaper,
   type Kept,
+  type PaperAccount,
+  type PaperDoc,
   type Setup,
 } from './records';
 
@@ -53,6 +59,16 @@ export interface Host {
   writeLayouts(list: LayoutPreset[]): boolean;
   readWatchlist(): string[];
   writeWatchlist(list: string[]): boolean;
+  /** The paper trading account as it is stored, or null. */
+  readPaper(): string | null;
+  /** Replaces it, unless it is not `before` any more. Null removes it. No order is filled in between. */
+  swapPaper(before: string | null, next: string | null): Promise<'done' | 'changed' | 'full'>;
+  /** False: this app cannot handle this account. Throws when that cannot be said now. */
+  checkPaper(account: PaperAccount): Promise<boolean>;
+  /** The one of this device was replaced, although the user had traded with it. `device`: which one goes on. */
+  paperLost?(account: PaperAccount, device: string): void;
+  /** Another device runs the paper account now, or this one does again. */
+  paperMoved?(): void;
   setup(): Setup;
   /** Opens the charts a new installation starts with. */
   resetSetup(): boolean;
@@ -109,6 +125,8 @@ export interface Main {
   setupAt: number;
   sending: (Sending & { doc: unknown })[] | null;
 }
+/** `acts`: Notes.paper.acts when both sides were the same. Only on this device. */
+type PaperBase = PaperDoc & { acts?: number };
 /** What is known about a record on the server. */
 interface Entry {
   rev: number;
@@ -132,7 +150,7 @@ export interface SetupEntry {
 export class Busy extends Error {}
 export class StorageFull extends Error {}
 
-const HANDLED = 'drawings,kept,layout,setup,watchlist:1';
+const HANDLED = 'drawings,kept,layout,paper,setup,watchlist:1';
 export const MAX_LAYOUTS = 50;
 /** As many as the app keeps (sanitizeWorkspace). */
 export const MAX_WATCHED = 500;
@@ -166,6 +184,10 @@ export interface Outcome {
   many: boolean;
   /** Other devices deleted so much that the user has to decide first. Nothing of it was applied yet. */
   ask: Losses | null;
+  /** The paper account of this device was replaced by the one of the server. */
+  paper: boolean;
+  /** The paper account on the server needs a newer app. */
+  paperNewer: boolean;
 }
 /** How many things of this device other devices deleted. */
 export interface Losses {
@@ -183,14 +205,28 @@ const isMuch = (l: Losses, here: Losses): boolean =>
   (here.drawings >= 5 && l.drawings > here.drawings / 2) ||
   (here.layouts >= 5 && l.layouts > here.layouts / 2);
 
+const nothing = (): Outcome => ({
+  tooBig: [],
+  full: false,
+  held: 0,
+  odd: [],
+  many: false,
+  ask: null,
+  paper: false,
+  paperNewer: false,
+});
+
 export class Engine {
   private data = new Map<string, unknown>();
   private changes = new Map<string, unknown>();
   /** Refused in this run, so not tried again before the next one. */
   private readonly skip = new Set<string>();
-  private out: Outcome = { tooBig: [], full: false, held: 0, odd: [], many: false, ask: null };
+  private out: Outcome = nothing();
 
   /** Whether deletions may be applied now, or are collected in `waiting` (record → how many). */
+  /** This device may send. If not (no plan), its paper account is its own. */
+  private sends = true;
+  private paperOdd = false;
   private deletions: 'collect' | 'apply' | 'keep' = 'collect';
   private readonly waiting = new Map<string, number>();
 
@@ -232,15 +268,22 @@ export class Engine {
     return this.notes.get() ?? NO_NOTES;
   }
 
-  async run(opts: { send: boolean; setupNow?: boolean; decision?: Decision }): Promise<Outcome> {
+  /** `claim`: this device wants to run the paper account from now on. It does as soon as the server has accepted that. */
+  async run(opts: {
+    send: boolean;
+    setupNow?: boolean;
+    claim?: boolean;
+    decision?: Decision;
+  }): Promise<Outcome> {
+    this.sends = opts.send;
     this.data = await this.store.load();
     this.changes = new Map();
-    this.out = { tooBig: [], full: false, held: 0, odd: [], many: false, ask: null };
+    this.out = nothing();
     this.skip.clear();
     if (!this.main) return this.out;
     if (this.myNotes().mark < this.main.mark) {
       // The system stopped the app before the last changes were on disk, or the data was cleared.
-      for (const kind of ['drawings', 'layout', 'watchlist'])
+      for (const kind of ['drawings', 'layout', 'watchlist', 'paper'])
         for (const name of this.names(kind))
           this.put(entryKey(kind, name), { ...this.entry(kind, name), unsure: true });
       await this.commit();
@@ -252,8 +295,7 @@ export class Engine {
       await this.pull();
       await this.mergeAll(opts.decision);
       this.out.odd = [];
-      if (!opts.send || !(await this.collect(opts.setupNow === true)) || !(await this.send()))
-        break;
+      if (!opts.send || !(await this.collect(opts)) || !(await this.send())) break;
     }
     // Why something is held back: made with a newer version, or something on this device.
     for (const m of this.names('drawings')) {
@@ -271,6 +313,10 @@ export class Engine {
       else this.out.many = true;
     }
     if (this.entry('watchlist', 'main')?.held) this.out.held++;
+    if (this.entry('paper', 'main')?.held && this.paperOdd) {
+      this.out.held++;
+      this.out.paperNewer = true;
+    }
     return this.out;
   }
 
@@ -297,6 +343,8 @@ export class Engine {
         else if (i.kind === 'layout') layouts.set(i.name, { raw, rev: i.rev, at: i.at });
         else if (i.kind === 'watchlist' && i.name === 'main')
           this.mergeWatchlist({ raw, rev: i.rev, at: i.at });
+        else if (i.kind === 'paper' && i.name === 'main')
+          await this.mergePaper({ raw, rev: i.rev, at: i.at });
         else if (i.kind === 'setup') {
           this.put(entryKey('setup', i.name), { rev: i.rev, doc: null });
           this.put(`s/${i.name}`, i.deleted ? undefined : { device: i.name, raw, at: i.at });
@@ -334,6 +382,7 @@ export class Engine {
       await this.mergeLayouts(new Map());
     };
     this.mergeWatchlist(null);
+    await this.mergePaper(null);
     this.deletions = 'collect';
     await merge();
     this.out.ask = null;
@@ -515,6 +564,87 @@ export class Engine {
     if (from || e?.unsure) this.put(key, { rev: from?.rev ?? e!.rev, doc: theirs } satisfies Entry);
   }
 
+  /**
+   * Two paper accounts cannot be added up, so one device runs it and the others show it. If two changed it anyway, the one on
+   * the server goes on. That of this device is kept if the user had traded with it: orders that were only filled here are
+   * filled there as well.
+   */
+  private async mergePaper(news: { raw: unknown; rev: number; at: number } | null): Promise<void> {
+    const key = entryKey('paper', 'main');
+    const e = this.entry('paper', 'main');
+    const from = news ?? e?.held;
+    const known = (e?.doc ?? null) as PaperBase | null;
+    let theirs = known;
+    if (from) {
+      theirs = from.raw === null ? null : readPaper(from.raw);
+      this.paperOdd = false;
+      const good = theirs && (await this.host.checkPaper(theirs.account).catch(() => null));
+      if (from.raw !== null && !good) {
+        this.paperOdd = good !== null || !theirs;
+        // It goes on with a newer app. Filling orders here as well would only make a second account.
+        const n = this.myNotes();
+        if (this.sends && this.paperOdd && !n.paper.away)
+          this.saveNotes({ ...n, paper: { ...n.paper, away: theirs?.device ?? 'newer' } });
+        return this.put(key, { rev: 0, doc: null, ...e, held: from });
+      }
+    }
+    const me = this.main.device;
+    for (;;) {
+      const raw = this.host.readPaper();
+      const mine = parsePaper(raw);
+      const { paper } = this.myNotes();
+      const base = e?.unsure ? null : known;
+      let lost = false;
+      let take = false;
+      if (theirs && (!mine || same(mine, theirs.account))) take = true;
+      else if (theirs && mine && !base) {
+        // The server may have gone back to an older state while this device ran the account.
+        const ran = theirs.device === me && !paper.away && !e?.unsure;
+        take = !ran && (isUnusedPaper(mine) || !isUnusedPaper(theirs.account));
+        lost = take && !isUnusedPaper(mine);
+      } else if (theirs && base) {
+        const moved = !same(theirs.account, base.account) || theirs.device !== base.device;
+        take = same(mine, base.account) || moved;
+        lost = take && !same(mine, base.account) && paper.acts !== base.acts;
+      }
+      if (theirs && take) {
+        const equal = same(mine, theirs.account);
+        const fresh = lost && mine ? this.unkept([{ kind: 'paper', account: mine }]) : [];
+        if (fresh.length) {
+          await this.keep(fresh);
+          continue; // an order may have been filled meanwhile
+        }
+        if (!equal && this.host.busy()) throw new Busy();
+        const away = this.sends && theirs.device !== me ? theirs.device : null;
+        // Stops filling orders here before anything else.
+        if (!equal || away !== paper.away) {
+          const n = this.myNotes();
+          this.saveNotes({ ...n, mark: this.nextMark(), paper: { ...n.paper, away } });
+        }
+        if (!equal) {
+          const done = await this.host.swapPaper(raw, JSON.stringify(theirs.account));
+          if (done === 'changed') continue;
+          if (done === 'full') throw new StorageFull();
+          this.out.paper = true;
+        }
+        const { acts } = this.myNotes().paper;
+        if (from || !e || e.unsure || known?.acts !== acts)
+          this.put(key, { rev: from?.rev ?? e!.rev, doc: { ...theirs, acts } } satisfies Entry);
+        if (lost && mine && !e?.unsure) this.host.paperLost?.(mine, theirs.device);
+        return;
+      }
+      if (paper.away) {
+        const n = this.myNotes();
+        this.saveNotes({ ...n, mark: this.nextMark(), paper: { ...n.paper, away: null } });
+      }
+      if (from || e?.unsure) {
+        const doc = theirs && { ...theirs, acts: known?.acts };
+        this.put(key, { rev: from?.rev ?? e!.rev, doc } satisfies Entry);
+      }
+      return;
+    }
+  }
+
   private async mergeLayouts(
     news: Map<string, { raw: unknown; rev: number; at: number }>,
   ): Promise<void> {
@@ -622,10 +752,30 @@ export class Engine {
   }
 
   // ---- sending
-  private async collect(setupNow: boolean): Promise<boolean> {
+  private async collect({
+    setupNow,
+    claim,
+  }: {
+    setupNow?: boolean;
+    claim?: boolean;
+  }): Promise<boolean> {
     const list: { kind: string; name: string; rev: number; doc: unknown; body: object | null }[] =
       [];
     const now = this.now();
+    const p = this.entry('paper', 'main');
+    const account = p?.held ? null : parsePaper(this.host.readPaper());
+    if (account) {
+      const base = (p?.doc ?? null) as PaperBase | null;
+      const { away, acts } = this.myNotes().paper;
+      const { device } = this.main;
+      const doc: PaperBase = { account, device, acts };
+      if (
+        base
+          ? (claim || !away) && (base.device !== device || !same(account, base.account))
+          : !isUnusedPaper(account)
+      )
+        list.push({ kind: 'paper', name: 'main', rev: p?.rev ?? 0, doc, body: packPaper(doc) });
+    }
     for (const [k, v] of this.data) {
       if (!k.startsWith('k/')) continue;
       const e = v as KeptEntry;
@@ -737,7 +887,13 @@ export class Engine {
           this.put(k, x.data ? { ...(x.doc as KeptEntry), rev: a.rev } : undefined);
         } else {
           const e = this.data.get(key) as Entry | undefined;
-          if ((e?.rev ?? 0) < (a.rev ?? 0)) this.put(key, { rev: a.rev!, doc: x.doc });
+          if ((e?.rev ?? 0) < (a.rev ?? 0))
+            this.put(key, {
+              rev: a.rev!,
+              doc: x.doc,
+              // It was sent, but what is on this device may still be older.
+              ...(e?.unsure ? { unsure: true } : {}),
+            } satisfies Entry);
         }
       } else if (x.kind === 'kept' && a?.status === 'conflict') {
         // The name comes from the content: another device saved, or removed, exactly this one.
@@ -749,6 +905,10 @@ export class Engine {
     });
     this.setMain({ sending: null });
     await this.commit();
+    // Only now: the account is run by the one the server has accepted.
+    const n = this.myNotes();
+    if (n.paper.away && list.some((x, i) => x.kind === 'paper' && answers[i]?.status === 'saved'))
+      this.saveNotes({ ...n, paper: { ...n.paper, away: null } });
     return true;
   }
 }
