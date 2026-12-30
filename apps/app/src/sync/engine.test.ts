@@ -786,6 +786,33 @@ describe('another device deleted a lot', () => {
     expect(cloud.pushes).toBe(pushes);
   });
 
+  it('keep them: also on a device that lost its sync state', async () => {
+    const { a, b } = await wiped();
+    await b.sync(no);
+    await b.sync({ decision: { losses: ask, keep: true } });
+    for (const k of [...a.db.keys()]) if (k.startsWith('r/')) a.db.delete(k);
+    a.db.set('main', { ...a.main(), since: 0 });
+    await a.sync(no);
+    expect(ids(a).sort()).toEqual([...many].sort());
+    expect(a.readLayouts()).toHaveLength(1);
+  });
+
+  it('asks again when the deletion was not saved on the disk', async () => {
+    const { a, b, cloud } = await wiped();
+    const disk = new Map(b.disk);
+    await b.sync();
+    expect(ids(b)).toEqual([]);
+    b.disk = disk;
+    b.start();
+    const { rev } = cloud.items.get('drawings/BTCUSDT')!;
+    expect((await b.sync(no)).ask!.drawings).toBe(31);
+    expect(ids(b)).toHaveLength(30);
+    expect(cloud.items.get('drawings/BTCUSDT')!.rev).toBe(rev);
+    await b.sync({ decision: { losses: ask, keep: false } });
+    await settle([a, b]);
+    for (const d of [a, b]) expect(ids(d)).toEqual([]);
+  });
+
   it('a few deletions need no question', async () => {
     const { all } = devices('pc', 'phone');
     const [a, b] = all as [Device, Device];
@@ -818,6 +845,9 @@ describe('backups on the device', () => {
     const [first] = await backups(a);
     expect(first).toMatchObject({ why: 'sync', drawings: 2, layouts: 1 });
     await restoreBackup(a, a, a.notes, first!.id, 50);
+    // Counts as an edit of now, so it also wins on a device that has to compare everything again.
+    expect(Object.keys(a.notes.get()!.t['drawings/BTCUSDT']!).sort()).toEqual(['1', '2', 'new']);
+    expect(a.notes.get()!.gone['drawings/BTCUSDT']).toEqual({});
     await settle(all);
     for (const d of all) {
       expect(ids(d).sort()).toEqual(['1', '2', 'new']);

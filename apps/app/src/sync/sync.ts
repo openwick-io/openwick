@@ -124,6 +124,8 @@ export class SyncController {
   /** The token has the permission to sync. */
   private allowed = false;
   private decision: Decision | undefined;
+  /** Waiting for the user to say what happens with the data of the other account. */
+  private choosing = false;
 
   constructor(
     private readonly session: AuthSession,
@@ -186,6 +188,7 @@ export class SyncController {
     this.user = now;
     this.info = null;
     this.decision = undefined;
+    this.choosing = false;
     this.ask(null);
     if (!now || !canCompress()) return this.show(HIDDEN);
     await this.look();
@@ -228,7 +231,7 @@ export class SyncController {
         : readSetup((data?.get(`s/${d.id}`) as SetupEntry | undefined)?.raw ?? null),
     }));
     this.show({
-      state: this.on ? 'on' : i.level === 'none' && !i.on ? 'plan' : 'off',
+      state: this.on ? 'on' : i.level === 'none' && !i.on ? 'plan' : this.choosing ? 'ask' : 'off',
       owner: f?.email ?? null,
       email: this.user?.email ?? '',
       level: i.level,
@@ -271,13 +274,8 @@ export class SyncController {
       const f = this.flag;
       if (this.info.level === 'none' && !this.info.on) return void (await this.present());
       const other = !!f && (f.user !== this.user.id || f.base !== this.api.base);
-      if (other && !choice)
-        return this.show({
-          state: 'ask',
-          owner: f.email,
-          email: this.user.email ?? '',
-          copy: this.info.on,
-        });
+      this.choosing = other && !choice;
+      if (this.choosing) return void (await this.present());
       // Not while a window of the app is syncing.
       const work = () => this.join(true, other, false, other && choice === 'replace');
       const { locks } = navigator as Navigator & { locks?: LockManager };
@@ -358,6 +356,7 @@ export class SyncController {
   turnOff(): void {
     const f = this.flag;
     if (f) this.setFlag({ ...f, on: false });
+    this.choosing = false;
     this.ask(null);
     this.show({ note: null, last: null });
     void this.present();
