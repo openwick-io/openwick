@@ -135,7 +135,8 @@ pnpm typecheck && pnpm lint && pnpm test
 
 See [docs/development.md](docs/development.md) for the desktop app, tests and layout, and
 [CONTRIBUTING](.github/CONTRIBUTING.md) before opening a pull request. Releases are described in
-[docs/RELEASING.md](docs/RELEASING.md); the history is in [CHANGELOG.md](CHANGELOG.md).
+[docs/RELEASING.md](docs/RELEASING.md); what changed is in the
+[releases](https://github.com/openwick-io/openwick/releases).
 
 ## Roadmap
 
