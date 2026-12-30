@@ -15,9 +15,8 @@ paper trading.
 
 All of them are built from the official documentation and checked by automatic tests.
 
-**Real money is off.** A real account is view only until its exchange is in `LIVE_ORDERS`
-(`apps/app/src-tauri/src/exchange.rs`), and that list is empty. An exchange is added on its own, after orders were tried there
-with an account: place, move, cancel, open, close, set and move take profit and stop loss. Demo accounts can trade.
+**Real money** is possible at every exchange in `LIVE_ORDERS` (`apps/app/src-tauri/src/exchange.rs`). An exchange that is not
+in the list is view only. A real account starts view only too: the user turns trading on and sets a limit per order.
 
 The window for confirmations was opened in a real build on Linux only, not on macOS or Windows.
 
@@ -49,7 +48,7 @@ open:
 
 - Bitget was tried with a demo account, spot and futures, in one-way and hedge mode: leverage, limit order, cancel, open,
   close, reverse, take profit and stop loss, grid, cancel all. Moving a limit order was not possible: the key was not allowed
-  to. The other exchanges were not tried with an account.
+  to. The review did not try the other exchanges with an account.
 - Bitget has a leverage for cross and one for isolated in each market, and takes the mode from each order. The choice made in
   Openwick is kept next to the journal. Without one, no order is sent.
 - If a stop loss is missing after a change, it is set again. When that fails too, the app says so.

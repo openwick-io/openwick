@@ -22,9 +22,16 @@ use zeroize::Zeroizing;
 /// Not the service of `auth.rs`: the main window can read that one.
 const SERVICE: &str = "io.openwick.exchange";
 const TRUSTED: &str = "trusted";
-/// The exchanges where orders with real money are possible. An exchange is added only after orders were tried there with an
-/// account, see `docs/EXCHANGES.md`.
-const LIVE_ORDERS: &[&str] = &[];
+/// The exchanges where orders with real money are possible. Take one out to make its real accounts view only.
+const LIVE_ORDERS: &[&str] = &[
+    "binance",
+    "binance-futures",
+    "bitget",
+    "bitunix",
+    "bybit",
+    "kraken",
+    "kraken-futures",
+];
 
 struct Keychain;
 
@@ -453,4 +460,17 @@ pub async fn trusted_close(app: AppHandle, b: State<'_, Exchange>) -> Result<(),
     b.reply(None, false);
     close(&app, &b).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn real_orders_name_exchanges_that_exist() {
+        for id in super::LIVE_ORDERS {
+            assert!(
+                super::adapters::all().iter().any(|a| a.info().id == *id),
+                "{id}"
+            );
+        }
+    }
 }
