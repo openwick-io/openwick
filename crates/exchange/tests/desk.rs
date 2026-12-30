@@ -33,6 +33,7 @@ fn dir() -> PathBuf {
     p
 }
 fn desk(dir: &Path, safe: &Arc<Safe>, net: &Arc<FakeBitget>, live: bool) -> Desk {
+    let live: &[&str] = if live { &["bitget"] } else { &[] };
     Desk::open(dir, safe.clone(), net.clone(), Arc::new(Now), live).unwrap()
 }
 fn new(env: Env) -> NewAccount {
@@ -161,13 +162,13 @@ fn a_real_account_only_gets_less_careful_after_a_question() {
         with(|a| a.max_value = Some(Decimal::from(501))),
         with(|a| a.max_value = None),
         with(|a| a.ask = WhenAsk::Orders),
+        with(|a| a.name = "Other".into()),
     ] {
         assert!(old.loosened(&new).is_some(), "{new:?}");
     }
     // Changes that do not.
     for new in [
         old.clone(),
-        with(|a| a.name = "Other".into()),
         with(|a| a.max_value = Some(Decimal::from(400))),
         off.clone(),
     ] {
@@ -181,4 +182,54 @@ fn a_real_account_only_gets_less_careful_after_a_question() {
     assert!(demo(false).loosened(&demo(true)).is_none());
     // What was sent as the kind of account does not matter, only what is stored.
     assert!(off.loosened(&demo(true)).is_some());
+}
+
+#[tokio::test]
+async fn an_open_question_is_not_forgotten_with_the_account() {
+    let (dir, safe) = (dir(), Arc::new(Safe::default()));
+    let net = FakeBitget::new(Mood::Loses);
+    let d = desk(&dir, &safe, &net, false);
+    let a = d.connect(new(Env::Demo)).await.unwrap();
+    assert!(d.left_open(&a.id).await.unwrap().is_empty());
+    let (_, conn, plan) = d.plan(&a.id, &buy()).await.unwrap();
+    d.run(&a.id, &conn, plan).await.unwrap();
+    assert_eq!(d.left_open(&a.id).await.unwrap().len(), 1);
+    // Also right after a start, before the account was used.
+    drop((d, conn));
+    let d = desk(&dir, &safe, &net, false);
+    assert_eq!(d.left_open(&a.id).await.unwrap().len(), 1);
+    // The same key again would be a second account that knows nothing of it.
+    let e = d.connect(new(Env::Demo)).await.unwrap_err();
+    assert_eq!(e, "This key is already connected as Mine.");
+    // Another key for the same account keeps the lock.
+    *net.mood.lock().unwrap() = Mood::Ok;
+    let again = NewAccount {
+        keys: Keys::new("other", "other", "other"),
+        replace: Some(a.id.clone()),
+        ..new(Env::Demo)
+    };
+    d.connect(again).await.unwrap();
+    let (_, conn, plan) = d.plan(&a.id, &buy()).await.unwrap();
+    assert!(d.run(&a.id, &conn, plan).await.is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn others_on_this_computer_cannot_read_the_accounts() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = dir();
+    let _d = desk(&dir, &Arc::default(), &FakeBitget::new(Mood::Ok), false);
+    let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
+#[tokio::test]
+async fn a_name_cannot_hide_anything() {
+    let (dir, safe) = (dir(), Arc::new(Safe::default()));
+    let d = desk(&dir, &safe, &FakeBitget::new(Mood::Ok), false);
+    let odd = NewAccount {
+        name: "Ma\u{202e}in\u{200b}".into(),
+        ..new(Env::Demo)
+    };
+    assert_eq!(d.connect(odd).await.unwrap().name, "Main");
 }

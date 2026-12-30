@@ -22,8 +22,16 @@ use zeroize::Zeroizing;
 /// Not the service of `auth.rs`: the main window can read that one.
 const SERVICE: &str = "io.openwick.exchange";
 const TRUSTED: &str = "trusted";
-/// Orders with real money. Off in released versions until the security review is done.
-const LIVE_ORDERS: bool = cfg!(feature = "live-orders");
+/// The exchanges where orders with real money are possible. Take one out to make its real accounts view only.
+const LIVE_ORDERS: &[&str] = &[
+    "binance",
+    "binance-futures",
+    "bitget",
+    "bitunix",
+    "bybit",
+    "kraken",
+    "kraken-futures",
+];
 
 struct Keychain;
 
@@ -111,6 +119,20 @@ impl Exchange {
     }
 }
 
+/// Whether an address is a page that came with the app. The windows never show anything else.
+pub fn own_page(url: &tauri::Url) -> bool {
+    let at = (url.scheme(), url.host_str(), url.port());
+    matches!(
+        at,
+        ("tauri", Some("localhost"), None) | ("http" | "https", Some("tauri.localhost"), None)
+    ) || (cfg!(debug_assertions) && at == ("http", Some("localhost"), Some(5173)))
+}
+
+/// A file the page made itself, for saving charts and tables. To the web view a download starts like a visit.
+pub fn own_file(url: &tauri::Url) -> bool {
+    url.scheme() == "blob" && url.path().parse().is_ok_and(|u| own_page(&u))
+}
+
 /// Opens the trusted window with a question. Never over an open one.
 fn open(app: &AppHandle, page: Confirm) -> Result<(), String> {
     let b = app.state::<Exchange>();
@@ -123,7 +145,7 @@ fn open(app: &AppHandle, page: Confirm) -> Result<(), String> {
         .inner_size(440.0, 460.0)
         .min_inner_size(380.0, 380.0)
         .center()
-        .on_navigation(|url| url.path() == "/trusted.html");
+        .on_navigation(|url| own_page(url) && url.path() == "/trusted.html");
     // Shares no storage, cache or service worker with the main window. On Linux a private window cannot load the pages
     // that come with the app (tauri-runtime-wry registers their address only once), so it has a folder of its own. The
     // page saves nothing.
@@ -164,7 +186,8 @@ fn open(app: &AppHandle, page: Confirm) -> Result<(), String> {
 pub struct Overview {
     exchanges: Vec<Info>,
     accounts: Vec<Account>,
-    live_orders: bool,
+    /// Exchanges where orders with real money are possible.
+    live_orders: &'static [&'static str],
 }
 
 async fn overview(app: &AppHandle, b: &Exchange) -> Result<Overview, String> {
@@ -172,7 +195,7 @@ async fn overview(app: &AppHandle, b: &Exchange) -> Result<Overview, String> {
     Ok(Overview {
         exchanges: adapters::all().iter().map(|a| a.info()).collect(),
         accounts: desk.accounts().await,
-        live_orders: desk.live_orders(),
+        live_orders: LIVE_ORDERS,
     })
 }
 
@@ -203,7 +226,8 @@ pub async fn exchange_connect(
     let desk = b.desk(&app).await?;
     if let Some(id) = &entered.account {
         let a = desk.account(id).await?;
-        if a.env == Env::Live && a.trading {
+        // Also while trading is off: the question for turning it on does not speak of the key.
+        if a.env == Env::Live {
             let show = Show::question("Use another key for this account");
             if !ask(&app, &b, &a, exchange_name(&a), &show).await? {
                 return Ok(None);
@@ -234,7 +258,16 @@ pub async fn exchange_save(
 ) -> Result<Option<Account>, String> {
     let desk = b.desk(&app).await?;
     let old = desk.check(&account).await?;
-    if let Some(show) = old.loosened(&account) {
+    if let Some(mut show) = old.loosened(&account) {
+        if !old.trading && account.trading {
+            let (_, c) = desk.get(&old.id).await?;
+            if c.rights().await?.withdraw.is_none() {
+                show.warnings.push(format!(
+                    "{} does not say if this key can withdraw. Check that it cannot.",
+                    exchange_name(&old)
+                ));
+            }
+        }
         if !ask(&app, &b, &old, exchange_name(&old), &show).await? {
             return Ok(None);
         }
@@ -247,8 +280,18 @@ pub async fn exchange_remove(
     app: AppHandle,
     b: State<'_, Exchange>,
     account: String,
-) -> Result<(), String> {
-    b.desk(&app).await?.remove(&account).await
+) -> Result<bool, String> {
+    let desk = b.desk(&app).await?;
+    let a = desk.account(&account).await?;
+    if a.env == Env::Live {
+        if let Some(q) = desk.left_open(&account).await?.first() {
+            let name = exchange_name(&a);
+            if !ask(&app, &b, &a, name, &Show::unlock(&q.what, name)).await? {
+                return Ok(false);
+            }
+        }
+    }
+    desk.remove(&account).await.map(|()| true)
 }
 
 /// What the key may do, read again.
@@ -417,4 +460,17 @@ pub async fn trusted_close(app: AppHandle, b: State<'_, Exchange>) -> Result<(),
     b.reply(None, false);
     close(&app, &b).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn real_orders_name_exchanges_that_exist() {
+        for id in super::LIVE_ORDERS {
+            assert!(
+                super::adapters::all().iter().any(|a| a.info().id == *id),
+                "{id}"
+            );
+        }
+    }
 }

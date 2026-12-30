@@ -56,6 +56,32 @@ const FINAL: &[(&str, &str)] = &[
         "The price is too far from the market.",
     ),
     ("iocWouldNotExecute", "Nobody took the order at this price."),
+    (
+        "postWouldExecute",
+        "This price would fill at once, and the order may only wait.",
+    ),
+    (
+        "wouldNotReducePosition",
+        "There is nothing to close with this order.",
+    ),
+    ("selfFill", "This would trade with your own order."),
+    ("tooManyOrders", "Too many open orders."),
+    (
+        "marketIsPostOnly",
+        "This market only takes waiting orders right now.",
+    ),
+    (
+        "marketIsCancelOnly",
+        "Kraken only accepts cancellations right now.",
+    ),
+    (
+        "wouldProcessAfterSpecifiedTime",
+        "Kraken was too slow, so the order was not placed.",
+    ),
+    (
+        "fixedLeverageTooHigh",
+        "The leverage is too high for this size.",
+    ),
 ];
 
 fn why(code: &str) -> Option<String> {
@@ -337,18 +363,36 @@ impl Adapter for KrakenFutures {
         vec![
             Call::get("/openorders", &[]).private(),
             Call::post("/orders/status", &[("cliOrdIds", id)]).private(),
+            // The one before forgets an order five seconds after it was filled.
+            Call::get("/fills", &[]).private(),
         ]
     }
     fn read_found(&self, v: &Value, id: &str) -> Option<Found> {
         let hit = |o: &Value, venue: &str| {
             (o["cliOrdId"] == id).then(|| Found {
                 venue_id: text(&o[venue]),
+                dead: false,
             })
         };
+        let ended = |o: &Value| {
+            let f = hit(&o["order"], "orderId")?;
+            let ends = ["REJECTED", "CANCELLED"];
+            let dead = o["error"] != "REJECTED_AFTER_EXECUTION"
+                && Found::new(
+                    String::new(),
+                    &text(&o["status"]),
+                    &ends,
+                    dec(&o["order"]["filled"]),
+                )
+                .dead;
+            Some(Found { dead, ..f })
+        };
+        let fills = v["fills"].as_array().into_iter().flatten();
         let open = v["openOrders"].as_array().into_iter().flatten();
         let done = v["orders"].as_array().into_iter().flatten();
         open.filter_map(|o| hit(o, "order_id"))
-            .chain(done.filter_map(|o| hit(&o["order"], "orderId")))
+            .chain(done.filter_map(ended))
+            .chain(fills.filter_map(|o| hit(o, "order_id")))
             .next()
     }
 

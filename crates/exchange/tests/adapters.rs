@@ -538,8 +538,163 @@ fn futures_accounts_are_read() {
                 json!({ "orderList": [], "total": 0 }),
                 json!([{ "id": "123", "positionId": "12345678", "symbol": "BTCUSDT", "tpPrice": "70000", "slPrice": "50000", "slQty": "0.01" }]),
             ],
-            &[],
+            &Bitunix.read_markets(&fixture("bitunix")),
         )
         .unwrap();
     assert!(s.hedge && s.orders[0].side == Side::Sell && s.orders[0].stop_loss == Some(d("50000")));
+}
+
+/// Bitunix counts contracts in USD in dollars. "1000 DOGE" would become 1000 dollars.
+#[test]
+fn contracts_with_another_size_and_stock_tokens_are_left_out() {
+    let mut all = fixture("bitunix");
+    let list = all[0].as_array_mut().unwrap();
+    let mut coin = list[0].clone();
+    (coin["symbol"], coin["quote"]) = ("BTCUSD".into(), "USD".into());
+    list.push(coin);
+    let markets = Bitunix.read_markets(&all);
+    assert!(!markets.is_empty() && markets.iter().all(|m| m.quote == "USDT"));
+    // A position in one of them is not shown with a wrong size, and the account says that it is not complete.
+    let s = Bitunix
+        .read_account(
+            &[
+                json!([{ "marginCoin": "USDT", "available": "1", "frozen": "0", "margin": "0", "positionMode": "HEDGE" }]),
+                json!([{ "positionId": "1", "symbol": "BTCUSD", "qty": "100", "side": "LONG", "avgOpenPrice": "1" }]),
+                json!({ "orderList": [], "total": 0 }),
+                json!([]),
+            ],
+            &markets,
+        )
+        .unwrap();
+    assert!(s.positions.is_empty() && s.partial);
+
+    let mut all = fixture("bitget");
+    for v in all[0].as_array_mut().unwrap() {
+        v["isReality"] = "yes".into();
+    }
+    let left = Bitget.read_markets(&all);
+    assert!(!left.is_empty() && left.iter().all(|m| m.product == Product::Linear));
+}
+
+#[test]
+fn an_order_that_was_refused_later_is_not_found_as_accepted() {
+    let kraken = |status: &str, filled: f64, error: &str| {
+        json!({ "orders": [{ "status": status, "error": error,
+            "order": { "cliOrdId": "a", "orderId": "7", "filled": filled } }] })
+    };
+    let dead = |a: &dyn Adapter, v: Value| a.read_found(&v, "a").unwrap().dead;
+    let k = &KrakenFutures;
+    assert!(dead(k, kraken("REJECTED", 0.0, "INSUFFICIENT_MARGIN")));
+    // A part was filled, or nobody says how much.
+    assert!(!dead(k, kraken("CANCELLED", 0.5, "")));
+    assert!(!dead(
+        k,
+        kraken("REJECTED", 0.0, "REJECTED_AFTER_EXECUTION")
+    ));
+    assert!(!dead(
+        k,
+        json!({ "orders": [{ "status": "REJECTED", "order": { "cliOrdId": "a" } }] })
+    ));
+    // Long after it was filled only the list of trades still knows it.
+    assert!(!dead(
+        k,
+        json!({ "fills": [{ "cliOrdId": "a", "order_id": "7" }] })
+    ));
+    let one = |s: &str, f: &str| json!({ "list": [{ "orderLinkId": "a", "orderStatus": s, "cumExecQty": f }] });
+    assert!(dead(&Bybit, one("Rejected", "0")) && !dead(&Bybit, one("Filled", "1")));
+    assert!(!dead(&Bybit, one("Cancelled", "0.1")) && !dead(&Bybit, one("New", "0")));
+    let b = |s: &str, f: &str| json!({ "clientOrderId": "a", "status": s, "executedQty": f });
+    assert!(dead(&Binance, b("EXPIRED", "0")) && !dead(&Binance, b("CANCELED", "0.1")));
+}
+
+#[test]
+fn a_stop_belongs_to_its_own_side_in_hedge_mode() {
+    let pos = |side: &str, total: &str| json!({ "symbol": "BTCUSDT", "posSide": side, "total": total, "avgPrice": "1", "marginMode": "isolated" });
+    // Smaller than the long, larger than the short.
+    let stop = json!([{ "orderId": "1", "category": "USDT-FUTURES", "symbol": "BTCUSDT", "side": "sell", "qty": "0.2",
+        "stopLoss": "40000" }]);
+    let s = Bitget
+        .read_account(
+            &[
+                json!({ "holdMode": "hedge_mode", "symbolConfigList": [] }),
+                json!({ "assets": [] }),
+                json!({ "list": [pos("long", "1"), pos("short", "0.1")] }),
+                json!({ "list": [] }),
+                json!({ "list": [] }),
+                json!([]),
+                stop,
+            ],
+            &[],
+        )
+        .unwrap();
+    assert!(s.orders.len() == 1 && !s.orders[0].whole);
+}
+
+#[test]
+fn bybit_does_not_call_the_margin_of_positions_free() {
+    let free = |mode: &str| {
+        let empty = json!({ "list": [] });
+        let mut a = vec![
+            json!({ "marginMode": mode }),
+            json!({ "list": [{ "totalAvailableBalance": "50", "coin": [{ "coin": "USDT", "walletBalance": "1000",
+                "locked": "0", "totalPositionIM": "850", "totalOrderIM": "50", "bonus": "" }] }] }),
+        ];
+        a.extend(vec![empty; 5]);
+        Bybit.read_account(&a, &[]).unwrap().balances[0].free
+    };
+    assert_eq!(free("ISOLATED_MARGIN"), d("100"));
+    // Losses of open positions count too.
+    assert_eq!(free("REGULAR_MARGIN"), d("50"));
+}
+
+#[test]
+fn bitget_counts_what_waiting_orders_hold_and_sets_both_sides_at_once() {
+    // From a demo account with a futures order waiting.
+    let assets = json!({ "assets": [{ "coin": "USDT", "balance": "49912.1796276", "available": "49912.1796276",
+        "locked": "86.516", "equity": "49912.1796276" }] });
+    let empty = || json!({ "list": [] });
+    let s = Bitget
+        .read_account(
+            &[
+                json!({ "holdMode": "hedge_mode", "symbolConfigList": [] }),
+                assets,
+                empty(),
+                empty(),
+                empty(),
+                json!([]),
+                json!([]),
+            ],
+            &[],
+        )
+        .unwrap();
+    let b = &s.balances[0];
+    assert_eq!((b.total, b.free), (d("49998.6956276"), d("49912.1796276")));
+
+    let m = btc(&Bitget, Product::Linear);
+    let set = |margin, hedge| {
+        let calls = Bitget.set_leverage(&m, (d("5"), margin), None, hedge);
+        calls
+            .unwrap()
+            .into_iter()
+            .map(|c| c.json.unwrap())
+            .collect::<Vec<_>>()
+    };
+    let both = set(Margin::Isolated, true);
+    assert_eq!(both.len(), 1);
+    assert_eq!(
+        (&both[0]["longLeverage"], &both[0]["shortLeverage"]),
+        (&json!("5"), &json!("5"))
+    );
+    assert!(both[0].get("posSide").is_none());
+    assert_eq!(set(Margin::Isolated, false).len(), 2);
+    assert_eq!(set(Margin::Cross, true).len(), 1);
+}
+
+#[test]
+fn a_key_without_a_list_of_rights_is_not_called_safe() {
+    let r = Bitget.read_rights(&json!({ "permType": "unknown", "permissions": [], "ips": "" }));
+    assert_eq!((r.trade, r.withdraw), (None, None));
+    let r =
+        Bitget.read_rights(&json!({ "permType": "read-and-write", "permissions": ["uta_trade"] }));
+    assert_eq!((r.trade, r.withdraw), (Some(true), Some(false)));
 }

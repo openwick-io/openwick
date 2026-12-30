@@ -4,7 +4,10 @@
   "description": "Default permissions for the main window. Every app command needs an explicit allow-* permission (see build.rs).",
   "windows": ["main"],
   "permissions": [
-    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:app:allow-register-listener",
+    "core:app:allow-remove-listener",
     "allow-fetch-klines",
     "allow-public-get",
     "allow-run-script",

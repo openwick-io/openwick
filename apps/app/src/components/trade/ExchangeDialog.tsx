@@ -79,7 +79,7 @@ function KeyForm(p: {
   x: Exchange;
   info: ExchangeInfo;
   account: Account | null;
-  liveOrders: boolean;
+  liveOrders: string[];
   taken: string[];
 }) {
   const { x, info, account } = p;
@@ -151,7 +151,9 @@ function KeyForm(p: {
         {env === 'demo'
           ? `Make the key in the demo mode of ${info.name}. Trading on, withdrawals off.`
           : 'Trading on, withdrawals off.'}{' '}
-        {env === 'live' && !p.liveOrders && 'Real accounts are view only in this version. '}
+        {env === 'live' &&
+          !p.liveOrders.includes(info.id) &&
+          'Real accounts of this exchange are view only for now. '}
         The key is kept on this device and only sent to {info.name}.
       </p>
       {error && (
@@ -188,7 +190,7 @@ function Settings(p: { x: Exchange; account: Account; onNewKey(): void }) {
   const { x, account } = p;
   const name = x.overview!.exchanges.find((e) => e.id === account.exchange)?.name ?? '';
   const live = account.env === 'live';
-  const locked = live && !x.overview!.live_orders;
+  const locked = live && !x.overview!.live_orders.includes(account.exchange);
   const [a, setA] = useState(account);
   const [max, setMax] = useState(account.max_value ?? '');
   const [rights, setRights] = useState('');

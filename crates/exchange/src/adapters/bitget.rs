@@ -17,7 +17,10 @@ const FINAL: &[(&str, &str)] = &[
     ("40006", "The API key is wrong."),
     ("40009", "The secret does not match the API key."),
     ("40012", "The API key or passphrase is wrong."),
-    ("40014", "This API key may not do that."),
+    (
+        "40014",
+        "This API key may not do that. Bitget calls the right it needs “Unified account trade”, read and write.",
+    ),
     ("40018", "This API key is limited to other IP addresses."),
     ("40037", "The API key does not exist."),
     (
@@ -190,6 +193,13 @@ impl Adapter for Bitget {
         };
         let one = |v: &Value| {
             let product = product(&v["category"])?;
+            // Tokens of stocks: Bitget ignores "only as maker" and the like for them.
+            if v["isReality"]
+                .as_str()
+                .is_some_and(|r| r.eq_ignore_ascii_case("yes"))
+            {
+                return None;
+            }
             // Only perpetuals: dated contracts end.
             if product == Product::Linear && v["type"] != "perpetual" {
                 return None;
@@ -233,8 +243,10 @@ impl Adapter for Bitget {
     }
     fn read_rights(&self, v: &Value) -> Rights {
         let has = |p: &str| {
+            // Seen with a demo key that can trade: an empty list. That says nothing, least of all "cannot withdraw".
             v["permissions"]
                 .as_array()
+                .filter(|a| !a.is_empty() && v["permType"] != "unknown")
                 .map(|a| a.iter().any(|x| x == p))
         };
         Rights {
@@ -292,10 +304,13 @@ impl Adapter for Bitget {
             }
         }
         for v in list(&assets["assets"], "balances")? {
+            let free = dec(&v["available"]).ok_or_else(|| bad("balances"))?;
+            let balance = dec(&v["balance"]).ok_or_else(|| bad("balances"))?;
             out.balances.push(Balance {
                 asset: text(&v["coin"]),
-                total: dec(&v["balance"]).ok_or_else(|| bad("balances"))?,
-                free: dec(&v["available"]).ok_or_else(|| bad("balances"))?,
+                // What waiting orders hold is not part of Bitget's "balance".
+                total: balance.max(free + dec(&v["locked"]).unwrap_or_default()),
+                free,
             });
         }
         for v in list(positions, "positions")? {
@@ -337,7 +352,14 @@ impl Adapter for Bitget {
                 let qty = dec(&v["qty"]).unwrap_or_default();
                 let (tp, sl) = (some(&v["takeProfit"]), some(&v["stopLoss"]));
                 // Bitget does not say whether one belongs to the whole position, so the size decides.
-                let held = |p: &Position| p.symbol == symbol && (qty.is_zero() || qty >= p.qty);
+                let closes = match side(&v["side"]) {
+                    Some(Side::Sell) => Some(Dir::Long),
+                    Some(Side::Buy) => Some(Dir::Short),
+                    None => None,
+                };
+                let held = |p: &Position| {
+                    p.symbol == symbol && Some(p.dir) == closes && (qty.is_zero() || qty >= p.qty)
+                };
                 let whole = trigger
                     && product == Product::Linear
                     && some(&v["triggerPrice"]).is_none()
@@ -373,7 +395,13 @@ impl Adapter for Bitget {
         let buy = o.side() == Side::Buy;
         // A market buy on spot is counted in the quote currency.
         let qty = if spot && buy && o.kind == Kind::Market {
-            (o.qty * o.last).round_dp_with_strategy(2, RoundingStrategy::ToZero)
+            let all = o.qty * o.last;
+            let sent = all.round_dp_with_strategy(2, RoundingStrategy::ToZero);
+            // Priced in BTC, two digits are far too few.
+            if (all - sent) * Decimal::ONE_HUNDRED > all {
+                return Err("Use a limit order in this market.".into());
+            }
+            sent
         } else {
             o.units
         };
@@ -412,7 +440,7 @@ impl Adapter for Bitget {
             match o.margin {
                 Some(Margin::Isolated) => b["marginMode"] = "isolated".into(),
                 Some(Margin::Cross) => b["marginMode"] = "crossed".into(),
-                None => return Err("Set the margin mode of this market at Bitget first.".into()),
+                None => return Err("Choose cross or isolated for this market first.".into()),
             }
         }
         for (field, kind, p) in [
@@ -444,8 +472,10 @@ impl Adapter for Bitget {
         vec![Call::get("/api/v3/trade/order-info", &[("clientOid", id)]).private()]
     }
     fn read_found(&self, v: &Value, id: &str) -> Option<Found> {
-        (v["clientOid"] == id).then(|| Found {
-            venue_id: text(&v["orderId"]),
+        (v["clientOid"] == id).then(|| {
+            let status = text(&v["orderStatus"]);
+            let ends = ["cancelled", "canceled", "rejected"];
+            Found::new(text(&v["orderId"]), &status, &ends, dec(&v["cumExecQty"]))
         })
     }
 
@@ -468,6 +498,10 @@ impl Adapter for Bitget {
         m: &Market,
         _: Stamp,
     ) -> Result<Call, String> {
+        // The documentation does not say if the size is the whole order or what is left of it.
+        if o.filled > Decimal::ZERO {
+            return Err("A part of this order is filled. Cancel it and place a new one.".into());
+        }
         Ok(Call::post("/api/v3/trade/modify-order", &[])
             .json(json!({
                 "category": category(m.product),
@@ -486,7 +520,7 @@ impl Adapter for Bitget {
         m: &Market,
         (leverage, margin): (Decimal, Margin),
         _: Option<&Setting>,
-        _: bool,
+        hedge: bool,
     ) -> Result<Vec<Call>, String> {
         let call = |side: Option<&str>| {
             let mut b = json!({
@@ -498,19 +532,28 @@ impl Adapter for Bitget {
             });
             if let Some(s) = side {
                 b["posSide"] = s.into();
+            } else if margin == Margin::Isolated {
+                // With long and short at once, Bitget wants both sides in one request.
+                b["longLeverage"] = b["leverage"].clone();
+                b["shortLeverage"] = b["leverage"].clone();
             }
             Call::post("/api/v3/account/set-leverage", &[])
                 .json(b)
                 .private()
         };
-        // Isolated is set for each side.
         Ok(match margin {
+            Margin::Isolated if hedge => vec![call(None)],
             Margin::Cross => vec![call(None)],
             Margin::Isolated => vec![call(Some("long")), call(Some("short"))],
         })
     }
 
+    /// Sending another one changes the first: what is left out is removed. So the old number can be the new order, and
+    /// must not be cancelled blindly. Only one that came with the opening order stays.
     fn protect(&self, p: &Protect) -> Result<Vec<Call>, String> {
+        if p.take_profit.is_none() && p.stop_loss.is_none() {
+            return Ok(p.have.iter().map(|o| self.cancel(o)).collect());
+        }
         let long = p.position.dir == Dir::Long;
         let mut b = json!({
             "category": FUTURES,
@@ -520,9 +563,9 @@ impl Adapter for Bitget {
             "tpslMode": "full",
             "side": if long { "sell" } else { "buy" },
         });
-        if p.hedge {
-            b["posSide"] = if long { "long" } else { "short" }.into();
-        } else {
+        // Not documented: without it, Bitget refuses this in one-way mode too.
+        b["posSide"] = if long { "long" } else { "short" }.into();
+        if !p.hedge {
             b["reduceOnly"] = "yes".into();
         }
         b["marginMode"] = match p.position.margin {

@@ -134,7 +134,7 @@ async function fakeDesktop(page: Page, setup: Setup) {
         return { result: 'accepted', note: null };
       };
       const answers: Record<string, (a: Record<string, unknown>) => unknown> = {
-        exchange_overview: () => ({ exchanges, accounts: [...accounts], live_orders: false }),
+        exchange_overview: () => ({ exchanges, accounts: [...accounts], live_orders: [] }),
         exchange_markets: () => {
           if (fails-- > 0) throw 'Bitget did not answer.';
           return [market];
@@ -179,7 +179,7 @@ async function fakeDesktop(page: Page, setup: Setup) {
         },
         exchange_remove: (a) => {
           accounts = accounts.filter((x) => x.id !== a.account);
-          return null;
+          return true;
         },
         exchange_rights: () => ({ trade: true, withdraw: null, ip_bound: null }),
         trusted_state: () => setup.page ?? null,
@@ -538,7 +538,7 @@ test.describe('exchange accounts', () => {
     await expect(page.getByTestId('connect-key')).toHaveValue('');
     await expect(page.getByTestId('connect-demo')).toBeDisabled();
     await expect(page.getByTestId('connect-passphrase')).toHaveCount(0);
-    await expect(page.getByTestId('exchange-dialog')).toContainText('view only in this version');
+    await expect(page.getByTestId('exchange-dialog')).toContainText('view only for now');
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('exchange-dialog')).toHaveCount(0);
   });

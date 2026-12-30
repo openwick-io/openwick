@@ -1,10 +1,11 @@
-use crate::{Env, MarketKey};
+use crate::{Env, Margin, MarketKey};
+use fs4::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -44,6 +45,11 @@ pub struct Entry {
 pub struct Journal {
     file: File,
     last: BTreeMap<String, Entry>,
+    /// Next to it: cross or isolated per market, for exchanges that want it with every order.
+    margins: PathBuf,
+    /// For tests: how many more lines fit on the disk.
+    #[cfg(test)]
+    pub(crate) room: Option<usize>,
 }
 
 impl Journal {
@@ -55,6 +61,10 @@ impl Journal {
             .append(true)
             .open(path)
             .map_err(err)?;
+        // A second Openwick would not see the orders of this one, and could send one again.
+        if !matches!(FileExt::try_lock(&file), Ok(())) {
+            return Err("This account is in use by another Openwick. Close that one first.".into());
+        }
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(err)?;
         // A line without its end was never confirmed as written, so its order was never sent.
@@ -72,19 +82,61 @@ impl Journal {
             file.set_len(whole as u64).map_err(err)?;
             file.seek(SeekFrom::End(0)).map_err(err)?;
         }
-        Ok(Self { file, last })
+        Ok(Self {
+            file,
+            last,
+            margins: path.with_extension("margin.json"),
+            #[cfg(test)]
+            room: None,
+        })
     }
 
     /// Returns only when it is on disk.
     pub fn write(&mut self, e: Entry) -> Result<(), String> {
         let mut line = serde_json::to_vec(&e).map_err(|e| e.to_string())?;
         line.push(b'\n');
-        self.file
-            .write_all(&line)
-            .and_then(|()| self.file.sync_data())
-            .map_err(|e| format!("The order was not saved: {e}"))?;
+        let err = |e: std::io::Error| format!("The order was not saved: {e}");
+        let whole = self.file.metadata().map_err(err)?.len();
+        #[cfg(test)]
+        if let Some(n) = &mut self.room {
+            if *n == 0 {
+                return Err("The order was not saved: disk full".into());
+            }
+            *n -= 1;
+        }
+        let written = self.file.write_all(&line);
+        if let Err(e) = written.and_then(|()| self.file.sync_data()) {
+            // Half a line in the middle would make the journal unreadable later.
+            let _ = self.file.set_len(whole);
+            return Err(err(e));
+        }
         self.last.insert(e.id.clone(), e);
         Ok(())
+    }
+
+    /// What the user chose. Nothing when it cannot be read: then the user is asked again.
+    pub(crate) fn margins(&self) -> BTreeMap<String, Margin> {
+        std::fs::read(&self.margins)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn save_margins(&self, all: &BTreeMap<String, Margin>) {
+        let tmp = self.margins.with_extension("tmp");
+        // Not saved only means that the user is asked again after a restart. An old choice must not come back.
+        let saved = serde_json::to_vec(all)
+            .map_err(std::io::Error::from)
+            .and_then(|b| std::fs::write(&tmp, b))
+            .and_then(|()| std::fs::rename(&tmp, &self.margins));
+        if saved.is_err() {
+            let _ = std::fs::remove_file(&self.margins);
+        }
+    }
+
+    /// For the next one that opens it.
+    pub(crate) fn release(&self) {
+        let _ = FileExt::unlock(&self.file);
     }
 
     pub fn get(&self, id: &str) -> Option<&Entry> {

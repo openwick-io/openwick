@@ -3,7 +3,7 @@ use openwick_trade::Side;
 use rust_decimal::Decimal;
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, RwLock,
@@ -37,7 +37,20 @@ pub struct Options {
     pub max_value: Option<Decimal>,
     /// Real accounts are read-only until this is set.
     pub live_orders: bool,
+    /// The user's own switch.
+    pub trading: bool,
 }
+
+/// Limits are amounts of money: "500" must not mean 500 BTC. Everything here is worth about a dollar, or less.
+const MONEY: [&str; 25] = [
+    "USD", "USDT", "USDC", "FDUSD", "TUSD", "USDE", "USD1", "USDG", "USDP", "PYUSD", "RLUSD",
+    "DAI", "EUR", "EURC", "EURI", "GBP", "CHF", "CAD", "AUD", "JPY", "TRY", "BRL", "MXN", "ARS",
+    "PLN",
+];
+
+/// So long an order can still turn up at the exchange, with room for clocks that are not the same. Bitunix takes
+/// requests that are up to a minute old. Milliseconds.
+const SETTLE: i64 = 75_000;
 
 /// Times to look for an order whose answer got lost.
 pub(crate) const LOOKUPS: [u64; 4] = [300, 1000, 2500, 5000];
@@ -59,6 +72,8 @@ pub struct Connection {
     pub(crate) journal: Mutex<Journal>,
     /// Our order id to its grid. A copy, readable while orders are being sent.
     grids: std::sync::Mutex<HashMap<String, String>>,
+    /// Cross or isolated per futures market, as the user chose it here.
+    margins: std::sync::Mutex<BTreeMap<String, Margin>>,
     /// Set by a cancellation: a grid that is being placed ends early.
     pub(crate) stop: AtomicBool,
 }
@@ -94,6 +109,7 @@ impl Connection {
                     .collect(),
             ),
             stop: AtomicBool::new(false),
+            margins: std::sync::Mutex::new(journal.margins()),
             journal: Mutex::new(journal),
         })
     }
@@ -213,12 +229,53 @@ impl Connection {
             }
             (p.take_profit, p.stop_loss) = (tp, sl);
         }
+        self.one_setting(&mut s);
         if let Ok(grids) = self.grids.lock() {
             for o in &mut s.orders {
                 o.grid = o.client_id.as_ref().and_then(|id| grids.get(id).cloned());
             }
         }
         Ok(s)
+    }
+
+    /// Bitget keeps one setting for cross and one for isolated, and takes the mode from each order. So the one that counts
+    /// is that of the open position, or the one chosen here. Without either there is none: it must not be guessed.
+    fn one_setting(&self, s: &mut Snapshot) {
+        let all = std::mem::take(&mut s.settings);
+        let chosen = self.margins.lock().map(|m| m.clone()).unwrap_or_default();
+        for x in &all {
+            if s.settings.iter().any(|y| y.symbol == x.symbol) {
+                continue;
+            }
+            let same: Vec<_> = all.iter().filter(|y| y.symbol == x.symbol).collect();
+            if same.len() < 2 {
+                s.settings.push(x.clone());
+                continue;
+            }
+            let held = s.positions.iter().find(|p| p.symbol == x.symbol);
+            let want = held
+                .and_then(|p| p.margin)
+                .or_else(|| chosen.get(&x.symbol).copied());
+            if let Some(y) = same.iter().find(|y| want.is_some() && y.margin == want) {
+                s.settings.push((*y).clone());
+            }
+        }
+    }
+
+    /// Returns what was chosen before.
+    pub(crate) fn choose_margin(
+        &self,
+        j: &Journal,
+        symbol: &str,
+        margin: Option<Margin>,
+    ) -> Option<Margin> {
+        let mut all = self.margins.lock().ok()?;
+        let old = match margin {
+            Some(m) => all.insert(symbol.into(), m),
+            None => all.remove(symbol),
+        };
+        j.save_margins(&all);
+        old
     }
 
     pub async fn price(&self, key: &MarketKey) -> Result<Decimal, String> {
@@ -251,6 +308,9 @@ impl Connection {
             return Err("This account was changed. Try again.".into());
         }
         let opts = self.options();
+        if !opts.trading {
+            return Err("Turn on trading for this account first.".into());
+        }
         if self.env == Env::Live {
             if !opts.live_orders {
                 return Err("Orders with real money are switched off.".into());
@@ -269,21 +329,22 @@ impl Connection {
         }
     }
 
-    /// The user changed the limit or the switch. Counts from the next order on.
-    pub fn set_options(&self, max_value: Option<Decimal>, live_orders: bool) {
+    /// The user changed the limit or the switch. Counts from the next order on, also inside a grid.
+    pub fn set_options(&self, max_value: Option<Decimal>, trading: bool) {
         let mut o = match self.opts.write() {
             Ok(o) => o,
             Err(e) => e.into_inner(),
         };
         o.max_value = max_value;
-        o.live_orders = live_orders;
+        o.trading = trading;
     }
 
     /// Waits for a running order, then lets nothing out any more.
     pub async fn close(&self) {
         self.stop.store(true, Ordering::SeqCst);
-        let _done = self.journal.lock().await;
+        let journal = self.journal.lock().await;
         self.closed.store(true, Ordering::SeqCst);
+        journal.release();
     }
 
     /// The orders that were sent from here, newest first.
@@ -298,6 +359,10 @@ impl Connection {
     /// The user's own limit. A grid counts as one order.
     pub(crate) fn within_limit(&self, value: Decimal, m: &Market) -> Result<(), String> {
         match self.options().max_value {
+            Some(_) if !MONEY.contains(&m.quote.to_uppercase().as_str()) => Err(format!(
+                "Your limit per order is an amount of money, but this market is priced in {}.",
+                m.quote
+            )),
             Some(max) if value > max => Err(format!(
                 "Your limit per order is {} {}",
                 max.normalize(),
@@ -381,7 +446,7 @@ impl Connection {
             Err(Sent::No(reason)) => Submit::Rejected { reason },
             Err(Sent::Maybe(note)) => Submit::Unknown { note },
         };
-        journal.write(entry(match &result {
+        let saved = journal.write(entry(match &result {
             Submit::Accepted { venue_id } => State::Accepted {
                 venue_id: venue_id.clone(),
             },
@@ -389,7 +454,11 @@ impl Connection {
                 reason: reason.clone(),
             },
             Submit::Unknown { note } => State::Unknown { note: note.clone() },
-        }))?;
+        }));
+        // It was sent. "Not saved" would sound like "not sent". The first line stays, so the market is locked.
+        if let Err(e) = saved {
+            return Ok(Submit::Unknown { note: e });
+        }
         if !matches!(result, Submit::Unknown { .. }) {
             return Ok(result);
         }
@@ -398,6 +467,9 @@ impl Connection {
         Ok(match journal.get(&order.id).map(|e| &e.state) {
             Some(State::Accepted { venue_id }) => Submit::Accepted {
                 venue_id: venue_id.clone(),
+            },
+            Some(State::Rejected { reason }) => Submit::Rejected {
+                reason: reason.clone(),
             },
             _ => result,
         })
@@ -418,8 +490,14 @@ impl Connection {
                 let Ok(v) = self.call(&c).await else { continue };
                 if let Some(f) = self.adapter.read_found(&v, &e.id) {
                     j.write(Entry {
-                        state: State::Accepted {
-                            venue_id: f.venue_id,
+                        state: if f.dead {
+                            State::Rejected {
+                                reason: format!("{} did not take this order.", self.info().name),
+                            }
+                        } else {
+                            State::Accepted {
+                                venue_id: f.venue_id,
+                            }
                         },
                         ..e.clone()
                     })?;
@@ -449,6 +527,10 @@ impl Connection {
         let mut j = self.journal.lock().await;
         let e = j.open_questions().into_iter().find(|e| e.id == id);
         let e = e.ok_or("This order is no longer open.")?;
+        // It can still arrive.
+        if self.clock.now() - e.at < SETTLE {
+            return Err("Wait a minute, it may still arrive.".into());
+        }
         j.write(Entry {
             state: State::Dismissed,
             ..e
@@ -480,4 +562,53 @@ pub(crate) fn describe(o: &Order, m: &Market) -> String {
 /// In the quote currency.
 pub(crate) fn worth(o: &Order) -> Decimal {
     o.qty * o.kind.price().unwrap_or(o.last).max(o.last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::{journal_path, FakeBitget, Mood, Now};
+    use openwick_trade::{Kind, Size, Tif};
+
+    #[tokio::test]
+    async fn an_order_that_was_sent_but_not_saved_is_unclear_and_locks_the_market() {
+        let net = FakeBitget::new(Mood::Ok);
+        let mut journal = Journal::open(&journal_path()).unwrap();
+        // Room for "sending", none for the answer.
+        journal.room = Some(1);
+        let c = Connection::new(
+            Box::new(adapters::Bitget),
+            Keys::new("key", "secret", "words"),
+            Options {
+                env: Env::Demo,
+                max_value: None,
+                live_orders: false,
+                trading: true,
+            },
+            net.clone(),
+            Arc::new(Now),
+            journal,
+        )
+        .unwrap();
+        let ask = Ask {
+            market: MarketKey {
+                symbol: "BTCUSDT".into(),
+                product: Product::Linear,
+            },
+            dir: Dir::Long,
+            action: Action::Open,
+            size: Size::Base(Decimal::new(1, 1)),
+            kind: Kind::Market,
+            tif: Tif::Gtc,
+            take_profit: None,
+            stop_loss: None,
+        };
+        assert!(matches!(
+            c.place(&ask).await.unwrap(),
+            Submit::Unknown { .. }
+        ));
+        assert_eq!(c.questions_now().unwrap().len(), 1);
+        assert!(c.place(&ask).await.is_err());
+        assert_eq!(net.count("place-order"), 1);
+    }
 }

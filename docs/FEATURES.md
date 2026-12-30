@@ -95,8 +95,8 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
     close or cancel, live profit and loss.
   - Fees 0.02 % / 0.05 % (futures) and 0.1 % (spot), slippage 0.02 % on market orders, maintenance margin 0.5 %.
     **Funding is not included**, and a waiting limit order fills when the price trades through it.
-- **Exchange accounts** (desktop app): see [EXCHANGES.md](EXCHANGES.md). Demo accounts can trade, real accounts are view only
-  for now. Only the user places orders: never a script, an alert or an AI agent.
+- **Exchange accounts** (desktop app): see [EXCHANGES.md](EXCHANGES.md). Demo and real accounts can trade; every
+  new order with real money is confirmed. Only the user places orders: never a script, an alert or an AI agent.
 
 ## Planned next (in priority order)
 
@@ -111,7 +111,6 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
    ask yet), live ticker for imported data. (Done: see "Data sources" below.)
 
 5. **One-click Connect** with Google/GitHub (brokered through the marketplace): see [AUTH.md](AUTH.md).
-
 
 ## Not in scope
 

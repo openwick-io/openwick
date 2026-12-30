@@ -21,6 +21,20 @@ impl Clock for Now {
     }
 }
 
+/// A clock that is moved by hand.
+#[derive(Default)]
+pub struct Later(pub std::sync::atomic::AtomicI64);
+impl Clock for Later {
+    fn now(&self) -> i64 {
+        Now.now() + self.0.load(Ordering::SeqCst)
+    }
+    fn wait(&self, d: Duration) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        self.0.fetch_add(d.as_millis() as i64, Ordering::SeqCst);
+        // Lets others run, like real waiting.
+        Box::pin(tokio::task::yield_now())
+    }
+}
+
 /// What the pretend exchange does with an order.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mood {

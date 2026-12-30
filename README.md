@@ -61,8 +61,8 @@ Everything else is in the [guide for AI agents](docs/MCP.md).
 - **About 85 drawing tools** in 13 groups: lines, channels, pitchforks, the full Fibonacci family, Gann, harmonic and
   chart patterns, Elliott waves, positions, anchored VWAP, volume profile and more. Magnet, lock, hide, undo and redo.
 - **Trading.** Paper trading with spot and futures, all common order types and grid orders, right on the chart. The
-  desktop app also connects to [exchange accounts](docs/EXCHANGES.md): demo accounts can trade, real ones are view only
-  for now.
+  desktop app also connects to [exchange accounts](docs/EXCHANGES.md): demo accounts and real
+  ones. Every new order with real money is confirmed in a window of its own.
 - **Your own layouts.** Up to 8 charts: split, resize, move and save them, with synced time, symbol and crosshair.
 - **Indicators.** SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV and volume, in the chart or
   in their own panes.
@@ -135,7 +135,8 @@ pnpm typecheck && pnpm lint && pnpm test
 
 See [docs/development.md](docs/development.md) for the desktop app, tests and layout, and
 [CONTRIBUTING](.github/CONTRIBUTING.md) before opening a pull request. Releases are described in
-[docs/RELEASING.md](docs/RELEASING.md); the history is in [CHANGELOG.md](CHANGELOG.md).
+[docs/RELEASING.md](docs/RELEASING.md); what changed is in the
+[releases](https://github.com/openwick-io/openwick/releases).
 
 ## Roadmap
 

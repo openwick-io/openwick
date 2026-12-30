@@ -158,7 +158,8 @@ export function useExchange(o: {
     return saved !== null;
   };
   const remove = async (which: string) => {
-    await call('exchange_remove', { account: which });
+    // `false`: there is an order nobody knows the outcome of, and the user wants to look first.
+    if (!(await call<boolean>('exchange_remove', { account: which }))) return false;
     if (current.current === which) choose(null);
     await reload();
     return true;
