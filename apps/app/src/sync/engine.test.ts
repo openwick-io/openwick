@@ -777,6 +777,25 @@ describe('the watchlist', () => {
     expect(a.readWatchlist()).not.toContain(DEFAULTS[0]);
   });
 
+  it('the name of an imported file never leaves the device, also not when it is removed', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    const file = `csv:${'my-file'.repeat(5)}`;
+    a.watch((l) => [...l, file]);
+    await settle(all);
+    a.watch((l) => l.filter((x) => x !== file));
+    await settle(all);
+    expect(cloud.items.has('watchlist/main')).toBe(false);
+    b.watch(() => mine);
+    a.watch((l) => [...l, file]);
+    await settle(all);
+    expect(a.readWatchlist()).toEqual([...mine, file]);
+    a.watch((l) => l.filter((x) => x !== file && x !== sol));
+    await settle(all);
+    expect(b.readWatchlist()).toEqual(['kraken:BTCUSD']);
+    expect(JSON.stringify([...cloud.items])).not.toContain('csv:');
+  });
+
   it('is in the backup, and another account gets its own', async () => {
     const a = devices('pc').all[0]!;
     a.watch(() => mine);
@@ -787,7 +806,7 @@ describe('the watchlist', () => {
     const [b] = await backups(a);
     expect(b).toMatchObject({ markets: 2, drawings: 0 });
     await restoreBackup(a, a, a.notes, b!.id, 50);
-    expect(a.readWatchlist()).toEqual([...new Set([...DEFAULTS, ...mine])]);
+    expect(a.readWatchlist()).toEqual(mine);
   });
 
   it('records with something unknown are held', () => {
@@ -800,6 +819,7 @@ describe('the watchlist', () => {
       { items: ['csv:x'] },
       { items: [sol, sol] },
       { t: 1 },
+      { removed: { 'csv:x': 1 } },
     ])
       expect(readWatch({ ...wire, ...bad })).toBeNull();
   });

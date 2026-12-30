@@ -1,5 +1,6 @@
 import type { Drawing } from '@openwick/chart';
 import { DEFAULT_WATCHLIST, migrateSymbolList } from '../data';
+import { canSync } from './records';
 import type { LayoutPreset } from '../state/workspace';
 import { compress, decompress } from './codec';
 import {
@@ -114,9 +115,11 @@ export async function restoreBackup(
     if (!host.writeDrawings(market, next)) throw new StorageFull();
     notes.drawings(market, now, next);
   }
-  const watched = host.readWatchlist();
+  const all = host.readWatchlist();
+  const watched = isDefaultWatchlist(all) ? all.filter((x) => !canSync(x)) : all;
   const more = [...new Set([...watched, ...watchlist])].slice(0, MAX_WATCHED);
   if (more.length > watched.length) {
+    notes.watchlistApplied(watched); // only the additions are an edit
     notes.watchlist(more);
     if (!host.writeWatchlist(more)) throw new StorageFull();
   }
@@ -134,7 +137,7 @@ export function clearDevice(host: Host, notes: LocalNotes): void {
     if (isSyncedMarket(m) && host.readDrawings(m).length && !host.writeDrawings(m, []))
       throw new StorageFull();
   if (host.readLayouts().length && !host.writeLayouts([])) throw new StorageFull();
-  const files = host.readWatchlist().filter((x) => x.startsWith('csv:'));
+  const files = host.readWatchlist().filter((x) => !canSync(x));
   if (!host.writeWatchlist([...migrateSymbolList(DEFAULT_WATCHLIST), ...files]))
     throw new StorageFull();
   if (!host.resetSetup()) throw new StorageFull();

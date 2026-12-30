@@ -24,6 +24,7 @@ import {
   packKept,
   packLayout,
   packSetup,
+  canSync,
   packWatch,
   readDrawings,
   readKept,
@@ -151,7 +152,6 @@ export function isSyncedMarket(name: string): boolean {
 /** Nobody touched it yet: such a list is not uploaded, and gives way to the one of the account. */
 export const isDefaultWatchlist = (list: readonly string[]): boolean =>
   same(list, migrateSymbolList(DEFAULT_WATCHLIST));
-const isFile = (id: string) => id.startsWith('csv:');
 
 export interface Outcome {
   /** Records that are larger than the server takes. */
@@ -471,16 +471,17 @@ export class Engine {
 
   private localWatchlist(untouched: boolean): WatchDoc {
     const n = this.myNotes();
-    const list = this.host.readWatchlist();
-    const [t, gone] = [n.t.watchlist ?? {}, n.gone.watchlist ?? {}];
+    const list = this.host.readWatchlist().filter(canSync);
+    const here = new Set(list);
+    const only = (o: Record<string, number> | undefined, present: boolean) =>
+      Object.entries(o ?? {}).filter(([id]) => canSync(id) && here.has(id) === present);
+    const [t, removed] = [only(n.t.watchlist, true), only(n.gone.watchlist, false)];
     // Edited at least once on this device: then it is the user's, even if it looks like the default again.
-    const mine = !untouched || !isDefaultWatchlist(list) || Object.keys({ ...t, ...gone }).length;
-    const ids = mine ? list.filter((x) => !isFile(x)) : [];
-    const here = new Set(ids);
+    const mine = !untouched || !isDefaultWatchlist(list) || t.length > 0 || removed.length > 0;
     return {
-      items: ids.map((id) => ({ id })),
-      t: Object.fromEntries(Object.entries(t).filter(([id]) => here.has(id))),
-      removed: Object.fromEntries(Object.entries(gone).filter(([id]) => !here.has(id))),
+      items: mine ? list.map((id) => ({ id })) : [],
+      t: Object.fromEntries(t),
+      removed: Object.fromEntries(removed),
     };
   }
 
@@ -505,7 +506,7 @@ export class Engine {
         t: { ...n.t, watchlist: doc.t },
         gone: { ...n.gone, watchlist: doc.removed },
       });
-      const files = this.host.readWatchlist().filter(isFile);
+      const files = this.host.readWatchlist().filter((x) => !canSync(x));
       if (!this.host.writeWatchlist([...doc.items.map((x) => x.id), ...files])) {
         this.notes.set(n);
         throw new StorageFull();

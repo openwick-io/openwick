@@ -54,6 +54,9 @@ export function readDrawings(raw: unknown): DrawingsDoc | null {
   return { items: raw.items, t, removed };
 }
 
+/** Imported files exist on one device only: their names never leave it. */
+export const canSync = (id: string): boolean =>
+  isId(id) && normalizeSymbolId(id) === id && !id.startsWith('csv:');
 export const packWatch = (d: WatchDoc): object => ({
   v: VERSION,
   ...d,
@@ -62,7 +65,9 @@ export const packWatch = (d: WatchDoc): object => ({
 export function readWatch(raw: unknown): WatchDoc | null {
   if (!isObj(raw) || raw.v !== VERSION || !Array.isArray(raw.items)) return null;
   const [t, removed] = [times(raw.t), times(raw.removed)];
-  const ok = raw.items.every((x) => isId(x) && normalizeSymbolId(x) === x && !x.startsWith('csv:'));
+  const ok = [raw.items, Object.keys(t ?? {}), Object.keys(removed ?? {})].every((l) =>
+    l.every((x) => typeof x === 'string' && canSync(x)),
+  );
   if (!t || !removed || !ok || new Set(raw.items).size !== raw.items.length) return null;
   return { items: (raw.items as string[]).map((id) => ({ id })), t, removed };
 }
