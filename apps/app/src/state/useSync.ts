@@ -26,6 +26,7 @@ import { leaves } from './layoutTree';
 import { drawingsChanged, type Cell } from './useCell';
 import { same } from '../sync/json';
 import {
+  defaultWorkspace,
   drawingsName,
   sanitizePresets,
   WORKSPACE_KEY,
@@ -110,6 +111,11 @@ export function useSync(o: {
         return false;
       },
       setup: () => ({ tree: ws().tree, cells: ws().cells, sync: ws().sync }),
+      resetSetup: () => {
+        const { tree, cells, sync, focused } = defaultWorkspace();
+        flushSync(() => setWs((w) => mirror({ ...w, tree, cells, sync, focused })));
+        return storageState().saving === 'ok';
+      },
       watched: (m) =>
         alertStore
           .get()

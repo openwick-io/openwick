@@ -1786,6 +1786,17 @@ table {
   gap: 8px 14px;
   margin-top: 10px;
 }
+.sync-section .btn {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.sync-row .btn {
+  height: auto;
+  min-height: 32px;
+  padding-block: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .sync-section .linklike {
   padding: 4px 0;
   border: 0;

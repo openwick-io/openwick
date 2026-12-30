@@ -305,12 +305,7 @@ export class SyncController {
     // Before anything of this device can change.
     if (old?.generation !== generation) {
       if (this.host.busy()) throw new Busy();
-      await backUp(
-        idbStore,
-        this.host,
-        reset ? 'account' : 'sync',
-        reset ? (user.email ?? '') : '',
-      );
+      await backUp(idbStore, this.host, replace ? 'account' : 'sync', this.flag?.email ?? '');
     }
     const changes = new Map<string, unknown>();
     // Another cloud copy: compare everything again. What was deleted here is in the notes and stays deleted.
@@ -393,7 +388,7 @@ export class SyncController {
   // ---- backups on this device
   backups = (): Promise<Backup[]> => backups(idbStore);
   async restoreBackup(id: string): Promise<void> {
-    await restoreBackup(idbStore, this.host, notes, id, MAX_LAYOUTS);
+    await restoreBackup(idbStore, this.host, notes, id, MAX_LAYOUTS, this.flag?.email ?? '');
     this.plan(0);
   }
 
@@ -519,7 +514,7 @@ export class SyncController {
                 : out.many
                   ? 'You have too many layouts to show all of them on this device.'
                   : null;
-    this.show({ note, last: Date.now() });
+    this.show({ note: note ?? (out.ask ? 'Waiting for your answer.' : null), last: Date.now() });
     await this.present();
   }
 

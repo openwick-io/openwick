@@ -43,6 +43,8 @@ export interface Host {
   readLayouts(): LayoutPreset[];
   writeLayouts(list: LayoutPreset[]): boolean;
   setup(): Setup;
+  /** Opens the charts a new installation starts with. */
+  resetSetup(): boolean;
   /** Drawings of this market that an alert follows. */
   watched(market: string): string[];
   /** Other devices deleted a lot and the user has to decide; null: decided. */

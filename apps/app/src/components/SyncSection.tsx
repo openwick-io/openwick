@@ -231,20 +231,29 @@ function Versions({ sync, onDone }: { sync: SyncUi; onDone(): void }) {
   );
 }
 
-const WHY = { sync: 'Before sync was turned on', restore: 'Before a restore' };
+const WHY = {
+  sync: 'Before sync was turned on',
+  account: 'Before switching accounts',
+  restore: 'Before a restore',
+};
 
 function Backups({ sync, list, onDone }: { sync: SyncUi; list: Backup[]; onDone(): void }) {
   const [error, setError] = useState('');
+  const { email } = sync.view;
+  const foreign = (b: Backup) => !!b.owner && !!email && b.owner !== email;
   return (
     <>
-      <p className="fine">Restore brings these back. Newer charts stay.</p>
+      <p className="fine">
+        Restore brings these back. Newer charts stay.
+        {list.some(foreign) && ` Charts of another account are added to ${email}.`}
+      </p>
       <ul className="sync-devices">
         {list.map((b) => (
           <li key={b.id}>
             <span>
               {when(b.at)}
               <small>
-                {b.why === 'account' ? `Before switching to ${b.email}` : WHY[b.why]}, {howMany(b)}
+                {foreign(b) ? `Charts of ${b.owner}` : WHY[b.why]}, {howMany(b)}
               </small>
             </span>
             <button

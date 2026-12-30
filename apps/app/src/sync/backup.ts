@@ -2,16 +2,17 @@ import type { Drawing } from '@openwick/chart';
 import type { LayoutPreset } from '../state/workspace';
 import { compress, decompress } from './codec';
 import { isSyncedMarket, StorageFull, type Host, type Store } from './engine';
-import { same } from './json';
+import { nameFrom, same } from './json';
 import { NO_NOTES, type LocalNotes } from './notes';
 
 /** Everything sync could change on this device, saved on the device before it does. The last three are kept. */
 export interface Backup {
   id: string;
   at: number;
-  /** Before sync was turned on, before switching to another account (`email`), or before another backup was restored. */
+  /** Before sync was turned on, before switching to another account, or before another backup was restored. */
   why: 'sync' | 'account' | 'restore';
-  email: string;
+  /** The account these were synced with; empty: none yet. */
+  owner: string;
   drawings: number;
   layouts: number;
 }
@@ -36,7 +37,7 @@ export async function backUp(
   store: Store,
   host: Host,
   why: Backup['why'],
-  email = '',
+  owner = '',
   now = Date.now(),
 ): Promise<void> {
   const drawings = Object.fromEntries(
@@ -45,14 +46,20 @@ export async function backUp(
       .map((m): [string, Drawing[]] => [m, host.readDrawings(m)])
       .filter(([, items]) => items.length),
   );
-  const content: Content = { drawings, layouts: host.readLayouts() };
+  const layouts = [...host.readLayouts()];
+  if (why === 'account') {
+    // The charts that are open are replaced as well: they come back as a layout.
+    const open = host.setup();
+    layouts.push({ ...open, id: `lp-${nameFrom(open)}`, name: 'Open charts' });
+  }
+  const content: Content = { drawings, layouts };
   const count = Object.values(drawings).reduce((n, l) => n + l.length, 0);
   if (!count && !content.layouts.length) return;
   const data = await compress(content);
   const old = await backups(store);
   if (old[0] && same([...old[0].data], [...data])) return; // nothing changed since
   const at = Math.max(now, (old[0]?.at ?? 0) + 1);
-  const saved: Saved = { at, why, email, drawings: count, layouts: content.layouts.length, data };
+  const saved: Saved = { at, why, owner, drawings: count, layouts: content.layouts.length, data };
   await store.save(
     new Map<string, unknown>([
       [`b/${at}`, saved],
@@ -68,11 +75,12 @@ export async function restoreBackup(
   notes: LocalNotes,
   id: string,
   maxLayouts: number,
+  owner = '',
 ): Promise<void> {
   const saved = (await backups(store)).find((b) => b.id === id);
   if (!saved) throw new Error('This backup is not there any more.');
   const { drawings, layouts } = (await decompress(saved.data, MAX_SIZE)) as Content;
-  await backUp(store, host, 'restore');
+  await backUp(store, host, 'restore', owner);
   const add = <T extends { id: string }>(now: T[], old: T[]): T[] => {
     const back = new Map(old.map((x) => [x.id, x]));
     const here = new Set(now.map((x) => x.id));
@@ -99,4 +107,5 @@ export function clearDevice(host: Host, notes: LocalNotes): void {
     if (isSyncedMarket(m) && host.readDrawings(m).length && !host.writeDrawings(m, []))
       throw new StorageFull();
   if (host.readLayouts().length && !host.writeLayouts([])) throw new StorageFull();
+  if (!host.resetSetup()) throw new StorageFull();
 }

@@ -158,10 +158,12 @@ class Device implements Host, Store, Server {
     this.disk.set('layouts', JSON.stringify(l));
     return true;
   };
+  chart = 'BTCUSDT';
   setup = () => {
     const { tree, cells, sync } = defaultWorkspace();
-    return { tree, cells: cells.map((c) => ({ ...c, studies: [] })), sync };
+    return { tree, cells: cells.map((c) => ({ ...c, symbol: this.chart, studies: [] })), sync };
   };
+  resetSetup = () => !!(this.chart = 'BTCUSDT');
   watched = () => this.alerts;
   /** What the user does. */
   draw(m: string, change: (l: Drawing[]) => Drawing[]) {
@@ -886,8 +888,10 @@ describe('backups on the device', () => {
     m.draw('BTCUSDT', add('m1'));
     await a.sync();
     await m.sync();
-    await backUp(a, a, 'account', 'two@example.com');
+    a.chart = 'ETHUSDT';
+    await backUp(a, a, 'account', 'one@example.com');
     clearDevice(a, a.notes);
+    expect(a.chart).toBe('BTCUSDT');
     const here = new Device('here', two.cloud, () => two.time.now++);
     here.disk = a.disk;
     here.start();
@@ -897,17 +901,17 @@ describe('backups on the device', () => {
       expect(d.readLayouts()).toEqual([]);
     }
     expect(ids(here, 'csv:x')).toEqual(['file']);
-    expect((await backups(a))[0]).toMatchObject({
-      drawings: 2,
-      layouts: 1,
-      email: 'two@example.com',
-    });
+    const [b] = await backups(a);
+    expect(b).toMatchObject({ drawings: 2, layouts: 2, owner: 'one@example.com' });
+    await restoreBackup(a, a, a.notes, b!.id, 50);
+    const open = a.readLayouts().find((p) => p.name === 'Open charts');
+    expect(open!.cells[0]!.symbol).toContain('ETHUSDT');
     // Stopped after clearing, signed in to the first account again: nothing is missing.
     clearDevice(a, a.notes);
     a.start();
     await settle([a]);
     expect(ids(a)).toEqual(['a1']);
-    expect(a.readLayouts().map((p) => p.id)).toEqual(['x']);
+    expect(a.readLayouts().map((p) => p.id)).toContain('x');
   });
 });
 
@@ -960,7 +964,9 @@ describe('by chance', () => {
           if (left-- <= 0) throw new Crash();
         };
         try {
-          await d.sync(r.int(3) ? {} : { decision: undefined });
+          await d.sync(
+            r.of([{}, {}, { decision: undefined }, { decision: { ...ALL, keep: true } }]),
+          );
         } catch (e) {
           if (!(e instanceof Crash)) throw e;
           if (unsaved) d.disk = disk;
