@@ -139,6 +139,10 @@ export interface Outcome {
   full: boolean;
   /** Records another version of the app has to show. */
   held: number;
+  /** Markets with drawings on this device that cannot be synced. */
+  odd: string[];
+  /** This device has no room for more layouts. */
+  many: boolean;
 }
 
 export class Engine {
@@ -146,7 +150,7 @@ export class Engine {
   private changes = new Map<string, unknown>();
   /** Refused in this run, so not tried again before the next one. */
   private readonly skip = new Set<string>();
-  private out: Outcome = { tooBig: [], full: false, held: 0 };
+  private out: Outcome = { tooBig: [], full: false, held: 0, odd: [], many: false };
 
   constructor(
     private readonly store: Store,
@@ -189,7 +193,7 @@ export class Engine {
   async run(opts: { send: boolean; setupNow?: boolean }): Promise<Outcome> {
     this.data = await this.store.load();
     this.changes = new Map();
-    this.out = { tooBig: [], full: false, held: 0 };
+    this.out = { tooBig: [], full: false, held: 0, odd: [], many: false };
     this.skip.clear();
     if (!this.main) return this.out;
     if (this.myNotes().mark < this.main.mark) {
@@ -205,11 +209,23 @@ export class Engine {
     for (let round = 0; round < 20; round++) {
       await this.pull();
       await this.mergeAll();
+      this.out.odd = [];
       if (!opts.send || !(await this.collect(opts.setupNow === true)) || !(await this.send()))
         break;
     }
-    for (const k of this.data.keys())
-      if (k.startsWith('r/') && (this.data.get(k) as Entry).held) this.out.held++;
+    // Why something is held back: made with a newer version, or something on this device.
+    for (const m of this.names('drawings')) {
+      const h = this.entry('drawings', m)?.held;
+      if (!h) continue;
+      if (h.raw !== null && !readDrawings(h.raw)) this.out.held++;
+      else if (!this.out.odd.includes(m)) this.out.odd.push(m);
+    }
+    for (const id of this.names('layout')) {
+      const h = this.entry('layout', id)?.held;
+      if (!h) continue;
+      if (h.raw !== null && !readLayout(h.raw, id)) this.out.held++;
+      else this.out.many = true;
+    }
     return this.out;
   }
 
@@ -483,7 +499,10 @@ export class Engine {
       const doc = this.localDrawings(m);
       const base = (e?.doc ?? null) as DrawingsDoc | null;
       if (sameDrawings(doc, base) || (!base && !doc.items.length)) continue;
-      if (!readDrawings(packDrawings(doc))) continue;
+      if (!readDrawings(packDrawings(doc))) {
+        this.out.odd.push(m);
+        continue;
+      }
       list.push({ kind: 'drawings', name: m, rev: e?.rev ?? 0, doc, body: packDrawings(doc) });
     }
     const presets = new Map(this.host.readLayouts().map((p) => [p.id, p]));

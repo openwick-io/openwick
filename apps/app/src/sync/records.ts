@@ -14,7 +14,7 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isId = (v: unknown): v is string => typeof v === 'string' && !!v && v.length <= 64;
 
-const FIELDS: Record<string, (v: unknown) => boolean> = {
+const FIELDS: Record<keyof Drawing, (v: unknown) => boolean> = {
   id: isId,
   type: isDrawingType,
   points: (v) =>
@@ -36,7 +36,7 @@ const FIELDS: Record<string, (v: unknown) => boolean> = {
 const isDrawing = (v: unknown): v is Drawing =>
   isObj(v) &&
   ['id', 'type', 'points', 'color'].every((k) => k in v) &&
-  Object.entries(v).every(([k, x]) => Object.hasOwn(FIELDS, k) && FIELDS[k]!(x));
+  Object.entries(v).every(([k, x]) => Object.hasOwn(FIELDS, k) && FIELDS[k as keyof Drawing](x));
 function times(v: unknown): Record<string, number> | null {
   if (!isObj(v)) return null;
   return Object.entries(v).every(([id, t]) => isId(id) && isNum(t) && t >= 0)
@@ -78,9 +78,11 @@ export function readSetup(raw: unknown): Setup | null {
   return p && { tree: p.tree, cells: p.cells, sync: p.sync };
 }
 
-/** The version that lost when two devices changed the same thing. */
+/** The version that lost when two devices changed the same thing, or all drawings of a market before an older version was restored. */
 export type Kept =
-  { kind: 'drawing'; market: string; drawing: Drawing } | { kind: 'layout'; layout: LayoutPreset };
+  | { kind: 'drawings'; market: string; items: Drawing[] }
+  | { kind: 'drawing'; market: string; drawing: Drawing }
+  | { kind: 'layout'; layout: LayoutPreset };
 export const packKept = (k: Kept): object => ({
   v: VERSION,
   ...(k.kind === 'layout' ? { kind: k.kind, layout: packCharts(k.layout) } : k),
@@ -90,6 +92,10 @@ export function readKept(raw: unknown): Kept | null {
   if (raw.kind === 'drawing')
     return typeof raw.market === 'string' && isDrawing(raw.drawing)
       ? { kind: 'drawing', market: raw.market, drawing: raw.drawing }
+      : null;
+  if (raw.kind === 'drawings')
+    return typeof raw.market === 'string' && Array.isArray(raw.items) && raw.items.every(isDrawing)
+      ? { kind: 'drawings', market: raw.market, items: raw.items }
       : null;
   const layout = raw.kind === 'layout' ? cleanPreset(unpackCharts(raw.layout)) : null;
   return layout && { kind: 'layout', layout };

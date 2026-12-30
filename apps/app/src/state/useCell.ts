@@ -26,6 +26,7 @@ import { MAX_CELLS } from './layoutTree';
 import { timeSync } from './timeSync';
 import { useMarketData } from './useMarketData';
 import { useScripts, type ScriptRun } from './useScripts';
+import { withOthers } from '../sync/merge';
 import { notes } from '../sync/sync';
 import { drawingsKey, drawingsName, type CellConfig, type ThemeName } from './workspace';
 
@@ -259,10 +260,13 @@ export function useCell(o: UseCellOpts) {
   }, [chart]);
 
   // ---------------------------------------------------------------- drawings per symbol
+  /** What this chart showed last: only the difference to it is an edit made here. */
+  const shown = useRef<Drawing[]>([]);
   useEffect(() => {
     if (!chart) return;
     const list = loadDrawings(cfg.symbol);
     chart.setDrawings(list);
+    shown.current = list;
     setDrawings(list);
     cb.current.onDrawingsReset(index);
   }, [chart, cfg.symbol, index]);
@@ -273,6 +277,7 @@ export function useCell(o: UseCellOpts) {
     () => ({
       key: () => drawingsKey(symbolRef.current),
       show: (list: Drawing[]) => {
+        shown.current = list;
         chart?.setDrawings(list);
         setDrawings(list);
       },
@@ -286,15 +291,21 @@ export function useCell(o: UseCellOpts) {
     return () => void drawingPeers.delete(peer);
   }, [chart, peer]);
   const persistDrawings = useCallback(
-    (list: Drawing[]) => {
+    (edited: Drawing[]) => {
+      let list = edited;
+      if (notes.get()) {
+        // Another window or account sync may have saved something this chart does not show yet.
+        list = withOthers(shown.current, edited, loadDrawings(symbolRef.current));
+        notes.drawings(drawingsName(symbolRef.current), shown.current, edited);
+        if (list !== edited) chart?.setDrawings(list);
+      }
+      shown.current = list;
       setDrawings(list);
-      if (notes.get())
-        notes.drawings(drawingsName(symbolRef.current), loadDrawings(symbolRef.current), list);
       writeJson(peer.key(), list);
       // Another chart of this market would otherwise save its own, older list over this one.
       for (const p of drawingPeers) if (p !== peer && p.key() === peer.key()) p.show(list);
     },
-    [peer],
+    [chart, peer],
   );
 
   // ---------------------------------------------------------------- chart events

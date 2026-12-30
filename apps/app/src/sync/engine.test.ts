@@ -1,4 +1,4 @@
-import type { Drawing } from '@openwick/chart';
+import { DRAWING_TYPES, newDrawingId, type Drawing } from '@openwick/chart';
 import { describe, expect, it } from 'vitest';
 import { savePreset } from '../state/layouts';
 import { defaultWorkspace, type LayoutPreset } from '../state/workspace';
@@ -19,6 +19,16 @@ import {
   type Store,
 } from './engine';
 import { same } from './json';
+import { withOthers } from './merge';
+import {
+  cleanPreset,
+  packDrawings,
+  packKept,
+  packLayout,
+  readDrawings,
+  readKept,
+  readLayout,
+} from './records';
 import { LocalNotes, NO_NOTES, type Notes } from './notes';
 
 class Crash extends Error {}
@@ -351,6 +361,77 @@ describe('two devices', () => {
   });
 });
 
+describe('records', () => {
+  const all: Required<Drawing> = {
+    ...line('x'),
+    text: 'Hi',
+    hidden: true,
+    width: 2,
+    dash: 'dotted',
+    extendLeft: true,
+    extendRight: false,
+    levels: [0, 0.618],
+    levelColors: { '0.618': '#fff' },
+    fillAlpha: 0.2,
+    fontSize: 12,
+    showLabels: false,
+    locked: true,
+  };
+  it('hold every kind of drawing with every setting', () => {
+    const items = DRAWING_TYPES.flatMap((type, i) => [
+      { ...all, id: `a${i}`, type },
+      { ...line(`b${i}`), type },
+    ]);
+    const doc = { items, t: { a0: 5 }, removed: { z: 1 } };
+    expect(readDrawings(JSON.parse(JSON.stringify(packDrawings(doc))))).toEqual(doc);
+    expect(newDrawingId()).not.toBe(newDrawingId());
+    expect(newDrawingId().length).toBeLessThanOrEqual(64);
+  });
+
+  it('hold a layout with the same script on two charts, its source only once', () => {
+    const source = '# kind: indicator\nplot("x", close)\n'.repeat(20);
+    const script = (id: string) => ({
+      id,
+      scriptId: 'my:1',
+      name: 'S',
+      kind: 'strategy' as const,
+      version: '1',
+      source,
+      schema: [{ name: 'n', default: 5, type: 'int' as const }],
+      params: { n: 7 },
+      visible: false,
+    });
+    const p = layout('x', 'Main');
+    const two = cleanPreset({
+      ...p,
+      cells: p.cells.map((c, i) => ({ ...c, scripts: i < 2 ? [script(`s${i}`)] : [] })),
+    })!;
+    const wire = JSON.stringify(packLayout({ layout: two, t: 3 }));
+    expect(wire.split('plot(').length - 1).toBe(20);
+    expect(readLayout(JSON.parse(wire), 'x')).toEqual({ layout: two, t: 3 });
+    expect(readLayout(JSON.parse(wire), 'y')).toBeNull();
+    for (const kept of [
+      { kind: 'layout' as const, layout: two },
+      { kind: 'drawings' as const, market: 'BTCUSDT', items: [line('1')] },
+    ])
+      expect(readKept(JSON.parse(JSON.stringify(packKept(kept))))).toEqual(kept);
+  });
+
+  it('an edit in one window keeps what another window saved', () => {
+    const shown = [line('1'), line('2'), line('3')];
+    const stored = [line('1', 9), line('3'), line('new')];
+    expect(withOthers(shown, [line('1'), line('2'), line('3', 5), line('mine')], stored)).toEqual([
+      line('1', 9),
+      line('3', 5),
+      line('mine'),
+      line('new'),
+    ]);
+    expect(withOthers(shown, [line('1'), line('2')], stored)).toEqual([line('1', 9), line('new')]);
+    const edit = [line('1')];
+    expect(withOthers(shown, edit, shown)).toBe(edit);
+  });
+});
+
 describe('things that go wrong', () => {
   it('local changes that never reached the disk do not overwrite the cloud', async () => {
     const { all } = devices('pc', 'phone');
@@ -532,6 +613,7 @@ describe('things that go wrong', () => {
     await a.sync();
     b.disk.set('d/BTCUSDT', JSON.stringify([{ ...line('odd'), extra: 1 }]));
     await settle(all);
+    expect((await b.sync()).odd).toEqual(['BTCUSDT']);
     expect(ids(b)).toEqual(['odd']);
     expect(cloud.items.get('drawings/BTCUSDT')!.rev).toBe(1);
     b.disk.set('d/BTCUSDT', '[]');

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SyncUi } from '../state/useSync';
+import type { Kept } from '../sync/records';
 import { Switch } from './ui';
 
 const when = (ms: number) =>
@@ -21,9 +22,11 @@ export function SyncSection({
   useEffect(() => void c?.look(), [c]); // devices may have been added meanwhile
   if (!c || v.state === 'hidden') return null;
   const on = v.state === 'on' || v.state === 'allow';
-  const status = v.working
-    ? 'Syncing…'
-    : (v.note ?? (on && v.last ? `Synced at ${when(v.last)}` : null));
+  const status = v.browser
+    ? 'Finish signing in in your browser.'
+    : v.working
+      ? 'Syncing…'
+      : (v.note ?? (on && v.last ? `Synced at ${when(v.last)}` : null));
   return (
     <div className="sync-section" data-testid="sync">
       <label className="field">
@@ -42,7 +45,12 @@ export function SyncSection({
           {status}
         </p>
       )}
-      {v.state === 'allow' && (
+      {v.browser && (
+        <button type="button" className="btn" onClick={() => c.cancel()}>
+          Cancel
+        </button>
+      )}
+      {v.state === 'allow' && !v.browser && (
         <button type="button" className="btn" onClick={() => void c.turnOn()}>
           Sign in again
         </button>
@@ -103,7 +111,7 @@ export function SyncSection({
               onClick={() => setOpen(open === 'versions' ? null : 'versions')}
               data-testid="sync-versions"
             >
-              Older drawings of {sync.market}
+              Older versions of {sync.market}
             </button>
             <button
               type="button"
@@ -120,6 +128,12 @@ export function SyncSection({
       )}
     </div>
   );
+}
+
+function label(x: { device: string; kept?: Kept }): string {
+  if (!x.kept) return x.device;
+  if (x.kept.kind === 'layout') return `Layout “${x.kept.layout.name}”, changed on two devices`;
+  return x.kept.kind === 'drawings' ? 'Before a restore' : 'One drawing, changed on two devices';
 }
 
 function Versions({ sync, onDone }: { sync: SyncUi; onDone(): void }) {
@@ -143,12 +157,14 @@ function Versions({ sync, onDone }: { sync: SyncUi; onDone(): void }) {
     return <p className="fine">No older versions yet. They are kept for 30 days.</p>;
   const use = async (x: (typeof list)[number]) => {
     try {
-      const kept = x.kept?.kind === 'drawing' ? x.kept.drawing : null;
-      sync.restoreDrawings(
-        kept
-          ? [...sync.current().filter((d) => d.id !== kept.id), kept]
-          : await c.version(sync.market, x.rev!),
-      );
+      const k = x.kept;
+      if (!k) await sync.restoreDrawings(await c.version(market, x.rev!));
+      else if (k.kind === 'layout') sync.restoreLayout(k.layout);
+      else if (k.kind === 'drawings') await sync.restoreDrawings(k.items);
+      else {
+        const { drawing } = k;
+        await sync.restoreDrawings([...sync.current().filter((d) => d.id !== drawing.id), drawing]);
+      }
       onDone();
     } catch (e) {
       setError(text(e));
@@ -160,7 +176,7 @@ function Versions({ sync, onDone }: { sync: SyncUi; onDone(): void }) {
         <li key={x.id}>
           <span>
             {when(x.at)}
-            <small>{x.kept ? 'One drawing, changed on two devices' : x.device}</small>
+            <small>{label(x)}</small>
           </span>
           <button type="button" className="btn" onClick={() => void use(x)}>
             Restore

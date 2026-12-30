@@ -15,6 +15,7 @@ import {
   type Main,
   type SetupEntry,
 } from './engine';
+import { nameFrom } from './json';
 import { LocalNotes, NO_NOTES, type Notes } from './notes';
 import { readDrawings, readSetup, type Kept, type Setup } from './records';
 import { idbStore } from './store';
@@ -44,6 +45,8 @@ export interface SyncView {
    */
   state: 'hidden' | 'off' | 'plan' | 'ask' | 'allow' | 'on';
   working: boolean;
+  /** Waiting for the sign-in in the browser. */
+  browser: boolean;
   /** What is in the way, in words for the user. */
   note: string | null;
   last: number | null;
@@ -56,6 +59,7 @@ export interface SyncView {
 const HIDDEN: SyncView = {
   state: 'hidden',
   working: false,
+  browser: false,
   note: null,
   last: null,
   owner: null,
@@ -107,6 +111,8 @@ export class SyncController {
   private readonly api: SyncApi;
   private readonly offs: (() => void)[] = [];
   private user: AuthState['user'] = null;
+  /** The token has the permission to sync. */
+  private allowed = false;
 
   constructor(
     private readonly session: AuthSession,
@@ -172,8 +178,8 @@ export class SyncController {
     await this.look();
     const wanted = Number(readJson(WANTED_KEY) ?? 0);
     removeKey(WANTED_KEY);
-    // The sign-in restarted the app (phones) or this page.
-    if (Date.now() - wanted < 10 * 60_000) await this.turnOn();
+    // The sign-in restarted the app (phones) or this page. Without the permission it was cancelled: do not ask again.
+    if (Date.now() - wanted < 10 * 60_000 && this.allowed) await this.turnOn();
     else if (this.on) this.plan(0);
   }
 
@@ -186,9 +192,11 @@ export class SyncController {
       if (this.user?.id !== id) return;
       this.info = info;
       this.infoAt = Date.now();
+      this.allowed = true;
       await this.present();
     } catch (e) {
       if (this.user?.id !== id) return;
+      this.allowed = false;
       if (e instanceof Refused && e.code === 'insufficient_scope')
         this.show({ state: this.on ? 'allow' : 'off', copy: false });
       else if (e instanceof Refused && e.status === 404 && !this.on) this.show(HIDDEN);
@@ -230,9 +238,16 @@ export class SyncController {
         if (!(e instanceof Refused) || e.code !== 'insufficient_scope') throw e;
         const { id } = this.user;
         writeJson(WANTED_KEY, Date.now());
-        const ok = await this.session.allow('sync');
-        // Nothing to clean up if the page is leaving: it reads the wish again.
-        if (!ok) return;
+        this.show({ browser: true });
+        try {
+          // Without an answer the page is leaving, and then reads the wish again.
+          if (!(await this.session.allow('sync'))) return;
+        } catch (x) {
+          removeKey(WANTED_KEY);
+          throw x;
+        } finally {
+          this.show({ browser: false });
+        }
         removeKey(WANTED_KEY);
         this.user = this.session.current().user;
         if (this.user?.id !== id) return void (await this.look());
@@ -294,6 +309,12 @@ export class SyncController {
     });
   }
 
+  /** The user does not want to finish signing in. */
+  cancel(): void {
+    removeKey(WANTED_KEY);
+    this.session.cancel();
+  }
+
   turnOff(): void {
     const f = this.flag;
     if (f) this.setFlag({ ...f, on: false });
@@ -328,7 +349,7 @@ export class SyncController {
     const kept = [...data]
       .filter(([k]) => k.startsWith('k/'))
       .map(([k, v]) => ({ id: k, ...(v as KeptEntry) }))
-      .filter((k) => k.kept.kind === 'drawing' && k.kept.market === market);
+      .filter((k) => k.kept.kind === 'layout' || k.kept.market === market);
     return [
       ...items.map((i) => ({
         id: `v${i.rev}`,
@@ -338,6 +359,17 @@ export class SyncController {
       })),
       ...kept.map((k) => ({ id: k.id, at: k.at, device: '', kept: k.kept })),
     ].sort((a, b) => b.at - a.at);
+  }
+  /** Before an older version is restored: what is there now can be brought back for 30 days. */
+  async keep(market: string, items: Drawing[]): Promise<void> {
+    if (!items.length) return;
+    const kept: Kept = {
+      kind: 'drawings',
+      market,
+      items: JSON.parse(JSON.stringify(items)) as Drawing[],
+    };
+    const entry: KeptEntry = { kept, at: Date.now(), rev: 0 };
+    await idbStore.save(new Map([[`k/${nameFrom(kept, entry.at)}`, entry]]));
   }
   async version(market: string, rev: number): Promise<Drawing[]> {
     const main = (await idbStore.load()).get('main') as Main;
@@ -417,9 +449,13 @@ export class SyncController {
           ? 'Your account is full. New changes stay on this device.'
           : out.tooBig.length
             ? `Too large to sync: ${out.tooBig.slice(0, 3).join(', ')}.`
-            : out.held
-              ? 'Some of your charts were made with a newer version. Please update Openwick.'
-              : null;
+            : out.odd.length
+              ? `Some drawings cannot be synced: ${out.odd.slice(0, 3).join(', ')}.`
+              : out.held
+                ? 'Some of your charts were made with a newer version. Please update Openwick.'
+                : out.many
+                  ? 'You have too many layouts to show all of them on this device.'
+                  : null;
     this.show({ note, last: Date.now() });
     await this.present();
   }

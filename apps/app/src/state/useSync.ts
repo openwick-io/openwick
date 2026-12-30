@@ -21,10 +21,17 @@ import {
   useSyncView,
   type SyncView,
 } from '../sync/sync';
-import { mirror } from './layouts';
+import { mirror, newPresetId } from './layouts';
 import { leaves } from './layoutTree';
 import { drawingsChanged, type Cell } from './useCell';
-import { drawingsName, type LayoutPreset, type Workspace } from './workspace';
+import { same } from '../sync/json';
+import {
+  drawingsName,
+  sanitizePresets,
+  WORKSPACE_KEY,
+  type LayoutPreset,
+  type Workspace,
+} from './workspace';
 
 const keyOf = (market: string) => `openwick.drawings.${market}`;
 
@@ -36,8 +43,9 @@ export interface SyncUi {
   openSetup(s: Setup, from: string): void;
   /** Drawings of the active chart. */
   current(): Drawing[];
-  /** Puts drawings on the active chart (can be undone). */
-  restoreDrawings(list: Drawing[]): void;
+  /** Puts drawings on the active chart (can be undone; what is there now is kept). */
+  restoreDrawings(list: Drawing[]): Promise<void>;
+  restoreLayout(p: LayoutPreset): void;
 }
 
 /** Connects account sync with the charts, layouts and alerts of the app. */
@@ -53,9 +61,18 @@ export function useSync(o: {
   const now = useRef(o);
   now.current = o;
 
-  const controller = useMemo(() => {
+  const made = useMemo(() => {
     if (!auth || typeof indexedDB === 'undefined') return null;
     const ws = () => now.current.ws.current as Workspace;
+    // Another window of the app may have saved other layouts, by the user or by sync.
+    const adoptLayouts = () => {
+      const saved = readJson<{ presets?: unknown }>(WORKSPACE_KEY);
+      if (!saved) return;
+      const presets = sanitizePresets(saved.presets);
+      if (same(presets, sanitizePresets(JSON.parse(JSON.stringify(ws().presets))))) return;
+      notes.presetsApplied(presets);
+      flushSync(() => setWs((w) => ({ ...w, presets })));
+    };
     const host: Host = {
       busy: () => now.current.cells.some((c) => c.chart?.busy),
       markets: marketsWithDrawings,
@@ -72,6 +89,7 @@ export function useSync(o: {
       },
       readLayouts: () => {
         flushSync(() => setWs((w) => w)); // whatever is still on its way
+        adoptLayouts();
         return ws().presets;
       },
       writeLayouts: (presets: LayoutPreset[]) => {
@@ -95,12 +113,27 @@ export function useSync(o: {
           sticky: true,
         }),
     };
-    return new SyncController(auth, base, host);
+    return { controller: new SyncController(auth, base, host), adoptLayouts };
   }, [auth, base, setWs]);
+  const controller = made?.controller ?? null;
   useEffect(() => {
-    controller?.start();
-    return () => controller?.stop();
-  }, [controller]);
+    if (!made) return;
+    made.controller.start();
+    const other = (e: StorageEvent) => {
+      if (!notes.get() || !e.newValue) return;
+      if (e.key === WORKSPACE_KEY) made.adoptLayouts();
+      else if (
+        e.key?.startsWith('openwick.drawings.') &&
+        !now.current.cells.some((c) => c.chart?.busy)
+      )
+        drawingsChanged(e.key);
+    };
+    window.addEventListener('storage', other);
+    return () => {
+      window.removeEventListener('storage', other);
+      made.controller.stop();
+    };
+  }, [made]);
   const view = useSyncView(controller);
 
   // The charts that are open, for "Open its charts" on another device.
@@ -121,6 +154,18 @@ export function useSync(o: {
       });
     },
     current: () => (o.cells[w.focused] as Cell).drawings,
-    restoreDrawings: (list) => (o.cells[w.focused] as Cell).chart?.replaceDrawings(list),
+    restoreDrawings: async (list) => {
+      const cell = o.cells[w.focused] as Cell;
+      await controller?.keep(drawingsName(w.symbol), cell.drawings);
+      cell.chart?.replaceDrawings(list);
+    },
+    restoreLayout: (p) =>
+      setWs((x) => ({
+        ...x,
+        presets: [
+          ...x.presets,
+          { ...p, id: newPresetId(), name: `${p.name.slice(0, 45)} (restored)` },
+        ],
+      })),
   };
 }

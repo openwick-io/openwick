@@ -91,6 +91,25 @@ export function mergeDrawings(
   doc.removed = Object.fromEntries(gone.slice(0, MAX_REMOVED));
   return { doc, lost };
 }
+/** An edit made on the basis of `shown`, applied to what is stored by now. Returns `edited` itself if nothing else changed. */
+export function withOthers(
+  shown: readonly Drawing[],
+  edited: Drawing[],
+  stored: readonly Drawing[],
+): Drawing[] {
+  if (same(shown, stored)) return edited;
+  const before = new Map(shown.map((d) => [d.id, d]));
+  const now = new Map(stored.map((d) => [d.id, d]));
+  const here = new Set(edited.map((d) => d.id));
+  return [
+    ...edited.flatMap((d) => {
+      if (!same(before.get(d.id), d)) return [d]; // edited here
+      const other = now.get(d.id);
+      return other ? [other] : [];
+    }),
+    ...stored.filter((d) => !here.has(d.id) && !before.has(d.id)),
+  ];
+}
 /** Whether two versions mean the same (edit times alone do not count). */
 export const sameDrawings = (a: DrawingsDoc | null, b: DrawingsDoc | null): boolean =>
   same(a?.items ?? [], b?.items ?? []) &&
