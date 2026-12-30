@@ -4,6 +4,8 @@ import {
   finiteCandle,
   isObj,
   sourceSymbol,
+  stepOf,
+  stepText,
   toNum,
   type ExchangeOptions,
   type SourceSymbol,
@@ -82,7 +84,14 @@ export function parseBitgetSymbols(raw: unknown, perp: boolean): SourceSymbol[] 
     .filter(isObj)
     .filter((s) => s.status === 'online' && (!perp || s.type === 'perpetual'))
     .map((s) =>
-      sourceSymbol('bitget', String(s.symbol), String(s.baseCoin), String(s.quoteCoin), perp),
+      sourceSymbol(
+        'bitget',
+        String(s.symbol),
+        String(s.baseCoin),
+        String(s.quoteCoin),
+        perp,
+        stepText(s.priceMultiplier) ?? stepOf(s.pricePrecision),
+      ),
     );
 }
 

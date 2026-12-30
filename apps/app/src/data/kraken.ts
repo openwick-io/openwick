@@ -4,6 +4,8 @@ import {
   finiteCandle,
   isObj,
   sourceSymbol,
+  stepOf,
+  stepText,
   toNum,
   type ExchangeOptions,
   type SourceSymbol,
@@ -94,7 +96,8 @@ export function parseKrakenPairs(raw: unknown): SourceSymbol[] {
     const base = (b ?? '').replace(/^XBT$/, 'BTC').replace(/^XDG$/, 'DOGE');
     const quote = (q ?? '').replace(/^XBT$/, 'BTC');
     wsNames.set(p.altname, ws || krakenWsSymbol(p.altname));
-    out.push(sourceSymbol('kraken', p.altname, quote ? base : p.altname, quote));
+    const tick = stepText(p.tick_size) ?? stepOf(p.pair_decimals);
+    out.push(sourceSymbol('kraken', p.altname, quote ? base : p.altname, quote, false, tick));
   }
   return out.sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
@@ -106,7 +109,14 @@ export function parseKrakenPerps(raw: unknown): SourceSymbol[] {
   return raw.instruments
     .filter((i) => isObj(i) && String(i.symbol).startsWith(PF) && i.tradeable === true)
     .map((i) =>
-      sourceSymbol('kraken', String(i.symbol).slice(3), String(i.base), String(i.quote), true),
+      sourceSymbol(
+        'kraken',
+        String(i.symbol).slice(3),
+        String(i.base),
+        String(i.quote),
+        true,
+        stepText(i.tickSize),
+      ),
     );
 }
 

@@ -16,17 +16,19 @@ export function paperInstrument(
   id: string,
   price: number,
   account: Account | null,
+  /** The price step of the exchange; until it is known, one that fits the price. */
+  tick?: string,
 ): Instrument | null {
   const { base, quote } = symbolParts(id);
   if (sourceOf(id) === 'csv' || !quote || !(price > 0)) return null;
   // The size step depends on the price. What is held keeps the step it was bought with, so nothing is left over.
   const known = account?.positions?.[id]?.instrument ?? account?.holdings[id]?.instrument;
-  if (known) return known;
+  if (known) return tick ? { ...known, tick } : known;
   return {
     id,
     base,
     quote,
-    tick: power(pricePrecision(price)),
+    tick: tick ?? power(pricePrecision(price)),
     // One step is worth about 0.01 to 0.1 of the quote currency.
     step: power(Math.min(8, Math.ceil(Math.log10(price / 0.1)))),
     min_notional: ['BTC', 'ETH', 'BNB'].includes(quote) ? '0.0001' : '5',

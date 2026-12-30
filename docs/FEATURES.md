@@ -93,6 +93,7 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
     the top or bottom of the range.
   - On the chart: drag orders and the prices of an order that is not sent yet, pull TP and SL out of a position, × to
     close or cancel, live profit and loss.
+  - Prices move in the steps of the exchange on the chart, for example 0.1 for BTC futures at Binance.
   - Fees 0.02 % / 0.05 % (futures) and 0.1 % (spot), slippage 0.02 % on market orders, maintenance margin 0.5 %.
     **Funding is not included**, and a waiting limit order fills when the price trades through it.
 - **Exchange accounts** (desktop app): see [EXCHANGES.md](EXCHANGES.md). Demo and real accounts can trade; every

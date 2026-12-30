@@ -1,9 +1,16 @@
 import type { Candle } from '@openwick/chart';
-import { isObj, sourceSymbol, type ExchangeOptions, type SourceSymbol } from './exchange-common';
+import {
+  isObj,
+  sourceSymbol,
+  stepText,
+  type ExchangeOptions,
+  type SourceSymbol,
+} from './exchange-common';
 import { fetchJson } from './http';
 import { DataError, type DataProvider, type KlinesRequest, type KlinesResult } from './types';
 
 const BASE = 'https://api.binance.com/api/v3/klines';
+const INFO = 'https://api.binance.com/api/v3/exchangeInfo';
 const PERP_BASE = 'https://fapi.binance.com/fapi/v1';
 
 /**
@@ -36,8 +43,32 @@ export function parseBinancePerps(raw: unknown): SourceSymbol[] {
   return raw.symbols
     .filter((s) => isObj(s) && s.contractType === 'PERPETUAL' && s.status === 'TRADING')
     .map((s) =>
-      sourceSymbol('binance', String(s.symbol), String(s.baseAsset), String(s.quoteAsset), true),
+      sourceSymbol(
+        'binance',
+        String(s.symbol),
+        String(s.baseAsset),
+        String(s.quoteAsset),
+        true,
+        priceFilter(s),
+      ),
     );
+}
+
+/** `pricePrecision` is something else there: BTCUSDT has 2 and moves in steps of 0.1. */
+function priceFilter(symbol: unknown): string | undefined {
+  const all: unknown[] = isObj(symbol) && Array.isArray(symbol.filters) ? symbol.filters : [];
+  const f = all.filter(isObj).find((x) => x.filterType === 'PRICE_FILTER');
+  return stepText(f?.tickSize);
+}
+
+/** The price step of one spot market. The app has no full list of them. */
+export async function fetchBinanceTick(
+  symbol: string,
+  o: ExchangeOptions & { signal?: AbortSignal } = {},
+): Promise<string | undefined> {
+  const url = `${INFO}?symbol=${encodeURIComponent(symbol)}`;
+  const raw = await fetchJson(url, { label: 'Binance', retries: 1, ...o });
+  return isObj(raw) && Array.isArray(raw.symbols) ? priceFilter(raw.symbols[0]) : undefined;
 }
 
 export async function fetchBinancePerps(

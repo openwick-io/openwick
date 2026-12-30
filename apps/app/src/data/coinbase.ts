@@ -4,6 +4,7 @@ import {
   CandleBuilder,
   finiteCandle,
   isObj,
+  stepText,
   toNum,
   type ExchangeOptions,
   type SourceSymbol,
@@ -73,6 +74,7 @@ export function parseCoinbaseProducts(raw: unknown): SourceSymbol[] {
       base,
       quote,
       name: `${base}/${quote}`,
+      tick: stepText(p.quote_increment),
     });
   }
   return out.sort((a, b) => a.symbol.localeCompare(b.symbol));

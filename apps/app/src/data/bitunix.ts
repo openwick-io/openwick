@@ -4,6 +4,7 @@ import {
   finiteCandle,
   isObj,
   sourceSymbol,
+  stepOf,
   toNum,
   type ExchangeOptions,
   type SourceSymbol,
@@ -71,7 +72,7 @@ export function parseBitunixSymbols(raw: unknown): SourceSymbol[] {
       const quote = String(s.quote);
       // Not its `base`: for 1000PEPEUSDT that says PEPE, but the price is for 1000 of them.
       const base = symbol.endsWith(quote) ? symbol.slice(0, -quote.length) : symbol;
-      return sourceSymbol('bitunix', symbol, base, quote, true);
+      return sourceSymbol('bitunix', symbol, base, quote, true, stepOf(s.quotePrecision));
     });
 }
 
