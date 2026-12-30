@@ -33,6 +33,11 @@ import {
   type Workspace,
 } from './workspace';
 
+/** "12 drawings and 1 layout" */
+export function howMany(l: { drawings: number; layouts: number }): string {
+  const part = (n: number, what: string) => (n ? [`${n} ${what}${n === 1 ? '' : 's'}`] : []);
+  return [...part(l.drawings, 'drawing'), ...part(l.layouts, 'layout')].join(' and ');
+}
 const keyOf = (market: string) => `openwick.drawings.${market}`;
 
 export interface SyncUi {
@@ -56,6 +61,9 @@ export function useSync(o: {
   setWs: Dispatch<SetStateAction<Workspace>>;
   cells: Cell[];
   toast: ReturnType<typeof useToasts>['push'];
+  dismiss: ReturnType<typeof useToasts>['dismiss'];
+  /** Settings → Account. */
+  openSettings(): void;
 }): SyncUi {
   const { auth, base, setWs } = o;
   const now = useRef(o);
@@ -73,6 +81,7 @@ export function useSync(o: {
       notes.presetsApplied(presets);
       flushSync(() => setWs((w) => ({ ...w, presets })));
     };
+    let asked: number | null = null;
     const host: Host = {
       busy: () => now.current.cells.some((c) => c.chart?.busy),
       markets: marketsWithDrawings,
@@ -106,6 +115,18 @@ export function useSync(o: {
           .get()
           .alerts.filter((a) => a.status === 'active' && drawingsName(a.symbol) === m)
           .flatMap((a) => (a.condition.kind === 'drawing' ? [a.condition.drawingId] : [])),
+      ask: (l) => {
+        if (asked !== null) now.current.dismiss(asked);
+        asked =
+          l &&
+          now.current.toast({
+            title: `Another device deleted ${howMany(l)}`,
+            body: 'Click to decide if they are deleted here too.',
+            sticky: true,
+            testId: 'sync-ask-toast',
+            onClick: () => now.current.openSettings(),
+          });
+      },
       alertLeft: (m) =>
         now.current.toast({
           title: `${m}: a drawing with an alert was moved on another device`,

@@ -322,6 +322,8 @@ export function App() {
     setWs,
     cells,
     toast,
+    dismiss,
+    openSettings: () => setDialog({ kind: 'settings', market: true }),
   });
   // A sign-in that failed while the page was away (tampered state, denied) must be visible.
   useEffect(() => {

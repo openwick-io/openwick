@@ -3,15 +3,19 @@ import { isTauri } from '../data/tauri';
 import { keysWith, readJson, removeKey, writeJson } from '../lib/storage';
 import type { AuthSession, AuthState } from '../market/auth';
 import type { Drawing } from '@openwick/chart';
+import { backups, backUp, clearDevice, restoreBackup, type Backup } from './backup';
 import { SyncApi, type SyncDevice, type SyncInfo } from './api';
 import { canCompress, decompress } from './codec';
 import {
   Busy,
   Engine,
+  MAX_LAYOUTS,
   Refused,
   StorageFull,
+  type Decision,
   type Host,
   type KeptEntry,
+  type Losses,
   type Main,
   type SetupEntry,
 } from './engine';
@@ -52,6 +56,10 @@ export interface SyncView {
   last: number | null;
   /** The account the data on this device was synced with. */
   owner: string | null;
+  /** The account that is signed in. */
+  email: string;
+  /** Other devices deleted this much: also here? */
+  ask: Losses | null;
   level: SyncInfo['level'];
   copy: boolean;
   devices: (SyncDevice & { setup: Setup | null })[];
@@ -63,6 +71,8 @@ const HIDDEN: SyncView = {
   note: null,
   last: null,
   owner: null,
+  email: '',
+  ask: null,
   level: 'none',
   copy: false,
   devices: [],
@@ -113,6 +123,7 @@ export class SyncController {
   private user: AuthState['user'] = null;
   /** The token has the permission to sync. */
   private allowed = false;
+  private decision: Decision | undefined;
 
   constructor(
     private readonly session: AuthSession,
@@ -174,6 +185,8 @@ export class SyncController {
     if (now?.id === this.user?.id) return;
     this.user = now;
     this.info = null;
+    this.decision = undefined;
+    this.ask(null);
     if (!now || !canCompress()) return this.show(HIDDEN);
     await this.look();
     const wanted = Number(readJson(WANTED_KEY) ?? 0);
@@ -217,6 +230,7 @@ export class SyncController {
     this.show({
       state: this.on ? 'on' : i.level === 'none' && !i.on ? 'plan' : 'off',
       owner: f?.email ?? null,
+      email: this.user?.email ?? '',
       level: i.level,
       copy: i.on,
       devices,
@@ -227,8 +241,8 @@ export class SyncController {
   }
 
   // ---- on and off
-  /** `add`: the data here was synced with another account, and the user wants it in this one too. */
-  async turnOn(add = false): Promise<void> {
+  /** `other`: the data here was synced with another account. Add it to this one, or use this account's instead (a backup stays)? */
+  async turnOn(choice?: 'add' | 'replace'): Promise<void> {
     if (!this.user) return;
     this.show({ working: true, note: null });
     try {
@@ -257,8 +271,17 @@ export class SyncController {
       const f = this.flag;
       if (this.info.level === 'none' && !this.info.on) return void (await this.present());
       const other = !!f && (f.user !== this.user.id || f.base !== this.api.base);
-      if (other && !add) return this.show({ state: 'ask', owner: f.email });
-      await this.join(true, other);
+      if (other && !choice)
+        return this.show({
+          state: 'ask',
+          owner: f.email,
+          email: this.user.email ?? '',
+          copy: this.info.on,
+        });
+      // Not while a window of the app is syncing.
+      const work = () => this.join(true, other, false, other && choice === 'replace');
+      const { locks } = navigator as Navigator & { locks?: LockManager };
+      await (locks ? locks.request('openwick-sync', work) : work());
       this.info = await this.api.info(); // now with the devices
       await this.present();
       this.plan(0);
@@ -269,18 +292,33 @@ export class SyncController {
     }
   }
 
-  private async join(create: boolean, reset: boolean, freshDevice = false): Promise<void> {
+  private async join(
+    create: boolean,
+    reset: boolean,
+    freshDevice = false,
+    replace = false,
+  ): Promise<void> {
     const user = this.user!;
     const data = await idbStore.load();
     const old = reset ? undefined : (data.get('main') as Main | undefined);
     const wanted = (!freshDevice && old?.device) || newId();
     const name = deviceName();
     const { generation, device } = await this.api.join(wanted, name, create);
+    // Before anything of this device can change.
+    if (old?.generation !== generation) {
+      if (this.host.busy()) throw new Busy();
+      await backUp(
+        idbStore,
+        this.host,
+        reset ? 'account' : 'sync',
+        reset ? (user.email ?? '') : '',
+      );
+    }
     const changes = new Map<string, unknown>();
     // Another cloud copy: compare everything again. What was deleted here is in the notes and stays deleted.
     if (old?.generation !== generation)
       for (const k of data.keys())
-        if (reset ? k !== 'main' : /^[rs]\//.test(k)) changes.set(k, undefined);
+        if (reset ? /^[rsk]\//.test(k) : /^[rs]\//.test(k)) changes.set(k, undefined);
     const same = old?.generation === generation ? old : undefined;
     const known = notes.get();
     changes.set('main', {
@@ -297,7 +335,9 @@ export class SyncController {
       generation,
       kinds: this.info?.kinds ?? same?.kinds ?? [],
     } satisfies Main);
-    if ((!known || reset) && !notes.set({ ...NO_NOTES, mark: known?.mark ?? 0 }))
+    // If this is interrupted, the flag still names the other account: nothing is mixed, and the backup is there.
+    if (replace) clearDevice(this.host, notes);
+    else if ((!known || reset) && !notes.set({ ...NO_NOTES, mark: known?.mark ?? 0 }))
       throw new StorageFull();
     await idbStore.save(changes);
     this.setFlag({
@@ -318,6 +358,7 @@ export class SyncController {
   turnOff(): void {
     const f = this.flag;
     if (f) this.setFlag({ ...f, on: false });
+    this.ask(null);
     this.show({ note: null, last: null });
     void this.present();
   }
@@ -335,6 +376,26 @@ export class SyncController {
     this.turnOff();
     this.info = null;
     await this.look();
+  }
+
+  // ---- when other devices deleted a lot
+  private ask(l: Losses | null): void {
+    const before = this.view.ask;
+    if (before?.drawings === l?.drawings && before?.layouts === l?.layouts) return;
+    this.show({ ask: l });
+    this.host.ask?.(l);
+  }
+  decide(keep: boolean): void {
+    if (!this.view.ask) return;
+    this.decision = { losses: this.view.ask, keep };
+    this.plan(0);
+  }
+
+  // ---- backups on this device
+  backups = (): Promise<Backup[]> => backups(idbStore);
+  async restoreBackup(id: string): Promise<void> {
+    await restoreBackup(idbStore, this.host, notes, id, MAX_LAYOUTS);
+    this.plan(0);
   }
 
   // ---- older versions of the drawings of a market
@@ -441,7 +502,10 @@ export class SyncController {
     const out = await new Engine(idbStore, this.api, this.host, notes).run({
       send: this.info.level !== 'none',
       setupNow,
+      ...(this.decision ? { decision: this.decision } : {}),
     });
+    this.decision = undefined;
+    this.ask(out.ask);
     const note =
       this.info.level === 'none'
         ? 'Your plan has ended. Changes stay on this device.'
@@ -505,7 +569,9 @@ export class SyncController {
 }
 
 function message(e: unknown): string {
-  if (e instanceof StorageFull) return 'There is no room left on this device.';
+  if (e instanceof Busy) return 'Finish the drawing first, then try again.';
+  if (e instanceof StorageFull || (e instanceof DOMException && e.name === 'QuotaExceededError'))
+    return 'There is no room left on this device.';
   if (e instanceof Refused && e.status === 401) return 'Sign in to continue syncing.';
   if (e instanceof Refused && e.status < 500 && e.message !== e.code) return e.message;
   if (

@@ -10,6 +10,7 @@ import {
   Refused,
   StorageFull,
   type Answer,
+  type Decision,
   type Host,
   type Item,
   type KeptEntry,
@@ -19,6 +20,7 @@ import {
   type Store,
 } from './engine';
 import { same } from './json';
+import { backups, backUp, clearDevice, restoreBackup } from './backup';
 import { withOthers } from './merge';
 import {
   cleanPreset,
@@ -32,6 +34,7 @@ import {
 import { LocalNotes, NO_NOTES, type Notes } from './notes';
 
 class Crash extends Error {}
+const ALL: Decision = { losses: { drawings: Infinity, layouts: Infinity }, keep: false };
 
 /** Repeatable random numbers. */
 function dice(seed: number) {
@@ -138,7 +141,9 @@ class Device implements Host, Store, Server {
     this.engine = new Engine(this, this, this, this.notes, () => this.clock());
     return this.notes;
   }
-  sync = (o: { send?: boolean; setupNow?: boolean } = {}) => this.engine.run({ send: true, ...o });
+  /** Says yes to every deletion, unless a test asks for something else. */
+  sync = (o: { send?: boolean; setupNow?: boolean; decision?: Decision | undefined } = {}) =>
+    this.engine.run({ send: true, decision: ALL, ...o });
 
   // the app
   busy = () => this.isBusy;
@@ -714,6 +719,168 @@ describe('things that go wrong', () => {
   });
 });
 
+describe('another device deleted a lot', () => {
+  const many = Array.from({ length: 30 }, (_, i) => `m${i}`);
+  async function wiped() {
+    const x = devices('pc', 'phone');
+    const [a, b] = x.all as [Device, Device];
+    a.draw('BTCUSDT', add(...many));
+    a.draw('ETHUSDT', add('e1', 'e2'));
+    a.setLayouts([layout('x', 'X')]);
+    await settle(x.all);
+    a.draw('BTCUSDT', () => []);
+    a.draw('ETHUSDT', del('e1'));
+    a.setLayouts([]);
+    await a.sync();
+    return { ...x, a, b };
+  }
+  const ask = { drawings: 31, layouts: 1 };
+  const no = { decision: undefined };
+
+  it('asks first, and until then nothing is deleted or sent', async () => {
+    const { b, a, cloud } = await wiped();
+    a.draw('ETHUSDT', add('e3'));
+    await a.sync();
+    const out = await b.sync(no);
+    expect(out).toMatchObject({ ask, held: 0, odd: [], many: false });
+    expect(ids(b)).toHaveLength(30);
+    expect(b.readLayouts()).toHaveLength(1);
+    const rev = cloud.items.get('drawings/BTCUSDT')!.rev;
+    b.draw('BTCUSDT', add('mine'));
+    b.draw('kraken:SOLUSD', add('s'));
+    b.start();
+    expect((await b.sync(no)).ask).toEqual(ask);
+    expect(cloud.items.get('drawings/BTCUSDT')!.rev).toBe(rev);
+    expect(cloud.items.has('drawings/kraken:SOLUSD')).toBe(true);
+    // More was deleted since the question: ask again.
+    a.draw('ETHUSDT', del('e2'));
+    await a.sync();
+    expect((await b.sync({ decision: { losses: ask, keep: false } })).ask!.drawings).toBe(32);
+  });
+
+  it('delete here too', async () => {
+    const { b, all } = await wiped();
+    b.draw('BTCUSDT', add('mine'));
+    await b.sync(no);
+    expect((await b.sync({ decision: { losses: ask, keep: false } })).ask).toBeNull();
+    await settle(all);
+    for (const d of all) {
+      expect(ids(d)).toEqual(['mine']);
+      expect(ids(d, 'ETHUSDT')).toEqual(['e2']);
+      expect(d.readLayouts()).toEqual([]);
+    }
+  });
+
+  it('keep them: they come back everywhere', async () => {
+    const { b, all, cloud } = await wiped();
+    await b.sync(no);
+    expect((await b.sync({ decision: { losses: ask, keep: true } })).ask).toBeNull();
+    for (let i = 0; i < 3; i++) for (const d of all) expect((await d.sync(no)).ask).toBeNull();
+    for (const d of all) {
+      expect(ids(d).sort()).toEqual([...many].sort());
+      expect(ids(d, 'ETHUSDT').sort()).toEqual(['e1', 'e2']);
+      expect(d.readLayouts().map((p) => p.id)).toEqual(['x']);
+    }
+    const { pushes } = cloud;
+    await settle(all);
+    expect(cloud.pushes).toBe(pushes);
+  });
+
+  it('a few deletions need no question', async () => {
+    const { all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add(...many));
+    await settle(all);
+    a.draw('BTCUSDT', (l) => l.slice(12));
+    await a.sync();
+    expect((await b.sync(no)).ask).toBeNull();
+    expect(ids(b)).toHaveLength(18);
+    a.draw('BTCUSDT', (l) => l.slice(10));
+    await a.sync();
+    expect((await b.sync(no)).ask).toEqual({ drawings: 10, layouts: 0 });
+  });
+});
+
+describe('backups on the device', () => {
+  it('bring everything back and keep what is newer, on all devices', async () => {
+    const { all } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.draw('BTCUSDT', add('1', '2'));
+    a.setLayouts([layout('x', 'X')]);
+    await backUp(a, a, 'sync');
+    await settle(all);
+    b.draw('BTCUSDT', del('1'));
+    b.draw('BTCUSDT', move('2', 9));
+    b.draw('BTCUSDT', add('new'));
+    b.setLayouts([layout('y', 'Y')]);
+    await settle(all);
+    expect(ids(a).sort()).toEqual(['2', 'new']);
+    const [first] = await backups(a);
+    expect(first).toMatchObject({ why: 'sync', drawings: 2, layouts: 1 });
+    await restoreBackup(a, a, a.notes, first!.id, 50);
+    await settle(all);
+    for (const d of all) {
+      expect(ids(d).sort()).toEqual(['1', '2', 'new']);
+      expect(d.readDrawings('BTCUSDT')).toContainEqual(line('2'));
+      expect(
+        d
+          .readLayouts()
+          .map((p) => p.id)
+          .sort(),
+      ).toEqual(['x', 'y']);
+    }
+    // And back again.
+    expect((await backups(a)).map((x) => x.why)).toEqual(['restore', 'sync']);
+  });
+
+  it('only the last three, never the same twice, never empty', async () => {
+    const a = devices('pc').all[0]!;
+    await backUp(a, a, 'sync');
+    expect(await backups(a)).toEqual([]);
+    for (let i = 1; i <= 5; i++) {
+      a.draw('BTCUSDT', add(`${i}`));
+      await backUp(a, a, 'sync', '', i);
+      await backUp(a, a, 'sync', '', i);
+    }
+    expect((await backups(a)).map((x) => x.drawings)).toEqual([5, 4, 3]);
+  });
+
+  it('another account: only its own data afterwards, and nothing goes there', async () => {
+    const one = devices('pc');
+    const two = devices('mac');
+    const a = one.all[0]!;
+    const m = two.all[0]!;
+    a.draw('BTCUSDT', add('a1'));
+    a.disk.set('d/csv:x', JSON.stringify([line('file')]));
+    a.setLayouts([layout('x', 'X')]);
+    m.draw('BTCUSDT', add('m1'));
+    await a.sync();
+    await m.sync();
+    await backUp(a, a, 'account', 'two@example.com');
+    clearDevice(a, a.notes);
+    const here = new Device('here', two.cloud, () => two.time.now++);
+    here.disk = a.disk;
+    here.start();
+    await settle([here, m]);
+    for (const d of [here, m]) {
+      expect(ids(d)).toEqual(['m1']);
+      expect(d.readLayouts()).toEqual([]);
+    }
+    expect(ids(here, 'csv:x')).toEqual(['file']);
+    expect((await backups(a))[0]).toMatchObject({
+      drawings: 2,
+      layouts: 1,
+      email: 'two@example.com',
+    });
+    // Stopped after clearing, signed in to the first account again: nothing is missing.
+    clearDevice(a, a.notes);
+    a.start();
+    await settle([a]);
+    expect(ids(a)).toEqual(['a1']);
+    expect(a.readLayouts().map((p) => p.id)).toEqual(['x']);
+  });
+});
+
 describe('by chance', () => {
   const MARKETS = ['BTCUSDT', 'ETHUSDT', 'kraken:SOLUSD'];
   /** Three devices with wrong clocks do random things and are stopped at random steps. */
@@ -763,7 +930,7 @@ describe('by chance', () => {
           if (left-- <= 0) throw new Crash();
         };
         try {
-          await d.sync();
+          await d.sync(r.int(3) ? {} : { decision: undefined });
         } catch (e) {
           if (!(e instanceof Crash)) throw e;
           if (unsaved) d.disk = disk;

@@ -10,7 +10,7 @@ export async function compress(value: unknown): Promise<Uint8Array> {
   const s = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'));
   return new Uint8Array(await new Response(s).arrayBuffer());
 }
-export async function decompress(bytes: Uint8Array): Promise<unknown> {
+export async function decompress(bytes: Uint8Array, max = MAX_UNPACKED): Promise<unknown> {
   const reader = new Blob([bytes as BlobPart])
     .stream()
     .pipeThrough(new DecompressionStream('gzip'))
@@ -22,7 +22,7 @@ export async function decompress(bytes: Uint8Array): Promise<unknown> {
     const { done, value } = await reader.read();
     if (done) return JSON.parse(out + text.decode());
     size += value.length;
-    if (size > MAX_UNPACKED) {
+    if (size > max) {
       void reader.cancel();
       throw new Error('record too large');
     }

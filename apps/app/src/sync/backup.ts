@@ -1,0 +1,102 @@
+import type { Drawing } from '@openwick/chart';
+import type { LayoutPreset } from '../state/workspace';
+import { compress, decompress } from './codec';
+import { isSyncedMarket, StorageFull, type Host, type Store } from './engine';
+import { same } from './json';
+import { NO_NOTES, type LocalNotes } from './notes';
+
+/** Everything sync could change on this device, saved on the device before it does. The last three are kept. */
+export interface Backup {
+  id: string;
+  at: number;
+  /** Before sync was turned on, before switching to another account (`email`), or before another backup was restored. */
+  why: 'sync' | 'account' | 'restore';
+  email: string;
+  drawings: number;
+  layouts: number;
+}
+interface Content {
+  drawings: Record<string, Drawing[]>;
+  layouts: LayoutPreset[];
+}
+type Saved = Omit<Backup, 'id'> & { data: Uint8Array };
+
+const KEEP = 3;
+/** Never sent anywhere, and as large as what this device can hold. */
+const MAX_SIZE = 256 * 1024 * 1024;
+
+export async function backups(store: Store): Promise<(Backup & { data: Uint8Array })[]> {
+  return [...(await store.load())]
+    .filter(([k]) => k.startsWith('b/'))
+    .map(([id, v]) => ({ id, ...(v as Saved) }))
+    .sort((a, b) => b.at - a.at);
+}
+
+export async function backUp(
+  store: Store,
+  host: Host,
+  why: Backup['why'],
+  email = '',
+  now = Date.now(),
+): Promise<void> {
+  const drawings = Object.fromEntries(
+    host
+      .markets()
+      .map((m): [string, Drawing[]] => [m, host.readDrawings(m)])
+      .filter(([, items]) => items.length),
+  );
+  const content: Content = { drawings, layouts: host.readLayouts() };
+  const count = Object.values(drawings).reduce((n, l) => n + l.length, 0);
+  if (!count && !content.layouts.length) return;
+  const data = await compress(content);
+  const old = await backups(store);
+  if (old[0] && same([...old[0].data], [...data])) return; // nothing changed since
+  const at = Math.max(now, (old[0]?.at ?? 0) + 1);
+  const saved: Saved = { at, why, email, drawings: count, layouts: content.layouts.length, data };
+  await store.save(
+    new Map<string, unknown>([
+      [`b/${at}`, saved],
+      ...old.slice(KEEP - 1).map((b): [string, unknown] => [b.id, undefined]),
+    ]),
+  );
+}
+
+/** Brings back everything in the backup. What was added since then stays. These are edits like any other, so they sync. */
+export async function restoreBackup(
+  store: Store,
+  host: Host,
+  notes: LocalNotes,
+  id: string,
+  maxLayouts: number,
+): Promise<void> {
+  const saved = (await backups(store)).find((b) => b.id === id);
+  if (!saved) throw new Error('This backup is not there any more.');
+  const { drawings, layouts } = (await decompress(saved.data, MAX_SIZE)) as Content;
+  await backUp(store, host, 'restore');
+  const add = <T extends { id: string }>(now: T[], old: T[]): T[] => {
+    const back = new Map(old.map((x) => [x.id, x]));
+    const here = new Set(now.map((x) => x.id));
+    return [...now.map((x) => back.get(x.id) ?? x), ...old.filter((x) => !here.has(x.id))];
+  };
+  for (const [market, old] of Object.entries(drawings)) {
+    const now = host.readDrawings(market);
+    const next = add(now, old);
+    if (same(now, next)) continue;
+    if (!host.writeDrawings(market, next)) throw new StorageFull();
+    notes.drawings(market, now, next);
+  }
+  const now = host.readLayouts();
+  const next = add(now, layouts).slice(0, Math.max(maxLayouts, now.length));
+  if (same(now, next)) return;
+  notes.presets(next);
+  if (!host.writeLayouts(next)) throw new StorageFull();
+}
+
+/** Makes room for the data of another account. Nothing of this counts as deleted by the user. */
+export function clearDevice(host: Host, notes: LocalNotes): void {
+  if (!notes.set({ ...NO_NOTES, mark: notes.get()?.mark ?? 0 })) throw new StorageFull();
+  for (const m of host.markets())
+    if (isSyncedMarket(m) && host.readDrawings(m).length && !host.writeDrawings(m, []))
+      throw new StorageFull();
+  if (host.readLayouts().length && !host.writeLayouts([])) throw new StorageFull();
+}

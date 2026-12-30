@@ -45,6 +45,8 @@ export interface Host {
   setup(): Setup;
   /** Drawings of this market that an alert follows. */
   watched(market: string): string[];
+  /** Other devices deleted a lot and the user has to decide; null: decided. */
+  ask?(l: Losses | null): void;
   /** Another device moved such a drawing; the alert was left as it is. */
   alertLeft?(market: string): void;
 }
@@ -118,7 +120,7 @@ export class Busy extends Error {}
 export class StorageFull extends Error {}
 
 const HANDLED = 'drawings,kept,layout,setup:1';
-const MAX_LAYOUTS = 50;
+export const MAX_LAYOUTS = 50;
 const MAX_RECORD = 1024 * 1024;
 const MAX_PUSH = 1.9 * 1024 * 1024;
 const MAX_ITEMS = 100;
@@ -143,14 +145,35 @@ export interface Outcome {
   odd: string[];
   /** This device has no room for more layouts. */
   many: boolean;
+  /** Other devices deleted so much that the user has to decide first. Nothing of it was applied yet. */
+  ask: Losses | null;
 }
+/** How many things of this device other devices deleted. */
+export interface Losses {
+  drawings: number;
+  layouts: number;
+}
+/** What the user decided about `losses`: delete them here too, or keep them (and bring them back everywhere). */
+export interface Decision {
+  losses: Losses;
+  keep: boolean;
+}
+/** More than 20 at once, or more than half of what is here. */
+const isMuch = (l: Losses, here: Losses): boolean =>
+  l.drawings + l.layouts > 20 ||
+  (here.drawings >= 5 && l.drawings > here.drawings / 2) ||
+  (here.layouts >= 5 && l.layouts > here.layouts / 2);
 
 export class Engine {
   private data = new Map<string, unknown>();
   private changes = new Map<string, unknown>();
   /** Refused in this run, so not tried again before the next one. */
   private readonly skip = new Set<string>();
-  private out: Outcome = { tooBig: [], full: false, held: 0, odd: [], many: false };
+  private out: Outcome = { tooBig: [], full: false, held: 0, odd: [], many: false, ask: null };
+
+  /** Whether deletions may be applied now, or are collected in `waiting` (record → how many). */
+  private deletions: 'collect' | 'apply' | 'keep' = 'collect';
+  private readonly waiting = new Map<string, number>();
 
   constructor(
     private readonly store: Store,
@@ -190,10 +213,10 @@ export class Engine {
     return this.notes.get() ?? NO_NOTES;
   }
 
-  async run(opts: { send: boolean; setupNow?: boolean }): Promise<Outcome> {
+  async run(opts: { send: boolean; setupNow?: boolean; decision?: Decision }): Promise<Outcome> {
     this.data = await this.store.load();
     this.changes = new Map();
-    this.out = { tooBig: [], full: false, held: 0, odd: [], many: false };
+    this.out = { tooBig: [], full: false, held: 0, odd: [], many: false, ask: null };
     this.skip.clear();
     if (!this.main) return this.out;
     if (this.myNotes().mark < this.main.mark) {
@@ -208,19 +231,21 @@ export class Engine {
     if (this.main.sending) await this.send();
     for (let round = 0; round < 20; round++) {
       await this.pull();
-      await this.mergeAll();
+      await this.mergeAll(opts.decision);
       this.out.odd = [];
       if (!opts.send || !(await this.collect(opts.setupNow === true)) || !(await this.send()))
         break;
     }
     // Why something is held back: made with a newer version, or something on this device.
     for (const m of this.names('drawings')) {
+      if (this.waiting.has(entryKey('drawings', m))) continue;
       const h = this.entry('drawings', m)?.held;
       if (!h) continue;
       if (h.raw !== null && !readDrawings(h.raw)) this.out.held++;
       else if (!this.out.odd.includes(m)) this.out.odd.push(m);
     }
     for (const id of this.names('layout')) {
+      if (this.waiting.has(entryKey('layout', id))) continue;
       const h = this.entry('layout', id)?.held;
       if (!h) continue;
       if (h.raw !== null && !readLayout(h.raw, id)) this.out.held++;
@@ -235,6 +260,7 @@ export class Engine {
 
   // ---- receiving
   private async pull(): Promise<void> {
+    this.deletions = 'collect';
     for (;;) {
       const page = await this.server.pull(this.main.generation, this.main.since);
       if (page.seq < this.main.since) {
@@ -271,7 +297,7 @@ export class Engine {
   }
 
   /** Also without news: finds what was lost here, and applies what had to wait. */
-  private async mergeAll(): Promise<void> {
+  private async mergeAll(decision?: Decision): Promise<void> {
     const n = this.myNotes();
     const markets = new Set([
       ...this.host.markets(),
@@ -280,9 +306,38 @@ export class Engine {
         .filter((k) => k.startsWith('drawings/'))
         .map((k) => k.slice(9)),
     ]);
-    for (const m of markets) if (isSyncedMarket(m)) await this.mergeDrawings(m, null);
-    await this.mergeLayouts(new Map());
+    const merge = async () => {
+      this.waiting.clear();
+      for (const m of markets) if (isSyncedMarket(m)) await this.mergeDrawings(m, null);
+      await this.mergeLayouts(new Map());
+    };
+    this.deletions = 'collect';
+    await merge();
+    this.out.ask = null;
+    if (this.waiting.size) {
+      const losses = this.losses();
+      const known =
+        decision &&
+        losses.drawings <= decision.losses.drawings &&
+        losses.layouts <= decision.losses.layouts;
+      if (known || !isMuch(losses, this.here())) {
+        this.deletions = known && decision.keep ? 'keep' : 'apply';
+        await merge();
+      } else this.out.ask = losses;
+    }
     await this.commit();
+  }
+  private losses(): Losses {
+    const l = { drawings: 0, layouts: 0 };
+    for (const [k, n] of this.waiting) l[k.startsWith('r/layout/') ? 'layouts' : 'drawings'] += n;
+    return l;
+  }
+  private here(): Losses {
+    const markets = this.host.markets().filter(isSyncedMarket);
+    return {
+      drawings: markets.reduce((n, m) => n + this.host.readDrawings(m).length, 0),
+      layouts: this.host.readLayouts().length,
+    };
   }
 
   /** Versions that would be lost and are not stored yet. */
@@ -343,12 +398,25 @@ export class Engine {
         return;
       }
       const { doc, lost } = mergeDrawings(base, mine, theirs);
+      const left = new Set(doc.items.map((d) => d.id));
+      const dropped = mine.items.filter((d) => !left.has(d.id));
+      if (dropped.length && this.deletions === 'collect') {
+        this.waiting.set(key, dropped.length);
+        if (from) this.put(key, { rev: 0, doc: null, ...e, held: from });
+        return;
+      }
+      const back = this.deletions === 'keep' ? dropped : [];
+      for (const d of back) {
+        doc.items.push(d);
+        doc.t[d.id] = Math.max(this.now(), (doc.removed[d.id] ?? 0) + 1);
+        delete doc.removed[d.id];
+      }
       const fresh = this.unkept(lost.map((drawing) => ({ kind: 'drawing', market, drawing })));
       if (fresh.length) {
         await this.keep(fresh);
         continue; // the user may have changed something meanwhile
       }
-      if (!sameDrawings(mine, doc)) this.applyDrawings(market, mine, doc);
+      if (back.length || !sameDrawings(mine, doc)) this.applyDrawings(market, mine, doc);
       if (from || e?.unsure) this.put(key, { rev, doc: theirs } satisfies Entry);
       return;
     }
@@ -419,7 +487,15 @@ export class Engine {
         const m = mergeLayout(base, mine, theirs);
         if (m.lost) lost.push(m.lost);
         if (m.doc && !sameLayout(m.doc, mine)) {
-          if ('gone' in m.doc) {
+          if ('gone' in m.doc && at >= 0 && this.deletions === 'collect') {
+            this.waiting.set(entryKey('layout', id), 1);
+            if (from) entries.push([id, { rev: 0, doc: null, ...e, held: from }]);
+            continue;
+          }
+          if ('gone' in m.doc && at >= 0 && this.deletions === 'keep') {
+            t[id] = Math.max(this.now(), m.doc.gone + 1);
+            delete gone[id];
+          } else if ('gone' in m.doc) {
             list = list.filter((p) => p.id !== id);
             gone[id] = m.doc.gone;
             delete t[id];
@@ -495,7 +571,7 @@ export class Engine {
     const n = this.myNotes();
     for (const m of new Set([...this.host.markets(), ...this.names('drawings')])) {
       const e = this.entry('drawings', m);
-      if (!isSyncedMarket(m) || e?.held) continue;
+      if (!isSyncedMarket(m) || e?.held || this.waiting.has(entryKey('drawings', m))) continue;
       const doc = this.localDrawings(m);
       const base = (e?.doc ?? null) as DrawingsDoc | null;
       if (sameDrawings(doc, base) || (!base && !doc.items.length)) continue;
@@ -508,7 +584,7 @@ export class Engine {
     const presets = new Map(this.host.readLayouts().map((p) => [p.id, p]));
     for (const id of new Set([...presets.keys(), ...this.names('layout')])) {
       const e = this.entry('layout', id);
-      if (e?.held) continue;
+      if (e?.held || this.waiting.has(entryKey('layout', id))) continue;
       const base = (e?.doc ?? null) as LayoutDoc | null;
       const layout = presets.has(id) ? cleanPreset(presets.get(id)) : null;
       const gone = n.gone.layout?.[id];

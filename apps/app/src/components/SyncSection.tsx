@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { SyncUi } from '../state/useSync';
+import { howMany, type SyncUi } from '../state/useSync';
+import type { Backup } from '../sync/backup';
 import type { Kept } from '../sync/records';
 import { Switch } from './ui';
 
@@ -18,8 +19,19 @@ export function SyncSection({
   onDone(): void;
 }) {
   const { view: v, controller: c } = sync;
-  const [open, setOpen] = useState<'versions' | 'delete' | null>(null);
+  const [open, setOpen] = useState<'versions' | 'delete' | 'backups' | null>(null);
+  const [saved, setSaved] = useState<Backup[]>([]);
   useEffect(() => void c?.look(), [c]); // devices may have been added meanwhile
+  useEffect(() => {
+    let live = true;
+    c?.backups().then(
+      (l) => live && setSaved(l),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [c, v.state]);
   if (!c || v.state === 'hidden') return null;
   const on = v.state === 'on' || v.state === 'allow';
   const status = v.browser
@@ -27,6 +39,16 @@ export function SyncSection({
     : v.working
       ? 'Syncing…'
       : (v.note ?? (on && v.last ? `Synced at ${when(v.last)}` : null));
+  const backupLink = saved.length > 0 && (
+    <button
+      type="button"
+      className="linklike"
+      onClick={() => setOpen(open === 'backups' ? null : 'backups')}
+      data-testid="sync-backups"
+    >
+      Backups
+    </button>
+  );
   return (
     <div className="sync-section" data-testid="sync">
       <label className="field">
@@ -73,10 +95,29 @@ export function SyncSection({
       {v.state === 'ask' && (
         <div className="sync-row">
           <p className="fine">
-            The charts here were synced with {v.owner}. Add them to this account?
+            The charts here were synced with {v.owner}. A backup stays on this device.
           </p>
-          <button type="button" className="btn" onClick={() => void c.turnOn(true)}>
-            Add them
+          <button type="button" className="btn" onClick={() => void c.turnOn('replace')}>
+            {v.copy ? `Use the charts of ${v.email}` : 'Start empty'}
+          </button>
+          <button type="button" className="btn" onClick={() => void c.turnOn('add')}>
+            Add these to {v.email}
+          </button>
+        </div>
+      )}
+      {v.ask && (
+        <div className="sync-row" data-testid="sync-ask">
+          <p className="fine">Another device deleted {howMany(v.ask)}. Delete them here too?</p>
+          <button
+            type="button"
+            className="btn danger"
+            disabled={v.working}
+            onClick={() => c.decide(false)}
+          >
+            Delete here too
+          </button>
+          <button type="button" className="btn" disabled={v.working} onClick={() => c.decide(true)}>
+            Keep them
           </button>
         </div>
       )}
@@ -121,11 +162,14 @@ export function SyncSection({
             >
               Delete the cloud copy
             </button>
+            {backupLink}
           </div>
           {open === 'versions' && <Versions sync={sync} onDone={onDone} />}
           {open === 'delete' && <DeleteCopy sync={sync} onDone={() => setOpen(null)} />}
         </>
       )}
+      {v.state !== 'on' && backupLink && <div className="sync-row">{backupLink}</div>}
+      {open === 'backups' && <Backups sync={sync} list={saved} onDone={onDone} />}
     </div>
   );
 }
@@ -184,6 +228,39 @@ function Versions({ sync, onDone }: { sync: SyncUi; onDone(): void }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+const WHY = { sync: 'Before sync was turned on', restore: 'Before a restore' };
+
+function Backups({ sync, list, onDone }: { sync: SyncUi; list: Backup[]; onDone(): void }) {
+  const [error, setError] = useState('');
+  return (
+    <>
+      <p className="fine">Restore brings these back. Newer charts stay.</p>
+      <ul className="sync-devices">
+        {list.map((b) => (
+          <li key={b.id}>
+            <span>
+              {when(b.at)}
+              <small>
+                {b.why === 'account' ? `Before switching to ${b.email}` : WHY[b.why]}, {howMany(b)}
+              </small>
+            </span>
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                sync.controller!.restoreBackup(b.id).then(onDone, (e) => setError(text(e)))
+              }
+            >
+              Restore
+            </button>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="error-text">{error}</p>}
+    </>
   );
 }
 
