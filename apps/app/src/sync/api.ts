@@ -67,18 +67,6 @@ export class SyncApi implements Server {
   info = () => this.json<SyncInfo>('GET', '');
   join = (device: string, name: string, create: boolean) =>
     this.json<{ generation: string; device: string }>('POST', '/join', { device, name, create });
-  trial = async () => {
-    const token = await this.session.accessToken();
-    const res = await this.fetchImpl(`${this.base}/api/v1/me/billing/trial`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: '{}',
-      credentials: 'omit',
-    });
-    if (res.ok) return;
-    const e = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-    throw new Refused(res.status, e.error ?? '', e.message ?? 'The trial could not be started.');
-  };
   rename = (device: string, name: string) => this.json('POST', '/device', { device, name });
   deleteCode = () => this.json<{ dev_code?: string }>('POST', '/delete/code', {});
   deleteCopy = (code: string) => this.json('DELETE', '', { code });

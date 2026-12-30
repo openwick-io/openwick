@@ -1,3 +1,5 @@
+import type { CloudStatus } from '../cloud/status';
+import { CloudButton } from './Cloud';
 import { useRef, useState, type ReactNode } from 'react';
 import type { ChartType } from '@openwick/chart';
 import {
@@ -291,6 +293,8 @@ export function Account({
 }
 
 export interface TopBarProps {
+  cloud: CloudStatus | null;
+  onCloud(): void;
   /** Extra buttons after undo/redo (layout picker, replay). */
   tools?: ReactNode;
   symbol: string;
@@ -395,6 +399,7 @@ export function TopBar(p: TopBarProps) {
         {p.tools}
       </span>
       <span className="spacer" />
+      <CloudButton status={p.cloud} onClick={p.onCloud} />
       <span className={`live-pill ${p.live}`} data-tip={`Stream: ${p.live}`}>
         <span className="live-dot" />
         {p.live === 'live'

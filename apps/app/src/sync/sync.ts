@@ -49,6 +49,8 @@ export interface SyncView {
    */
   state: 'hidden' | 'off' | 'plan' | 'ask' | 'allow' | 'on';
   working: boolean;
+  /** Something was changed here and is not saved in the account yet. */
+  pending: boolean;
   /** Waiting for the sign-in in the browser. */
   browser: boolean;
   /** What is in the way, in words for the user. */
@@ -67,6 +69,7 @@ export interface SyncView {
 const HIDDEN: SyncView = {
   state: 'hidden',
   working: false,
+  pending: false,
   browser: false,
   note: null,
   last: null,
@@ -126,6 +129,10 @@ export class SyncController {
   private decision: Decision | undefined;
   /** Waiting for the user to say what happens with the data of the other account. */
   private choosing = false;
+  /** Counts the changes on this device. */
+  private edits = 0;
+  /** Sync was wanted, but has to be set up on the website first. */
+  private setUp = false;
 
   constructor(
     private readonly session: AuthSession,
@@ -139,11 +146,21 @@ export class SyncController {
     this.stopped = false;
     const onAuth = () => void this.account();
     this.offs.push(this.session.onChange(onAuth));
-    this.offs.push(notes.onChange((what) => this.plan(what === 'setup' ? 60_000 : AFTER_EDIT)));
+    this.offs.push(
+      notes.onChange((what) => {
+        if (what === 'setup') return this.plan(60_000);
+        this.edits++;
+        if (this.on) this.show({ pending: true });
+        this.plan(AFTER_EDIT);
+      }),
+    );
     const front = () => (document.hidden ? this.on && void this.run(true) : this.plan(500));
     const online = () => this.plan(500);
     document.addEventListener('visibilitychange', front);
     window.addEventListener('online', online);
+    const back = () => void this.back();
+    window.addEventListener('focus', back);
+    this.offs.push(() => window.removeEventListener('focus', back));
     this.offs.push(() => document.removeEventListener('visibilitychange', front));
     this.offs.push(() => window.removeEventListener('online', online));
     onAuth();
@@ -197,6 +214,24 @@ export class SyncController {
     // The sign-in restarted the app (phones) or this page. Without the permission it was cancelled: do not ask again.
     if (Date.now() - wanted < 10 * 60_000 && this.allowed) await this.turnOn();
     else if (this.on) this.plan(0);
+  }
+
+  /** Back from another window, maybe from setting up sync on the website. */
+  private async back(): Promise<void> {
+    if (this.view.state === 'on' && this.view.level === 'none') {
+      this.infoAt = 0;
+      return this.plan(0);
+    }
+    if (!this.setUp || this.view.state !== 'plan' || this.view.working) return;
+    await this.look();
+    if (this.info && this.info.level !== 'none') await this.turnOn();
+  }
+  /** The user does not want to wait for the next round. */
+  now(): void {
+    this.show({ pending: true, note: null });
+    this.infoAt = 0;
+    this.failures = 0;
+    this.plan(0);
   }
 
   /** Asks the server what this account can do, and shows it. */
@@ -270,7 +305,8 @@ export class SyncController {
       }
       this.infoAt = Date.now();
       const f = this.flag;
-      if (this.info.level === 'none' && !this.info.on) return void (await this.present());
+      this.setUp = this.info.level === 'none' && !this.info.on;
+      if (this.setUp) return void (await this.present());
       const other = !!f && (f.user !== this.user.id || f.base !== this.api.base);
       this.choosing = other && !choice;
       if (this.choosing) return void (await this.present());
@@ -351,16 +387,8 @@ export class SyncController {
     if (f) this.setFlag({ ...f, on: false });
     this.choosing = false;
     this.ask(null);
-    this.show({ note: null, last: null });
+    this.show({ note: null, last: null, pending: false });
     void this.present();
-  }
-  async startTrial(): Promise<void> {
-    try {
-      await this.api.trial();
-      await this.turnOn();
-    } catch (e) {
-      this.show({ note: message(e) });
-    }
   }
   /** Throws if it did not work. */
   async rename(device: string, name: string): Promise<void> {
@@ -462,9 +490,14 @@ export class SyncController {
     if (!this.on || this.stopped) return;
     this.running = true;
     let next = EVERY;
+    const edits = this.edits;
+    let done = false;
     try {
       const locks = (navigator as Navigator & { locks?: LockManager }).locks;
-      const work = () => this.round(setupNow);
+      const work = async () => {
+        await this.round(setupNow);
+        done = true;
+      };
       // Another window of the app may sync already; this one tries again later.
       if (locks)
         await locks.request('openwick-sync', { ifAvailable: true }, (l) =>
@@ -472,11 +505,12 @@ export class SyncController {
         );
       else await work();
       this.failures = 0;
+      if (!done && this.view.pending) next = AFTER_EDIT;
     } catch (e) {
       next = await this.trouble(e);
     } finally {
       this.running = false;
-      this.show({ working: false });
+      this.show({ working: false, ...(done && edits === this.edits ? { pending: false } : {}) });
     }
     if (this.again) [this.again, next] = [false, Math.min(next, AFTER_EDIT)];
     this.plan(next);
@@ -571,17 +605,19 @@ export class SyncController {
   }
 }
 
+/** Why sync is paused. What it needs is on the website. */
 function planNote(i: SyncInfo): string {
   const end = i.delete_at
     ? ` The cloud copy will be deleted on ${new Date(i.delete_at).toLocaleDateString([], { dateStyle: 'long' })}.`
     : '';
-  return `Your plan has ended. Changes stay on this device.${end}`;
+  return `Changes stay on this device.${end}`;
 }
 
 function message(e: unknown): string {
   if (e instanceof Busy) return 'Finish the drawing first, then try again.';
   if (e instanceof StorageFull || (e instanceof DOMException && e.name === 'QuotaExceededError'))
     return 'There is no room left on this device.';
+  if (e instanceof Refused && e.code === 'plan_needed') return 'Set up sync on openwick.io first.';
   if (e instanceof Refused && e.status === 401) return 'Sign in to continue syncing.';
   if (e instanceof Refused && e.status < 500 && e.message !== e.code) return e.message;
   if (

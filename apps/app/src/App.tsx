@@ -61,6 +61,8 @@ import {
 import { AppDialogs, type AppDialog } from './components/AppDialogs';
 import { useAuth } from './state/useAuth';
 import { useSync } from './state/useSync';
+import { mostImportant } from './cloud/status';
+import { syncStatus } from './sync/status';
 import { notes } from './sync/sync';
 import { readJson, writeJson } from './lib/storage';
 import { applyTheme, getTheme, useThemeRevision } from './theme';
@@ -326,6 +328,11 @@ export function App() {
     dismiss,
     openSettings: () => setDialog({ kind: 'settings', market: true }),
   });
+  const syncState =
+    !auth || init.embedded || forceDemo ? null : syncStatus(sync.view, authState.status);
+  // Every part of the cloud goes in here, and as a card into the account settings.
+  const cloud = mostImportant([syncState]);
+  const openAccount = () => setDialog({ kind: 'settings', market: true });
   // A sign-in that failed while the page was away (tampered state, denied) must be visible.
   useEffect(() => {
     if (authState.status === 'error') setDialog({ kind: 'auth' });
@@ -951,6 +958,8 @@ export function App() {
           onScreenshot={screenshot}
           onExportCsv={exportCsv}
           onSettings={() => setDialog({ kind: 'settings' })}
+          cloud={cloud}
+          onCloud={openAccount}
           market={market.state}
           marketMode={client?.mode ?? null}
           siteUrl={siteUrl}
@@ -993,6 +1002,8 @@ export function App() {
             onScreenshot={screenshot}
             onFullscreen={toggleFullscreen}
             onSettings={() => setDialog({ kind: 'settings' })}
+            cloud={cloud}
+            onCloud={openAccount}
             studio={studioOpen}
             onStudio={() => setStudioOpen((o) => !o)}
             onConnect={() => setDialog({ kind: 'auth' })}
@@ -1090,6 +1101,7 @@ export function App() {
         auth={auth}
         authState={authState}
         sync={sync}
+        syncState={syncState}
         platformUrl={platformUrl}
         onPlatformUrl={setPlatformUrl}
         onDisconnect={disconnect}

@@ -1,21 +1,89 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { DEFAULT_SITE_URL } from '../market';
+import type { User } from '../market/types';
 import { howMany, type SyncUi } from '../state/useSync';
 import type { Backup } from '../sync/backup';
 import type { Kept } from '../sync/records';
+import type { CloudStatus } from '../cloud/status';
 import { Icon } from './icons';
-import { Switch } from './ui';
+import { CloudCard, CloudIcon, SetText, WebsiteLink } from './Cloud';
+import { initials } from './TopBar';
 
 const when = (ms: number) =>
   new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const text = (e: unknown) => (e instanceof Error && e.message ? e.message : 'That did not work.');
 
-/** Settings → Account: account sync. */
-export function SyncSection({
+/** Settings → Account: who is signed in, how sync is doing, the devices, and what can be brought back or deleted. */
+export function AccountSettings({
+  user,
+  status,
   sync,
+  siteUrl,
+  platformUrl,
+  onSignIn,
+  onSignOut,
+  onDone,
+}: {
+  user: User | null;
+  status: CloudStatus | null;
+  sync: SyncUi;
+  siteUrl: string;
+  /** Shown if it is not openwick.io. */
+  platformUrl: string;
+  onSignIn(): void;
+  onSignOut(): void;
+  onDone(): void;
+}) {
+  if (!user)
+    return (
+      <div className="set-card">
+        <div className="set-row">
+          <CloudIcon kind="off" size={26} />
+          <span className="set-text">
+            <b>Not signed in</b>
+            <small>
+              Sign in to sync your drawings, layouts and watchlist. Charts work without an account.
+            </small>
+          </span>
+          <button type="button" className="btn primary" onClick={onSignIn}>
+            Sign in
+          </button>
+        </div>
+      </div>
+    );
+  return (
+    <>
+      <div className="set-card">
+        <div className="set-row">
+          <span className="avatar">{initials(user.display_name)}</span>
+          <span className="set-text">
+            <b>{user.display_name}</b>
+            <small>{user.email}</small>
+            {platformUrl !== DEFAULT_SITE_URL && <small>{platformUrl}</small>}
+          </span>
+          <span className="set-actions">
+            <a className="btn" href={`${siteUrl}/account`} target="_blank" rel="noreferrer">
+              Manage <Icon name="external" size={14} />
+            </a>
+            <button type="button" className="btn" onClick={onSignOut}>
+              Sign out
+            </button>
+          </span>
+        </div>
+      </div>
+      <SyncSection sync={sync} status={status} siteUrl={siteUrl} onDone={onDone} />
+    </>
+  );
+}
+
+function SyncSection({
+  sync,
+  status,
   siteUrl,
   onDone,
 }: {
   sync: SyncUi;
+  status: CloudStatus | null;
   siteUrl: string;
   onDone(): void;
 }) {
@@ -33,103 +101,107 @@ export function SyncSection({
       live = false;
     };
   }, [c, v.state]);
-  if (!c || v.state === 'hidden') return null;
-  const on = v.state === 'on' || v.state === 'allow';
-  const status = v.browser
-    ? 'Finish signing in in your browser.'
-    : v.working
-      ? 'Syncing…'
-      : (v.note ?? (on && v.last ? `Synced at ${when(v.last)}` : null));
-  const backupLink = saved.length > 0 && (
+  if (!c || !status) return null;
+  const on = v.state === 'on';
+  const line = v.browser
+    ? 'Finish signing in in your browser, then come back here.'
+    : v.state === 'plan'
+      ? 'Set it up on openwick.io, then come back here.'
+      : v.state === 'ask'
+        ? `The charts here were synced with ${v.owner}. A backup stays on this device.`
+        : (v.note ??
+          (on && v.last
+            ? `Last synced ${when(v.last)}`
+            : 'Drawings, layouts and watchlist on all your devices.'));
+  const button = v.browser ? (
+    <button type="button" className="btn" onClick={() => c.cancel()}>
+      Cancel
+    </button>
+  ) : v.state === 'ask' || v.ask ? null : v.state === 'plan' ? (
+    <WebsiteLink siteUrl={siteUrl}>Set up sync</WebsiteLink>
+  ) : on && v.level === 'none' && v.note ? (
+    <WebsiteLink siteUrl={siteUrl}>Open openwick.io</WebsiteLink>
+  ) : on ? (
     <button
       type="button"
-      className="linklike"
-      onClick={() => setOpen(open === 'backups' ? null : 'backups')}
-      data-testid="sync-backups"
+      className="btn"
+      disabled={status.kind === 'busy'}
+      onClick={() => c.now()}
+      data-testid="sync-now"
     >
-      Backups
+      {status.kind === 'problem' ? 'Try again' : 'Sync now'}
+    </button>
+  ) : (
+    <button
+      type="button"
+      className="btn primary"
+      disabled={v.working}
+      onClick={() => void c.turnOn()}
+      data-testid="sync-on"
+    >
+      {v.state === 'allow' ? 'Sign in' : 'Turn on sync'}
     </button>
   );
+  const toggle = (what: NonNullable<typeof open>, label: string) => (
+    <button
+      type="button"
+      className="btn"
+      aria-expanded={open === what}
+      onClick={() => setOpen(open === what ? null : what)}
+      data-testid={`sync-${what}`}
+    >
+      {open === what ? 'Close' : label}
+    </button>
+  );
+  const mine = on || v.state === 'allow';
   return (
     <div className="sync-section" data-testid="sync">
-      <label className="field">
-        <span>Account sync</span>
-        <Switch
-          checked={on}
-          onChange={(x) => (x ? void c.turnOn() : c.turnOff())}
-          label="Account sync"
-        />
-      </label>
-      <p className="fine">
-        Your drawings, layouts and watchlist on all your devices. Exchange keys never leave this
-        device.
-      </p>
-      {status && (
-        <p className="fine" role="status" data-testid="sync-status">
-          {status}
-        </p>
-      )}
-      {v.browser && (
-        <button type="button" className="btn" onClick={() => c.cancel()}>
-          Cancel
-        </button>
-      )}
-      {v.state === 'allow' && !v.browser && (
-        <button type="button" className="btn" onClick={() => void c.turnOn()}>
-          Sign in again
-        </button>
-      )}
-      {v.state === 'plan' && (
-        <div className="sync-row">
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => void c.startTrial()}
-            data-testid="sync-trial"
-          >
-            Try it free for 14 days
-          </button>
-          <a className="btn" href={`${siteUrl}/account#plan`} target="_blank" rel="noreferrer">
-            See plans
-          </a>
-        </div>
-      )}
-      {v.state === 'ask' && (
-        <div className="sync-row">
-          <p className="fine">
-            The charts here were synced with {v.owner}. A backup stays on this device.
-          </p>
-          <button type="button" className="btn" onClick={() => void c.turnOn('replace')}>
-            {v.copy ? `Use the charts of ${v.email}` : 'Start empty'}
-          </button>
-          <button type="button" className="btn" onClick={() => void c.turnOn('add')}>
-            Add these to {v.email}
-          </button>
-        </div>
-      )}
-      {v.ask && (
-        <div className="sync-row" data-testid="sync-ask">
-          <p className="fine">Another device deleted {howMany(v.ask)}. Delete them here too?</p>
-          <button
-            type="button"
-            className="btn danger"
-            disabled={v.working}
-            onClick={() => c.decide(false)}
-          >
-            Delete here too
-          </button>
-          <button type="button" className="btn" disabled={v.working} onClick={() => c.decide(true)}>
-            Keep them
-          </button>
-        </div>
-      )}
-      {v.state === 'on' && (
+      <h4>Sync</h4>
+      <CloudCard status={status} line={line} button={button} testId="sync-status">
+        {v.state === 'ask' && (
+          <div className="set-row">
+            <button type="button" className="btn" onClick={() => void c.turnOn('replace')}>
+              {v.copy ? `Use the charts of ${v.email}` : 'Start empty'}
+            </button>
+            <button type="button" className="btn" onClick={() => void c.turnOn('add')}>
+              Add these to {v.email}
+            </button>
+          </div>
+        )}
+        {v.ask && (
+          <div className="set-row" data-testid="sync-ask">
+            <span className="set-text">
+              Another device deleted {howMany(v.ask)}. Delete them here too?
+            </span>
+            <button
+              type="button"
+              className="btn danger"
+              disabled={v.working}
+              onClick={() => c.decide(false)}
+            >
+              Delete here too
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={v.working}
+              onClick={() => c.decide(true)}
+            >
+              Keep them
+            </button>
+          </div>
+        )}
+      </CloudCard>
+      <p className="fine">Exchange keys never leave this device.</p>
+
+      {on && v.devices.length > 0 && (
         <>
-          <ul className="sync-devices">
+          <h4>Devices</h4>
+          <ul className="set-card">
             {v.devices.map((d) => (
-              <li key={d.id}>
+              <li key={d.id} className="set-row">
                 <DeviceName name={d.name} save={(name) => c.rename(d.id, name)}>
-                  {d.current ? 'This device' : when(d.last_seen)}
+                  {d.current ? 'This device' : `Last seen ${when(d.last_seen)}`}
                 </DeviceName>
                 {d.setup && (
                   <button
@@ -146,31 +218,55 @@ export function SyncSection({
               </li>
             ))}
           </ul>
-          <div className="sync-row">
-            <button
-              type="button"
-              className="linklike"
-              onClick={() => setOpen(open === 'versions' ? null : 'versions')}
-              data-testid="sync-versions"
-            >
-              Older versions of {sync.market}
-            </button>
-            <button
-              type="button"
-              className="linklike"
-              onClick={() => setOpen(open === 'delete' ? null : 'delete')}
-              data-testid="sync-delete"
-            >
-              Delete the cloud copy
-            </button>
-            {backupLink}
-          </div>
-          {open === 'versions' && <Versions sync={sync} onDone={onDone} />}
-          {open === 'delete' && <DeleteCopy sync={sync} onDone={() => setOpen(null)} />}
         </>
       )}
-      {v.state !== 'on' && backupLink && <div className="sync-row">{backupLink}</div>}
-      {open === 'backups' && <Backups sync={sync} list={saved} onDone={onDone} />}
+
+      {(mine || saved.length > 0) && (
+        <>
+          <h4>Restore and delete</h4>
+          <div className="set-card">
+            {on && (
+              <Item title={`Older versions of ${sync.market}`} text="Kept for 30 days">
+                {toggle('versions', 'Show')}
+              </Item>
+            )}
+            {open === 'versions' && on && <Versions sync={sync} onDone={onDone} />}
+            {saved.length > 0 && (
+              <Item title="Backups" text="On this device only">
+                {toggle('backups', 'Show')}
+              </Item>
+            )}
+            {open === 'backups' && <Backups sync={sync} list={saved} onDone={onDone} />}
+            {mine && (
+              <Item title="Turn off sync" text="On this device. Nothing is deleted.">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => c.turnOff()}
+                  data-testid="sync-off"
+                >
+                  Turn off
+                </button>
+              </Item>
+            )}
+            {on && (
+              <Item title="Delete the cloud copy" text="Your devices keep everything.">
+                {toggle('delete', 'Delete…')}
+              </Item>
+            )}
+            {open === 'delete' && on && <DeleteCopy sync={sync} onDone={() => setOpen(null)} />}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Item(p: { title: string; text: string; children: ReactNode }) {
+  return (
+    <div className="set-row">
+      <SetText title={p.title}>{p.text}</SetText>
+      {p.children}
     </div>
   );
 }
@@ -180,7 +276,7 @@ function DeviceName(p: { name: string; save(name: string): Promise<void>; childr
   const [error, setError] = useState('');
   if (name === null)
     return (
-      <span>
+      <span className="set-text">
         <button
           type="button"
           className="sync-name"
@@ -245,10 +341,9 @@ function Versions({ sync, onDone }: { sync: SyncUi; onDone(): void }) {
       live = false;
     };
   }, [c, market]);
-  if (error) return <p className="error-text">{error}</p>;
-  if (!list) return <p className="fine">Loading…</p>;
-  if (!list.length)
-    return <p className="fine">No older versions yet. They are kept for 30 days.</p>;
+  if (error) return <p className="set-inner error-text">{error}</p>;
+  if (!list) return <p className="set-inner fine">Loading…</p>;
+  if (!list.length) return <p className="set-inner fine">No older versions yet.</p>;
   const use = async (x: (typeof list)[number]) => {
     try {
       const k = x.kept;
@@ -265,7 +360,7 @@ function Versions({ sync, onDone }: { sync: SyncUi; onDone(): void }) {
     }
   };
   return (
-    <ul className="sync-devices">
+    <ul className="set-inner sync-devices">
       {list.map((x) => (
         <li key={x.id}>
           <span>
@@ -292,7 +387,7 @@ function Backups({ sync, list, onDone }: { sync: SyncUi; list: Backup[]; onDone(
   const { email } = sync.view;
   const foreign = (b: Backup) => !!b.owner && !!email && b.owner !== email;
   return (
-    <>
+    <div className="set-inner">
       <p className="fine">
         Restore brings these back. Newer charts stay.
         {list.some(foreign) && ` Charts of another account are added to ${email}.`}
@@ -321,7 +416,7 @@ function Backups({ sync, list, onDone }: { sync: SyncUi; list: Backup[]; onDone(
         ))}
       </ul>
       {error && <p className="error-text">{error}</p>}
-    </>
+    </div>
   );
 }
 
@@ -335,7 +430,7 @@ function DeleteCopy({ sync, onDone }: { sync: SyncUi; onDone(): void }) {
     f().then(then, (e) => setError(text(e)));
   };
   return (
-    <div>
+    <div className="set-inner">
       <p className="fine">
         Removes everything from the cloud. Your devices keep what they have and stop syncing.
       </p>

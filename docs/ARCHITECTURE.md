@@ -200,3 +200,10 @@ exposed through other bindings.
 The Tauri window has a restrictive CSP and only `core:default` permissions; network access happens
 in Rust, so no HTTP plugin permission is granted. No telemetry. The app handles no secrets today;
 user-supplied API keys will need OS keychain storage on desktop before they are supported.
+
+## Cloud status
+
+`src/cloud/status.ts` has one small type for "how is this part of the cloud doing" (off, ok, busy, problem). Account sync
+turns its state into one (`src/sync/status.ts`). `App.tsx` passes the most important one to the cloud button in the top bar
+and the phone header, and Settings → Account shows a `CloudCard` for each part (`components/Cloud.tsx`). A new part needs a
+function that returns its status, an entry in `mostImportant([...])` and a card.
