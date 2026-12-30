@@ -18,32 +18,15 @@ import type {
   MagnetMode,
   Marker,
   PaneLayout,
-  PriceRange,
   StudySpec,
   TimeRange,
 } from './types';
 import { styleOf } from './types';
 import { darkTheme, type Theme } from './theme';
 import { Canvas2DRenderer } from './canvas2d';
-import type {
-  AxisTag,
-  MarkerGeom,
-  OverlayLine,
-  PaneScene,
-  Rect,
-  Renderer,
-  Scene,
-} from './renderer';
+import type { MarkerGeom, OverlayLine, PaneScene, Rect, Renderer, Scene } from './renderer';
 import { LinearScale, clampRange, panRange, zoomRange } from './math/scale';
-import {
-  candleExtent,
-  detectInterval,
-  indexAtTime,
-  mergeExtent,
-  nearestIndex,
-  seriesExtent,
-  visibleRange,
-} from './math/range';
+import { detectInterval, nearestIndex, visibleRange } from './math/range';
 import {
   PriceScale,
   formatPercent,
@@ -65,6 +48,7 @@ import {
   type DrawingHit,
 } from './drawings';
 import { attachInput, type PointerInfo } from './input';
+import { autoDomain, placeMarkers, priceTags, studyFormatter, studyTags } from './scene';
 
 /** Drawing copied with `copyDrawing` (shared by all charts in the page). */
 let drawingClipboard: Drawing | null = null;
@@ -1028,92 +1012,40 @@ export class Chart {
         base = first ? first.close : 1;
       }
       if (st.auto) {
-        let ext: PriceRange | null = null;
-        let pad = 0.1;
-        if (main) {
-          const closeOnly = this.chartType === 'line' || this.chartType === 'area';
-          ext = candleExtent(candles, visible, closeOnly);
-          for (const s of studies)
-            for (const p of s.plots)
-              if (p.kind === 'line')
-                ext = mergeExtent(ext, seriesExtent(p.values, visible.start, visible.end));
-        } else if (own?.range) {
-          ext = { ...own.range };
-          pad = 0.06;
-        } else {
-          for (const s of studies) {
-            for (const p of s.plots) {
-              const e = seriesExtent(p.values, visible.start, visible.end);
-              ext = mergeExtent(ext, e);
-              if (e && p.kind !== 'line') ext = mergeExtent(ext, { min: 0, max: 0 });
-            }
-            for (const h of s.hlines ?? []) ext = mergeExtent(ext, { min: h.value, max: h.value });
-          }
-        }
-        ext ??= { min: 0, max: 1 };
-        let t0 = toScaleSpace(ext.min, mode, base);
-        let t1 = toScaleSpace(ext.max, mode, base);
-        if (t1 === t0) {
-          const d = Math.abs(t0) * 0.01 || 1;
-          t0 -= d;
-          t1 += d;
-        }
-        const span = t1 - t0;
-        const padBottom = main && this.showVolume ? 0.16 : pad;
-        st.t0 = t0 - span * padBottom;
-        st.t1 = t1 + span * pad;
+        [st.t0, st.t1] = autoDomain({
+          main,
+          candles,
+          visible,
+          chartType: this.chartType,
+          showVolume: this.showVolume,
+          studies,
+          own,
+          mode,
+          base,
+        });
       }
       const yScale = new PriceScale(mode, st.t0, st.t1, bottomPx, topPx, base);
       let ticks = priceScaleTicks(yScale, L.height < 120 ? 22 : 34);
       const prec = own?.precision ?? 'price';
       if (!main && prec === 'volume')
         ticks = ticks.map((k) => ({ ...k, label: formatCompact(k.value) }));
-      const tags: AxisTag[] = [];
       const lastIdx = raw.length - 1;
-      for (const s of studies) {
-        const fmt = this.studyFormatter(s.precision ?? (main ? 'price' : prec), precision);
-        for (const p of s.plots) {
-          if (p.kind !== 'line') continue;
-          const v = p.values[lastIdx];
-          if (v === undefined || !Number.isFinite(v)) continue;
-          tags.push({ y: yScale.toPx(v), text: fmt(v), bg: p.color, fg: '#ffffff' });
-        }
-      }
+      const tags = studyTags(studies, yScale, lastIdx, main ? 'price' : prec, precision);
       if (main) {
-        const last = raw[lastIdx];
-        if (last) {
-          const y = yScale.toPx(last.close);
-          const text =
-            mode === 'percent'
-              ? formatPercent(toScaleSpace(last.close, 'percent', base))
-              : formatValue(last.close, precision);
-          tags.push({
-            y,
-            text,
-            bg: last.close >= last.open ? t.up : t.down,
-            fg: '#ffffff',
-            sub: this.countdownText(),
-          });
-        }
-        const active = this.activeTrade();
-        for (const l of trades)
-          if (!l.quiet || l.id === active)
-            tags.push({
-              y: yScale.toPx(l.price),
-              text: formatValue(l.price, precision),
-              bg: l.color,
-              fg: '#ffffff',
-              hideOffscreen: true,
-            });
-        for (const o of this.overlayLines)
-          tags.push({
-            y: yScale.toPx(o.price),
-            text: formatValue(o.price, precision),
-            bg: o.color,
-            fg: o.icon ? '#1a1205' : '#ffffff',
-            icon: o.icon,
-            hideOffscreen: true,
-          });
+        tags.push(
+          ...priceTags({
+            last: raw[lastIdx],
+            yScale,
+            mode,
+            base,
+            precision,
+            theme: t,
+            countdown: this.countdownText(),
+            trades,
+            activeTrade: this.activeTrade(),
+            overlayLines: this.overlayLines,
+          }),
+        );
         if (this.showVolume) {
           let maxVol = 0;
           for (let i = visible.start; i < visible.end; i++) {
@@ -1183,34 +1115,16 @@ export class Chart {
     if (this.measureDrawing) drawings.push(resolveDrawing(this.measureDrawing, ctx, false, false));
 
     // --- markers
-    const markers: MarkerGeom[] = [];
-    if (this.markers.length) {
-      const stack = new Map<string, number>();
-      for (const m of this.markers) {
-        if (m.time < from - this.interval || m.time > to) continue;
-        const i = indexAtTime(raw, m.time, this.interval);
-        const bar = i >= 0 ? (candles[i] as Candle) : null;
-        const x = xScale.toPx((bar ? bar.time : m.time) + this.interval / 2);
-        const key = `${i}|${m.side}`;
-        const k = stack.get(key) ?? 0;
-        stack.set(key, k + 1);
-        let y: number;
-        if (m.side === 'buy') y = mainPane.yScale.toPx(bar ? bar.low : m.price) + 12 + k * 16;
-        else if (m.side === 'sell')
-          y = mainPane.yScale.toPx(bar ? bar.high : m.price) - 12 - k * 16;
-        else y = mainPane.yScale.toPx(m.price);
-        const hovered = this.hoveredMarker === m.id;
-        markers.push({
-          marker: m,
-          x,
-          y,
-          hovered,
-          entryY: mainPane.yScale.toPx(m.price),
-          stopY: m.stop != null ? mainPane.yScale.toPx(m.stop) : null,
-          targetY: m.target != null ? mainPane.yScale.toPx(m.target) : null,
-        });
-      }
-    }
+    const markers = placeMarkers({
+      markers: this.markers,
+      view: this.view,
+      interval: this.interval,
+      raw,
+      candles,
+      xScale,
+      yScale: mainPane.yScale,
+      hovered: this.hoveredMarker,
+    });
 
     // --- last price line
     let lastPriceLine: Scene['lastPriceLine'] = null;
@@ -1300,18 +1214,9 @@ export class Chart {
     else if (pane.main) text = formatValue(v, precision);
     else {
       const st = this.studies.find((q) => q.id === pane.id);
-      text = this.studyFormatter(st?.precision ?? 'price', precision)(v);
+      text = studyFormatter(st?.precision ?? 'price', precision)(v);
     }
     pane.crosshairTag = { y: p.y, text, bg: t.crosshairLabel, fg: t.onCrosshairLabel };
-  }
-
-  private studyFormatter(
-    prec: number | 'price' | 'volume',
-    pricePrec: number,
-  ): (v: number) => string {
-    if (prec === 'volume') return formatCompact;
-    const d = prec === 'price' ? pricePrec : prec;
-    return (v: number) => formatValue(v, d);
   }
 
   // ---------------------------------------------------------------- interaction
