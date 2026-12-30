@@ -9,20 +9,22 @@ import { canonical, same } from './json';
  * - Changed here and deleted there: the change wins.
  * `base` is null in a first sync, and when this device cannot be sure what it had.
  */
-export interface DrawingsDoc {
-  items: Drawing[];
+export interface ListDoc<T extends { id: string }> {
+  items: T[];
   /** Time of the last edit, by drawing. */
   t: Record<string, number>;
   /** Deleted drawings and when. Kept for good: a device that was offline for months still has them. */
   removed: Record<string, number>;
 }
-export const NO_DRAWINGS: DrawingsDoc = { items: [], t: {}, removed: {} };
+export type DrawingsDoc = ListDoc<Drawing>;
+/** The markets of the watchlist, in order. */
+export type WatchDoc = ListDoc<{ id: string }>;
 /** Enough for years, and small enough for one record. */
 const MAX_REMOVED = 5000;
 
-type Side = { d: Drawing; t: number } | { gone: number } | null;
+type Side<T> = { d: T; t: number } | { gone: number } | null;
 
-function sides(doc: DrawingsDoc | null): (id: string) => Side {
+function sides<T extends { id: string }>(doc: ListDoc<T> | null): (id: string) => Side<T> {
   const byId = new Map(doc?.items.map((d) => [d.id, d]));
   return (id) => {
     const d = byId.get(id);
@@ -31,28 +33,28 @@ function sides(doc: DrawingsDoc | null): (id: string) => Side {
     return gone === undefined ? null : { gone };
   };
 }
-const equal = (a: Side, b: Side) =>
+const equal = <T>(a: Side<T>, b: Side<T>) =>
   a === null || b === null
     ? a === b
     : 'gone' in a || 'gone' in b
       ? 'gone' in a && 'gone' in b
       : same(a.d, b.d);
-const timeOf = (s: NonNullable<Side>) => ('gone' in s ? s.gone : s.t);
+const timeOf = <T>(s: NonNullable<Side<T>>) => ('gone' in s ? s.gone : s.t);
 /** The later one; for equal times every device has to choose the same. */
-function later(l: NonNullable<Side>, r: NonNullable<Side>): NonNullable<Side> {
+function later<T>(l: NonNullable<Side<T>>, r: NonNullable<Side<T>>): NonNullable<Side<T>> {
   if (timeOf(l) !== timeOf(r)) return timeOf(l) > timeOf(r) ? l : r;
   if ('gone' in l || 'gone' in r) return 'gone' in l ? l : r;
   return canonical(l.d) > canonical(r.d) ? l : r;
 }
 
-export function mergeDrawings(
-  base: DrawingsDoc | null,
-  local: DrawingsDoc,
-  remote: DrawingsDoc | null,
-): { doc: DrawingsDoc; lost: Drawing[] } {
+export function mergeList<T extends { id: string }>(
+  base: ListDoc<T> | null,
+  local: ListDoc<T>,
+  remote: ListDoc<T> | null,
+): { doc: ListDoc<T>; lost: T[] } {
   const [ofBase, ofLocal, ofRemote] = [sides(base), sides(local), sides(remote)];
-  const lost: Drawing[] = [];
-  const pick = (id: string): Side => {
+  const lost: T[] = [];
+  const pick = (id: string): Side<T> => {
     const b = ofBase(id);
     const l = ofLocal(id) ?? b; // missing without a deletion: as it was
     const r = ofRemote(id) ?? b;
@@ -67,7 +69,7 @@ export function mergeDrawings(
     return win;
   };
   // The order is what lies on top. It follows the server, unless only this device changed it.
-  const ids = (d: DrawingsDoc | null) => d?.items.map((x) => x.id) ?? [];
+  const ids = (d: ListDoc<T> | null) => d?.items.map((x) => x.id) ?? [];
   const first = remote && !(base && same(ids(remote), ids(base))) ? remote : local;
   const order = new Set([
     ...ids(first),
@@ -76,7 +78,7 @@ export function mergeDrawings(
     ...ids(base),
     ...[base, local, remote].flatMap((d) => Object.keys(d?.removed ?? {})),
   ]);
-  const doc: DrawingsDoc = { items: [], t: {}, removed: {} };
+  const doc: ListDoc<T> = { items: [], t: {}, removed: {} };
   const gone: [string, number][] = [];
   for (const id of order) {
     const s = pick(id);
@@ -111,7 +113,10 @@ export function withOthers(
   ];
 }
 /** Whether two versions mean the same (edit times alone do not count). */
-export const sameDrawings = (a: DrawingsDoc | null, b: DrawingsDoc | null): boolean =>
+export const sameList = <T extends { id: string }>(
+  a: ListDoc<T> | null,
+  b: ListDoc<T> | null,
+): boolean =>
   same(a?.items ?? [], b?.items ?? []) &&
   same(Object.keys(a?.removed ?? {}).sort(), Object.keys(b?.removed ?? {}).sort());
 

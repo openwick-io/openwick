@@ -20,6 +20,8 @@ export interface SyncInfo {
   max_bytes: number;
   bytes?: number;
   devices?: SyncDevice[];
+  /** The plan ended: the cloud copy is deleted then. */
+  delete_at?: number;
 }
 
 export class SyncApi implements Server {
@@ -77,6 +79,7 @@ export class SyncApi implements Server {
     const e = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
     throw new Refused(res.status, e.error ?? '', e.message ?? 'The trial could not be started.');
   };
+  rename = (device: string, name: string) => this.json('POST', '/device', { device, name });
   deleteCode = () => this.json<{ dev_code?: string }>('POST', '/delete/code', {});
   deleteCopy = (code: string) => this.json('DELETE', '', { code });
 

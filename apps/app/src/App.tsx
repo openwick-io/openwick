@@ -147,6 +147,7 @@ export function App() {
   const update = useCallback((patch: Partial<Workspace>) => setWs((w) => applyPatch(w, patch)), []);
   useEffect(() => {
     notes.presets(ws.presets);
+    notes.watchlist(ws.watchlist);
     writeJson(WORKSPACE_KEY, ws);
   }, [ws]);
 

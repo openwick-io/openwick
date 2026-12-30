@@ -73,14 +73,20 @@ export function useSync(o: {
   const made = useMemo(() => {
     if (!auth || typeof indexedDB === 'undefined') return null;
     const ws = () => now.current.ws.current as Workspace;
-    // Another window of the app may have saved other layouts, by the user or by sync.
-    const adoptLayouts = () => {
-      const saved = readJson<{ presets?: unknown }>(WORKSPACE_KEY);
+    // Another window of the app may have saved other layouts or markets, by the user or by sync.
+    const adopt = () => {
+      const saved = readJson<{ presets?: unknown; watchlist?: unknown }>(WORKSPACE_KEY);
       if (!saved) return;
       const presets = sanitizePresets(saved.presets);
-      if (same(presets, sanitizePresets(JSON.parse(JSON.stringify(ws().presets))))) return;
-      notes.presetsApplied(presets);
-      flushSync(() => setWs((w) => ({ ...w, presets })));
+      if (!same(presets, sanitizePresets(JSON.parse(JSON.stringify(ws().presets))))) {
+        notes.presetsApplied(presets);
+        flushSync(() => setWs((w) => ({ ...w, presets })));
+      }
+      const { watchlist } = saved;
+      if (Array.isArray(watchlist) && !same(watchlist, ws().watchlist)) {
+        notes.watchlistApplied(watchlist as string[]);
+        flushSync(() => setWs((w) => ({ ...w, watchlist: watchlist as string[] })));
+      }
     };
     let asked: number | null = null;
     const host: Host = {
@@ -99,7 +105,7 @@ export function useSync(o: {
       },
       readLayouts: () => {
         flushSync(() => setWs((w) => w)); // whatever is still on its way
-        adoptLayouts();
+        adopt();
         return ws().presets;
       },
       writeLayouts: (presets: LayoutPreset[]) => {
@@ -108,6 +114,20 @@ export function useSync(o: {
         flushSync(() => setWs((w) => ({ ...w, presets })));
         if (ws().presets === presets && storageState().saving === 'ok') return true;
         notes.presetsApplied(before);
+        return false;
+      },
+      readWatchlist: () => {
+        flushSync(() => setWs((w) => w));
+        adopt();
+        return ws().watchlist;
+      },
+      writeWatchlist: (watchlist) => {
+        const before = ws().watchlist;
+        notes.watchlistApplied(watchlist);
+        flushSync(() => setWs((w) => ({ ...w, watchlist })));
+        if (storageState().saving === 'ok') return true;
+        notes.watchlistApplied(before);
+        flushSync(() => setWs((w) => ({ ...w, watchlist: before })));
         return false;
       },
       setup: () => ({ tree: ws().tree, cells: ws().cells, sync: ws().sync }),
@@ -140,7 +160,7 @@ export function useSync(o: {
           sticky: true,
         }),
     };
-    return { controller: new SyncController(auth, base, host), adoptLayouts };
+    return { controller: new SyncController(auth, base, host), adopt };
   }, [auth, base, setWs]);
   const controller = made?.controller ?? null;
   useEffect(() => {
@@ -148,7 +168,7 @@ export function useSync(o: {
     made.controller.start();
     const other = (e: StorageEvent) => {
       if (!notes.get() || !e.newValue) return;
-      if (e.key === WORKSPACE_KEY) made.adoptLayouts();
+      if (e.key === WORKSPACE_KEY) made.adopt();
       else if (
         e.key?.startsWith('openwick.drawings.') &&
         !now.current.cells.some((c) => c.chart?.busy)

@@ -1,7 +1,15 @@
 import type { Drawing } from '@openwick/chart';
+import { DEFAULT_WATCHLIST, migrateSymbolList } from '../data';
 import type { LayoutPreset } from '../state/workspace';
 import { compress, decompress } from './codec';
-import { isSyncedMarket, StorageFull, type Host, type Store } from './engine';
+import {
+  isDefaultWatchlist,
+  isSyncedMarket,
+  MAX_WATCHED,
+  StorageFull,
+  type Host,
+  type Store,
+} from './engine';
 import { nameFrom, same } from './json';
 import { NO_NOTES, type LocalNotes } from './notes';
 
@@ -15,10 +23,13 @@ export interface Backup {
   owner: string;
   drawings: number;
   layouts: number;
+  /** Markets in the watchlist, if the user has one of their own. */
+  markets: number;
 }
 interface Content {
   drawings: Record<string, Drawing[]>;
   layouts: LayoutPreset[];
+  watchlist: string[];
 }
 type Saved = Omit<Backup, 'id'> & { data: Uint8Array };
 
@@ -52,14 +63,24 @@ export async function backUp(
     const open = host.setup();
     layouts.push({ ...open, id: `lp-${nameFrom(open)}`, name: 'Open charts' });
   }
-  const content: Content = { drawings, layouts };
+  const all = host.readWatchlist();
+  const watchlist = isDefaultWatchlist(all) ? [] : all;
+  const content: Content = { drawings, layouts, watchlist };
   const count = Object.values(drawings).reduce((n, l) => n + l.length, 0);
-  if (!count && !content.layouts.length) return;
+  if (!count && !layouts.length && !watchlist.length) return;
   const data = await compress(content);
   const old = await backups(store);
   if (old[0] && same([...old[0].data], [...data])) return; // nothing changed since
   const at = Math.max(now, (old[0]?.at ?? 0) + 1);
-  const saved: Saved = { at, why, owner, drawings: count, layouts: content.layouts.length, data };
+  const saved: Saved = {
+    at,
+    why,
+    owner,
+    drawings: count,
+    layouts: layouts.length,
+    markets: watchlist.length,
+    data,
+  };
   await store.save(
     new Map<string, unknown>([
       [`b/${at}`, saved],
@@ -79,7 +100,7 @@ export async function restoreBackup(
 ): Promise<void> {
   const saved = (await backups(store)).find((b) => b.id === id);
   if (!saved) throw new Error('This backup is not there any more.');
-  const { drawings, layouts } = (await decompress(saved.data, MAX_SIZE)) as Content;
+  const { drawings, layouts, watchlist } = (await decompress(saved.data, MAX_SIZE)) as Content;
   await backUp(store, host, 'restore', owner);
   const add = <T extends { id: string }>(now: T[], old: T[]): T[] => {
     const back = new Map(old.map((x) => [x.id, x]));
@@ -92,6 +113,12 @@ export async function restoreBackup(
     if (same(now, next)) continue;
     if (!host.writeDrawings(market, next)) throw new StorageFull();
     notes.drawings(market, now, next);
+  }
+  const watched = host.readWatchlist();
+  const more = [...new Set([...watched, ...watchlist])].slice(0, MAX_WATCHED);
+  if (more.length > watched.length) {
+    notes.watchlist(more);
+    if (!host.writeWatchlist(more)) throw new StorageFull();
   }
   const now = host.readLayouts();
   const next = add(now, layouts).slice(0, Math.max(maxLayouts, now.length));
@@ -107,5 +134,8 @@ export function clearDevice(host: Host, notes: LocalNotes): void {
     if (isSyncedMarket(m) && host.readDrawings(m).length && !host.writeDrawings(m, []))
       throw new StorageFull();
   if (host.readLayouts().length && !host.writeLayouts([])) throw new StorageFull();
+  const files = host.readWatchlist().filter((x) => x.startsWith('csv:'));
+  if (!host.writeWatchlist([...migrateSymbolList(DEFAULT_WATCHLIST), ...files]))
+    throw new StorageFull();
   if (!host.resetSetup()) throw new StorageFull();
 }

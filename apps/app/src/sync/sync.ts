@@ -237,9 +237,7 @@ export class SyncController {
       level: i.level,
       copy: i.on,
       devices,
-      ...(this.on && i.level === 'none'
-        ? { note: 'Your plan has ended. Changes stay on this device.' }
-        : {}),
+      ...(this.on && i.level === 'none' ? { note: planNote(i) } : {}),
     });
   }
 
@@ -363,6 +361,12 @@ export class SyncController {
     } catch (e) {
       this.show({ note: message(e) });
     }
+  }
+  /** Throws if it did not work. */
+  async rename(device: string, name: string): Promise<void> {
+    await this.api.rename(device, name);
+    await this.look();
+    this.plan(0);
   }
   sendDeleteCode = () => this.api.deleteCode();
   async deleteCopy(code: string): Promise<void> {
@@ -493,6 +497,11 @@ export class SyncController {
       this.info = await this.api.info();
     } else if (main.kinds.join() !== this.info.kinds.join() && this.info.kinds.length)
       await idbStore.save(new Map([['main', { ...main, kinds: this.info.kinds }]]));
+    // The name in the account: changed by the user, or with a number because another device has the same.
+    const name = this.info.devices?.find((d) => d.current)?.name;
+    const saved = (await idbStore.load()).get('main') as Main;
+    if (name && saved.deviceName !== name)
+      await idbStore.save(new Map([['main', { ...saved, deviceName: name }]]));
     const out = await new Engine(idbStore, this.api, this.host, notes).run({
       send: this.info.level !== 'none',
       setupNow,
@@ -502,7 +511,7 @@ export class SyncController {
     this.ask(out.ask);
     const note =
       this.info.level === 'none'
-        ? 'Your plan has ended. Changes stay on this device.'
+        ? planNote(this.info)
         : out.full
           ? 'Your account is full. New changes stay on this device.'
           : out.tooBig.length
@@ -560,6 +569,13 @@ export class SyncController {
   private fail(e: unknown): void {
     this.show({ state: 'on', note: message(e) });
   }
+}
+
+function planNote(i: SyncInfo): string {
+  const end = i.delete_at
+    ? ` The cloud copy will be deleted on ${new Date(i.delete_at).toLocaleDateString([], { dateStyle: 'long' })}.`
+    : '';
+  return `Your plan has ended. Changes stay on this device.${end}`;
 }
 
 function message(e: unknown): string {

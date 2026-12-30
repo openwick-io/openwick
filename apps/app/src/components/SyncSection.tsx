@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { howMany, type SyncUi } from '../state/useSync';
 import type { Backup } from '../sync/backup';
 import type { Kept } from '../sync/records';
+import { Icon } from './icons';
 import { Switch } from './ui';
 
 const when = (ms: number) =>
@@ -60,7 +61,8 @@ export function SyncSection({
         />
       </label>
       <p className="fine">
-        Your drawings and layouts on all your devices. Exchange keys never leave this device.
+        Your drawings, layouts and watchlist on all your devices. Exchange keys never leave this
+        device.
       </p>
       {status && (
         <p className="fine" role="status" data-testid="sync-status">
@@ -126,10 +128,9 @@ export function SyncSection({
           <ul className="sync-devices">
             {v.devices.map((d) => (
               <li key={d.id}>
-                <span>
-                  {d.name}
-                  <small>{d.current ? 'This device' : when(d.last_seen)}</small>
-                </span>
+                <DeviceName name={d.name} save={(name) => c.rename(d.id, name)}>
+                  {d.current ? 'This device' : when(d.last_seen)}
+                </DeviceName>
                 {d.setup && (
                   <button
                     type="button"
@@ -171,6 +172,55 @@ export function SyncSection({
       {v.state !== 'on' && backupLink && <div className="sync-row">{backupLink}</div>}
       {open === 'backups' && <Backups sync={sync} list={saved} onDone={onDone} />}
     </div>
+  );
+}
+
+function DeviceName(p: { name: string; save(name: string): Promise<void>; children: string }) {
+  const [name, setName] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  if (name === null)
+    return (
+      <span>
+        <button
+          type="button"
+          className="sync-name"
+          aria-label={`Rename ${p.name}`}
+          onClick={() => setName(p.name)}
+        >
+          {p.name}
+          <Icon name="pencil" size={13} />
+        </button>
+        <small>{p.children}</small>
+      </span>
+    );
+  const done = () => setName(null);
+  return (
+    <form
+      className="sync-rename"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const next = name.trim();
+        if (!next || next === p.name) return done();
+        p.save(next).then(done, (x) => setError(text(x)));
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation(); // the settings stay open
+        done();
+      }}
+    >
+      <input
+        autoFocus
+        value={name}
+        maxLength={40}
+        aria-label="Name of the device"
+        onChange={(e) => setName(e.target.value)}
+      />
+      <button type="submit" className="btn">
+        Save
+      </button>
+      {error && <span className="error-text">{error}</span>}
+    </form>
   );
 }
 
@@ -253,7 +303,9 @@ function Backups({ sync, list, onDone }: { sync: SyncUi; list: Backup[]; onDone(
             <span>
               {when(b.at)}
               <small>
-                {foreign(b) ? `Charts of ${b.owner}` : WHY[b.why]}, {howMany(b)}
+                {[foreign(b) ? `Charts of ${b.owner}` : WHY[b.why], howMany(b) || 'watchlist'].join(
+                  ', ',
+                )}
               </small>
             </span>
             <button

@@ -1,5 +1,6 @@
 import { DRAWING_TYPES, newDrawingId, type Drawing } from '@openwick/chart';
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_WATCHLIST, migrateSymbolList } from '../data';
 import { savePreset } from '../state/layouts';
 import { defaultWorkspace, type LayoutPreset } from '../state/workspace';
 import { compress } from './codec';
@@ -27,13 +28,16 @@ import {
   packDrawings,
   packKept,
   packLayout,
+  packWatch,
   readDrawings,
   readKept,
   readLayout,
+  readWatch,
 } from './records';
 import { LocalNotes, NO_NOTES, type Notes } from './notes';
 
 class Crash extends Error {}
+const DEFAULTS = migrateSymbolList(DEFAULT_WATCHLIST);
 const ALL: Decision = { losses: { drawings: Infinity, layouts: Infinity }, keep: false };
 
 /** Repeatable random numbers. */
@@ -120,7 +124,7 @@ class Device implements Host, Store, Server {
       device: id,
       deviceName: id,
       generation: cloud.generation,
-      kinds: ['drawings', 'layout', 'setup', 'kept'],
+      kinds: ['drawings', 'layout', 'setup', 'kept', 'watchlist'],
       since: 0,
       handled: '',
       mark: 0,
@@ -138,6 +142,7 @@ class Device implements Host, Store, Server {
       () => this.clock(),
     );
     this.notes.presets(this.readLayouts());
+    this.notes.watchlist(this.readWatchlist());
     this.engine = new Engine(this, this, this, this.notes, () => this.clock());
     return this.notes;
   }
@@ -158,6 +163,19 @@ class Device implements Host, Store, Server {
     this.disk.set('layouts', JSON.stringify(l));
     return true;
   };
+  readWatchlist = () =>
+    (JSON.parse(this.disk.get('watch') ?? 'null') as string[] | null) ?? [...DEFAULTS];
+  writeWatchlist = (l: string[]) => {
+    if (this.diskFull) return false;
+    this.notes.watchlistApplied(l);
+    this.disk.set('watch', JSON.stringify(l));
+    return true;
+  };
+  watch(change: (l: string[]) => string[]) {
+    const l = change(this.readWatchlist());
+    this.notes.watchlist(l);
+    this.disk.set('watch', JSON.stringify(l));
+  }
   chart = 'BTCUSDT';
   setup = () => {
     const { tree, cells, sync } = defaultWorkspace();
@@ -721,6 +739,72 @@ describe('things that go wrong', () => {
   });
 });
 
+describe('the watchlist', () => {
+  const sol = 'binance:SOLUSDT';
+  const mine = ['kraken:BTCUSD', sol];
+  it('merges what was added and removed, and follows the order', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.watch(() => [...mine, 'binance:ETHUSDT']);
+    await settle(all);
+    expect(b.readWatchlist()).toEqual([...mine, 'binance:ETHUSDT']); // the default list gives way
+    a.watch((l) => l.filter((x) => x !== sol));
+    b.watch((l) => [...l, 'bybit:XRPUSDT']);
+    await settle(all);
+    for (const d of all)
+      expect(d.readWatchlist()).toEqual(['kraken:BTCUSD', 'binance:ETHUSDT', 'bybit:XRPUSDT']);
+    b.watch((l) => [...l].reverse());
+    await settle(all);
+    expect(a.readWatchlist()).toEqual(['bybit:XRPUSDT', 'binance:ETHUSDT', 'kraken:BTCUSD']);
+    b.watch((l) => [...l, sol]); // and back again
+    await settle(all);
+    expect(a.readWatchlist()).toContain(sol);
+    const { pushes } = cloud;
+    await settle(all);
+    expect(cloud.pushes).toBe(pushes);
+  });
+
+  it('a default list is not uploaded; files stay on their device', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    await settle(all);
+    expect(cloud.items.has('watchlist/main')).toBe(false);
+    a.watch((l) => [...l, 'csv:mine']);
+    b.watch((l) => l.filter((x) => x !== DEFAULTS[0]));
+    await settle(all);
+    expect(b.readWatchlist()).toEqual(DEFAULTS.slice(1));
+    expect(a.readWatchlist()).toContain('csv:mine');
+    expect(a.readWatchlist()).not.toContain(DEFAULTS[0]);
+  });
+
+  it('is in the backup, and another account gets its own', async () => {
+    const a = devices('pc').all[0]!;
+    a.watch(() => mine);
+    await a.sync();
+    await backUp(a, a, 'account', 'one@example.com');
+    clearDevice(a, a.notes);
+    expect(a.readWatchlist()).toEqual(DEFAULTS);
+    const [b] = await backups(a);
+    expect(b).toMatchObject({ markets: 2, drawings: 0 });
+    await restoreBackup(a, a, a.notes, b!.id, 50);
+    expect(a.readWatchlist()).toEqual([...new Set([...DEFAULTS, ...mine])]);
+  });
+
+  it('records with something unknown are held', () => {
+    const doc = { items: [{ id: sol }], t: { [sol]: 3 }, removed: { 'binance:X': 1 } };
+    const wire = JSON.parse(JSON.stringify(packWatch(doc))) as Record<string, unknown>;
+    expect(readWatch(wire)).toEqual(doc);
+    for (const bad of [
+      { v: 2 },
+      { items: ['nope:1'] },
+      { items: ['csv:x'] },
+      { items: [sol, sol] },
+      { t: 1 },
+    ])
+      expect(readWatch({ ...wire, ...bad })).toBeNull();
+  });
+});
+
 describe('another device deleted a lot', () => {
   const many = Array.from({ length: 30 }, (_, i) => `m${i}`);
   async function wiped() {
@@ -929,11 +1013,21 @@ describe('by chance', () => {
     /** By drawing: every version that existed; who deleted it. */
     const versions = new Map<string, Drawing[]>();
     const deleted = new Set<string>();
+    const [seen, unseen] = [new Set<string>(DEFAULTS), new Set<string>()];
     let next = 0;
     for (let i = 0; i < 70; i++) {
       const d = r.of(all);
       const m = r.of(MARKETS);
       const have = ids(d, m);
+      if (r.int(8) === 0) {
+        const x = `binance:W${r.int(12)}USDT`;
+        d.watch((l) => {
+          if (r.int(4) === 0) return [...l].reverse();
+          const gone = l.includes(x);
+          (gone ? unseen : seen).add(x);
+          return gone ? l.filter((y) => y !== x) : [...l, x];
+        });
+      }
       const act = r.int(12);
       if (act < 3 || (act < 6 && !have.length)) {
         const x = `d${next++}`;
@@ -982,6 +1076,11 @@ describe('by chance', () => {
       for (const o of others)
         expect(o.readDrawings(m), `seed ${seed} ${m}`).toEqual(a.readDrawings(m));
     }
+    for (const o of others)
+      expect(o.readWatchlist(), `seed ${seed} watchlist`).toEqual(a.readWatchlist());
+    if (unseen.size + seen.size > DEFAULTS.length)
+      for (const x of seen)
+        if (!unseen.has(x)) expect(a.readWatchlist(), `seed ${seed}`).toContain(x);
     const byId = (d: Device) => Object.fromEntries(d.readLayouts().map((p) => [p.id, p]));
     for (const o of others) expect(same(byId(o), byId(a)), `seed ${seed} layouts`).toBe(true);
     const there = new Map(MARKETS.flatMap((m) => a.readDrawings(m)).map((x) => [x.id, x]));

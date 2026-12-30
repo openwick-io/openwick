@@ -358,7 +358,9 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
   if (isObj(raw.marketOverlays))
     for (const [k, v] of Object.entries(raw.marketOverlays))
       if (typeof v === 'boolean') overlays[k] = v;
-  const watchlist = Array.isArray(raw.watchlist) ? migrateSymbolList(raw.watchlist) : d.watchlist;
+  const watchlist = Array.isArray(raw.watchlist)
+    ? migrateSymbolList(raw.watchlist, 500)
+    : d.watchlist;
   // Layout state. A workspace saved before layouts existed has none: its single chart becomes cell 0 of layout '1'.
   const rawCells = Array.isArray(raw.cells) ? raw.cells : null;
   const c0 = rawCells ? sanitizeCell(rawCells[0], cellFields) : cellFields;

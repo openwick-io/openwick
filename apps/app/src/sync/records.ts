@@ -2,7 +2,8 @@ import { isDrawingType, type Drawing } from '@openwick/chart';
 import { sanitizePresets, type LayoutPreset } from '../state/workspace';
 import { packCharts, unpackCharts } from './codec';
 import { same } from './json';
-import type { DrawingsDoc, LayoutDoc } from './merge';
+import { normalizeSymbolId } from '../data';
+import type { DrawingsDoc, LayoutDoc, WatchDoc } from './merge';
 
 /**
  * Records as they travel. What comes in is untrusted. `null` means: made by a newer app, or not in order. Such a record is left
@@ -51,6 +52,19 @@ export function readDrawings(raw: unknown): DrawingsDoc | null {
   if (!t || !removed || !raw.items.every(isDrawing)) return null;
   if (new Set(raw.items.map((d) => d.id)).size !== raw.items.length) return null;
   return { items: raw.items, t, removed };
+}
+
+export const packWatch = (d: WatchDoc): object => ({
+  v: VERSION,
+  ...d,
+  items: d.items.map((x) => x.id),
+});
+export function readWatch(raw: unknown): WatchDoc | null {
+  if (!isObj(raw) || raw.v !== VERSION || !Array.isArray(raw.items)) return null;
+  const [t, removed] = [times(raw.t), times(raw.removed)];
+  const ok = raw.items.every((x) => isId(x) && normalizeSymbolId(x) === x && !x.startsWith('csv:'));
+  if (!t || !removed || !ok || new Set(raw.items).size !== raw.items.length) return null;
+  return { items: (raw.items as string[]).map((id) => ({ id })), t, removed };
 }
 
 /** What the app itself would make of it after a restart, so that both sides compare the same thing. */

@@ -1,15 +1,21 @@
 import type { Drawing } from '@openwick/chart';
-import { legacyStorageSymbol, normalizeSymbolId } from '../data';
+import {
+  DEFAULT_WATCHLIST,
+  legacyStorageSymbol,
+  migrateSymbolList,
+  normalizeSymbolId,
+} from '../data';
 import type { LayoutPreset } from '../state/workspace';
 import { compress, decompress } from './codec';
 import { nameFrom, same } from './json';
 import {
-  mergeDrawings,
+  mergeList,
   mergeLayout,
-  sameDrawings,
+  sameList,
   sameLayout,
   type DrawingsDoc,
   type LayoutDoc,
+  type WatchDoc,
 } from './merge';
 import { drawingsRec, NO_NOTES, type LocalNotes, type Notes } from './notes';
 import {
@@ -18,9 +24,11 @@ import {
   packKept,
   packLayout,
   packSetup,
+  packWatch,
   readDrawings,
   readKept,
   readLayout,
+  readWatch,
   type Kept,
   type Setup,
 } from './records';
@@ -42,6 +50,8 @@ export interface Host {
   writeDrawings(market: string, items: Drawing[]): boolean;
   readLayouts(): LayoutPreset[];
   writeLayouts(list: LayoutPreset[]): boolean;
+  readWatchlist(): string[];
+  writeWatchlist(list: string[]): boolean;
   setup(): Setup;
   /** Opens the charts a new installation starts with. */
   resetSetup(): boolean;
@@ -121,8 +131,10 @@ export interface SetupEntry {
 export class Busy extends Error {}
 export class StorageFull extends Error {}
 
-const HANDLED = 'drawings,kept,layout,setup:1';
+const HANDLED = 'drawings,kept,layout,setup,watchlist:1';
 export const MAX_LAYOUTS = 50;
+/** As many as the app keeps (sanitizeWorkspace). */
+export const MAX_WATCHED = 500;
 const MAX_RECORD = 1024 * 1024;
 const MAX_PUSH = 1.9 * 1024 * 1024;
 const MAX_ITEMS = 100;
@@ -135,6 +147,11 @@ export function isSyncedMarket(name: string): boolean {
   const id = normalizeSymbolId(name);
   return !!id && !id.startsWith('csv:') && legacyStorageSymbol(id) === name;
 }
+
+/** Nobody touched it yet: such a list is not uploaded, and gives way to the one of the account. */
+export const isDefaultWatchlist = (list: readonly string[]): boolean =>
+  same(list, migrateSymbolList(DEFAULT_WATCHLIST));
+const isFile = (id: string) => id.startsWith('csv:');
 
 export interface Outcome {
   /** Records that are larger than the server takes. */
@@ -223,7 +240,7 @@ export class Engine {
     if (!this.main) return this.out;
     if (this.myNotes().mark < this.main.mark) {
       // The system stopped the app before the last changes were on disk, or the data was cleared.
-      for (const kind of ['drawings', 'layout'])
+      for (const kind of ['drawings', 'layout', 'watchlist'])
         for (const name of this.names(kind))
           this.put(entryKey(kind, name), { ...this.entry(kind, name), unsure: true });
       await this.commit();
@@ -253,6 +270,7 @@ export class Engine {
       if (h.raw !== null && !readLayout(h.raw, id)) this.out.held++;
       else this.out.many = true;
     }
+    if (this.entry('watchlist', 'main')?.held) this.out.held++;
     return this.out;
   }
 
@@ -277,6 +295,8 @@ export class Engine {
         const raw = i.deleted ? null : await decompress(i.data).catch(() => undefined);
         if (i.kind === 'drawings') await this.mergeDrawings(i.name, { raw, rev: i.rev, at: i.at });
         else if (i.kind === 'layout') layouts.set(i.name, { raw, rev: i.rev, at: i.at });
+        else if (i.kind === 'watchlist' && i.name === 'main')
+          this.mergeWatchlist({ raw, rev: i.rev, at: i.at });
         else if (i.kind === 'setup') {
           this.put(entryKey('setup', i.name), { rev: i.rev, doc: null });
           this.put(`s/${i.name}`, i.deleted ? undefined : { device: i.name, raw, at: i.at });
@@ -313,6 +333,7 @@ export class Engine {
       for (const m of markets) if (isSyncedMarket(m)) await this.mergeDrawings(m, null);
       await this.mergeLayouts(new Map());
     };
+    this.mergeWatchlist(null);
     this.deletions = 'collect';
     await merge();
     this.out.ask = null;
@@ -399,7 +420,7 @@ export class Engine {
         if (from) this.put(key, { rev: 0, doc: null, ...e, held: from });
         return;
       }
-      const { doc, lost } = mergeDrawings(base, mine, theirs);
+      const { doc, lost } = mergeList(base, mine, theirs);
       const left = new Set(doc.items.map((d) => d.id));
       const dropped = mine.items.filter((d) => !left.has(d.id));
       if (dropped.length && this.deletions === 'collect') {
@@ -418,7 +439,7 @@ export class Engine {
         await this.keep(fresh);
         continue; // the user may have changed something meanwhile
       }
-      if (back.length || !sameDrawings(mine, doc)) this.applyDrawings(market, mine, doc);
+      if (back.length || !sameList(mine, doc)) this.applyDrawings(market, mine, doc);
       if (from || e?.unsure) this.put(key, { rev, doc: theirs } satisfies Entry);
       return;
     }
@@ -446,6 +467,51 @@ export class Engine {
       throw new StorageFull();
     }
     if (far.length) this.host.alertLeft?.(market);
+  }
+
+  private localWatchlist(untouched: boolean): WatchDoc {
+    const n = this.myNotes();
+    const list = this.host.readWatchlist();
+    const [t, gone] = [n.t.watchlist ?? {}, n.gone.watchlist ?? {}];
+    // Edited at least once on this device: then it is the user's, even if it looks like the default again.
+    const mine = !untouched || !isDefaultWatchlist(list) || Object.keys({ ...t, ...gone }).length;
+    const ids = mine ? list.filter((x) => !isFile(x)) : [];
+    const here = new Set(ids);
+    return {
+      items: ids.map((id) => ({ id })),
+      t: Object.fromEntries(Object.entries(t).filter(([id]) => here.has(id))),
+      removed: Object.fromEntries(Object.entries(gone).filter(([id]) => !here.has(id))),
+    };
+  }
+
+  private mergeWatchlist(news: { raw: unknown; rev: number; at: number } | null): void {
+    const key = entryKey('watchlist', 'main');
+    const e = this.entry('watchlist', 'main');
+    const from = news ?? e?.held;
+    const known = (e?.doc ?? null) as WatchDoc | null;
+    const theirs = from ? readWatch(from.raw) : known;
+    if (from && !theirs) return this.put(key, { rev: 0, doc: null, ...e, held: from });
+    const mine = this.localWatchlist(!known);
+    const { doc } = mergeList(e?.unsure ? null : known, mine, theirs);
+    for (const { id } of doc.items.splice(MAX_WATCHED)) {
+      delete doc.t[id];
+      doc.removed[id] = this.now();
+    }
+    if (!sameList(mine, doc)) {
+      const n = this.myNotes();
+      this.saveNotes({
+        ...n,
+        mark: this.nextMark(),
+        t: { ...n.t, watchlist: doc.t },
+        gone: { ...n.gone, watchlist: doc.removed },
+      });
+      const files = this.host.readWatchlist().filter(isFile);
+      if (!this.host.writeWatchlist([...doc.items.map((x) => x.id), ...files])) {
+        this.notes.set(n);
+        throw new StorageFull();
+      }
+    }
+    if (from || e?.unsure) this.put(key, { rev: from?.rev ?? e!.rev, doc: theirs } satisfies Entry);
   }
 
   private async mergeLayouts(
@@ -576,7 +642,7 @@ export class Engine {
       if (!isSyncedMarket(m) || e?.held || this.waiting.has(entryKey('drawings', m))) continue;
       const doc = this.localDrawings(m);
       const base = (e?.doc ?? null) as DrawingsDoc | null;
-      if (sameDrawings(doc, base) || (!base && !doc.items.length)) continue;
+      if (sameList(doc, base) || (!base && !doc.items.length)) continue;
       if (!readDrawings(packDrawings(doc))) {
         this.out.odd.push(m);
         continue;
@@ -598,6 +664,13 @@ export class Engine {
       if (!doc || sameLayout(doc, base) || (!base && 'gone' in doc)) continue;
       const body = 'gone' in doc ? null : packLayout(doc);
       list.push({ kind: 'layout', name: id, rev: e?.rev ?? 0, doc, body });
+    }
+    const w = this.entry('watchlist', 'main');
+    if (!w?.held) {
+      const base = (w?.doc ?? null) as WatchDoc | null;
+      const doc = this.localWatchlist(!base);
+      if (!sameList(doc, base) && (base || doc.items.length || Object.keys(doc.removed).length))
+        list.push({ kind: 'watchlist', name: 'main', rev: w?.rev ?? 0, doc, body: packWatch(doc) });
     }
     const { device, setupAt } = this.main;
     if (setupNow || now - setupAt >= SETUP_EVERY || now < setupAt) {

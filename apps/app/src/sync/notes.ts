@@ -9,7 +9,7 @@ import { same } from './json';
 export interface Notes {
   /** Goes up with everything that is sent. If it is behind the sync state, the latest local changes were never saved to disk. */
   mark: number;
-  /** `drawings/<market>` or `layout` → id → time of the last edit. */
+  /** `drawings/<market>`, `layout` or `watchlist` → id → time of the last edit. */
   t: Record<string, Record<string, number>>;
   /** The same for deletions. Contains those of the other devices as well. */
   gone: Record<string, Record<string, number>>;
@@ -21,6 +21,7 @@ export const drawingsRec = (name: string) => `drawings/${name}`;
 
 export class LocalNotes {
   private layouts: readonly LayoutPreset[] | null = null;
+  private watched: readonly string[] | null = null;
   private readonly listeners = new Set<(what: 'content' | 'setup') => void>();
 
   constructor(
@@ -95,6 +96,19 @@ export class LocalNotes {
       list.filter((p) => old.get(p.id) !== p && !same(old.get(p.id), p)).map((p) => p.id),
       before.filter((p) => !now.has(p.id)).map((p) => p.id),
     );
+  }
+  /** The watchlist as it is now. Compares with the last call. */
+  watchlist(list: readonly string[]): void {
+    const before = this.watched;
+    this.watched = list;
+    if (!before || before === list || same(before, list)) return;
+    const added = list.filter((x) => !before.includes(x));
+    const gone = before.filter((x) => !list.includes(x));
+    this.edit('watchlist', added, gone);
+    if (!added.length && !gone.length) this.changed('content'); // only the order
+  }
+  watchlistApplied(list: readonly string[]): void {
+    this.watched = list;
   }
   /** Sync itself changed the layouts: not an edit of this device. */
   presetsApplied(list: readonly LayoutPreset[]): void {

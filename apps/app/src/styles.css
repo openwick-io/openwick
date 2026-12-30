@@ -1821,6 +1821,26 @@ table {
   min-height: 40px;
   border-top: 1px solid var(--line);
 }
+.sync-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sync-name svg {
+  color: var(--muted);
+}
+.sync-rename {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .sync-devices small {
   margin-left: 10px;
   color: var(--muted);
