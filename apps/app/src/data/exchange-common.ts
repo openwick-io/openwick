@@ -48,7 +48,7 @@ export function sourceSymbol(
     symbol: sym,
     base,
     quote,
-    name: title ? `${title} · ${market}` : market,
+    name: title ? title + (perp ? ' · perpetual' : '') : market,
     ...(title ? { title } : {}),
     ...(tick ? { tick } : {}),
   };
