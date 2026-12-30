@@ -17,6 +17,8 @@ pub const MAX_REQUEST_BYTES: usize = 8 * 1024;
 pub const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maximum size of a keychain value.
 pub const MAX_KEYCHAIN_VALUE_BYTES: usize = 16 * 1024;
+/// Android: marks a value that was encrypted with the key from the Android Keystore.
+pub const SEALED_PREFIX: &str = "ks1:";
 /// Keychain keys must start with this prefix.
 pub const KEYCHAIN_KEY_PREFIX: &str = "auth.";
 

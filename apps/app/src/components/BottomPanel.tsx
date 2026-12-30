@@ -192,7 +192,7 @@ export function SignalsLog(p: {
       <p>
         {p.connected
           ? 'No signals yet. New signals from your subscribed strategies appear here live.'
-          : 'Connect the marketplace to log live strategy signals here. Optional — charting works without it.'}
+          : 'Sign in to see signals from your subscribed strategies here.'}
       </p>
     </div>
   );

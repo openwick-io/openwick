@@ -13,7 +13,9 @@ import { DEFAULT_LIBRARY_URL } from '../scripts/library-url';
 import { coerceParams, paramFields } from '../scripts/params';
 import type { ParamValue } from '../scripts/types';
 import { DEFAULT_SITE_URL } from '../market';
+import type { User } from '../market/types';
 import { AlertsCloudCard, BackgroundAlerts } from './BackgroundAlerts';
+import { initials } from './TopBar';
 import { Modal, Switch } from './ui';
 import { version as APP_VERSION } from '../../package.json';
 
@@ -269,7 +271,8 @@ export function SettingsDialog(p: {
   showVolume: boolean;
   embedded: boolean;
   mock: boolean;
-  signedIn: boolean;
+  /** Who is signed in. */
+  user: User | null;
   /** Account sync (nothing while there is none). */
   sync: ReactNode;
   platformUrl: string;
@@ -331,7 +334,7 @@ export function SettingsDialog(p: {
           )}
           {section === 'Account' && (
             <section className={p.focusMarket ? 'highlight' : ''}>
-              <h4>Connect marketplace</h4>
+              <h4>Openwick account</h4>
               {p.mock ? (
                 <p className="muted">
                   Using the built-in mock marketplace (?mockmarket=1). Nothing leaves your machine.
@@ -341,23 +344,28 @@ export function SettingsDialog(p: {
                   Running inside openwick.io: your website session is used automatically. Sign in on
                   the website to see your subscriptions.
                 </p>
-              ) : p.signedIn ? (
+              ) : p.user ? (
                 <>
-                  <p className="muted">
-                    Connected to <b>{p.platformUrl}</b>.
-                  </p>
-                  <button type="button" className="btn danger" onClick={p.onDisconnect}>
-                    Sign out
-                  </button>
+                  <div className="account-row">
+                    <span className="avatar">{initials(p.user.display_name)}</span>
+                    <span className="account-who">
+                      <b>{p.user.display_name}</b>
+                      <small>{p.user.email}</small>
+                    </span>
+                    <button type="button" className="btn danger" onClick={p.onDisconnect}>
+                      Sign out
+                    </button>
+                  </div>
+                  {p.platformUrl !== DEFAULT_SITE_URL && <p className="fine">{p.platformUrl}</p>}
                   {p.sync}
                 </>
               ) : (
                 <>
                   <p className="muted">
-                    Optional. Sign in with Google or GitHub to use the marketplace.
+                    For account sync and the marketplace. Charts work without an account.
                   </p>
                   <button type="button" className="btn primary" onClick={p.onOpenAuth}>
-                    Connect…
+                    Sign in
                   </button>
                 </>
               )}

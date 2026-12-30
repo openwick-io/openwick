@@ -76,10 +76,14 @@ describe('one more permission (account sync)', () => {
     let n = 0;
     let answer: 'yes' | 'no' | 'never' = 'yes';
     const scopes: (string | null)[] = [];
+    const users: (string | null)[] = [];
     const invoke = (async (cmd: string, args?: Record<string, unknown>) => {
       if (cmd === 'auth_loopback_start') return { port: 4000 };
-      if (cmd === 'open_external')
-        scopes.push(new URL(String(args?.url)).searchParams.get('scope'));
+      if (cmd === 'open_external') {
+        const q = new URL(String(args?.url)).searchParams;
+        scopes.push(q.get('scope'));
+        users.push(q.get('user'));
+      }
       if (cmd !== 'auth_loopback_wait') return undefined;
       if (answer === 'never') return new Promise(() => undefined);
       return { code: 'C', state: answer === 'yes' ? args?.state : 'wrong' };
@@ -91,6 +95,7 @@ describe('one more permission (account sync)', () => {
       ...s,
       auth: new PlatformAuth(s.opts),
       scopes,
+      users,
       revoked,
       will: (a: typeof answer) => (answer = a),
     };
@@ -119,6 +124,7 @@ describe('one more permission (account sync)', () => {
     expect(await waiting).toBe(false);
     a.will('no');
     await expect(a.auth.allow('sync')).rejects.toThrow('did not match');
+    expect(a.users).toEqual([null, USER.id, USER.id]); // only then it says who is asking
     expect(a.auth.current()).toMatchObject({ status: 'signed-in', waiting: null, user: USER });
     expect(a.auth.currentToken()).toContain('access1');
     expect(a.revoked()).toEqual([]);
@@ -540,6 +546,28 @@ describe('RedirectAuth (web)', () => {
     expect(e2.replaced).toEqual(['/?keep=1']); // code and state scrubbed from the address bar
     expect(e2.session.getItem('openwick.auth.pending')).toBeNull();
     expect(s.store.map.size).toBe(0); // no refresh token persisted without opt-in
+  });
+
+  it('cancelled while signed in (one more permission): stays signed in', async () => {
+    const e1 = env();
+    const s = setup((path) => (path === '/oauth/token' ? json(tok(2)) : json({}, 404)), {
+      env: e1,
+    });
+    await new RedirectAuth(s.opts).signIn({ kind: 'provider' });
+    const state = new URL(e1.assigned[0]!).searchParams.get('state')!;
+    const back = async () => {
+      const e2 = env(`?error=access_denied&state=${state}`);
+      e2.session.setItem('openwick.auth.pending', e1.session.getItem('openwick.auth.pending')!);
+      const a = new RedirectAuth({ ...s.opts, env: e2 });
+      await a.restore();
+      return a.current();
+    };
+    expect(await back()).toMatchObject({ status: 'error', error: 'access_denied' });
+    await s.store.set(
+      'openwick.auth.refresh',
+      JSON.stringify({ v: 1, siteUrl: BASE, refresh_token: 'owkr_stored' }),
+    );
+    expect(await back()).toMatchObject({ status: 'signed-in', error: null });
   });
 
   it('persists the refresh token only with remember', async () => {

@@ -275,7 +275,7 @@ export function SignalsPanel(p: {
           ) : (
             p.market.status !== 'loading' && (
               <button type="button" className="btn primary small block" onClick={p.onConnect}>
-                Connect marketplace
+                Sign in
               </button>
             )
           )}

@@ -52,7 +52,7 @@ export interface LibraryProps {
   marketEnabled: Record<string, boolean>;
   browseUrl: string;
   loginUrl: string | null;
-  /** Opens the Connect to Openwick dialog. */
+  /** Opens the sign-in dialog. */
   onConnect(): void;
   /** openwick.io, for the public listings shown (signed in only) under Marketplace. */
   siteUrl: string;
@@ -673,14 +673,14 @@ export function LibraryDialog(props: LibraryProps) {
         {props.market.status !== 'ready' && props.market.status !== 'loading' && (
           <>
             {' '}
-            Connect to Openwick to use what you buy later.{' '}
+            Buying needs an account.{' '}
             <button
               type="button"
               className="linklike"
               onClick={props.onConnect}
               data-testid="market-connect"
             >
-              Connect to Openwick
+              Sign in
             </button>
           </>
         )}

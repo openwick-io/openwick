@@ -199,7 +199,7 @@ export function AppDialogs({
           showVolume={ws.showVolume}
           embedded={embedded}
           mock={mock}
-          signedIn={authState.status === 'signed-in'}
+          user={authState.status === 'signed-in' ? authState.user : null}
           sync={<SyncSection sync={sync} siteUrl={siteUrl} onDone={() => setDialog(null)} />}
           platformUrl={platformUrl}
           onPlatformUrl={(u) => {

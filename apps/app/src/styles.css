@@ -1774,6 +1774,24 @@ table {
   display: flex;
   justify-content: flex-end;
 }
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.account-who {
+  flex: 1;
+  min-width: 0;
+}
+.account-who > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-who small {
+  color: var(--muted);
+}
 .sync-section {
   margin-top: 22px;
   padding-top: 18px;

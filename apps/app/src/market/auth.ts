@@ -296,6 +296,8 @@ interface Ctx {
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   invoke: Invoke;
   scope: string;
+  /** The account that asks for one more permission: a browser signed in to the same one needs one click only. */
+  user?: string;
   deviceName: string;
 }
 
@@ -375,6 +377,7 @@ function authorizeUrl(
   });
   // Optional hint; the platform may ignore it and show its own provider choice.
   if (p.provider) q.set('provider', p.provider);
+  if (ctx.user) q.set('user', ctx.user);
   return `${ctx.base}/oauth/authorize?${q}`;
 }
 
@@ -762,6 +765,7 @@ export abstract class BaseAuth implements AuthSession {
     this.#abort = ctrl;
     const normal = this.ctx.scope;
     this.ctx.scope = `${normal} ${scope}`;
+    this.ctx.user = this.#state.user?.id;
     try {
       const grant = await this.acquire(
         { kind: 'provider' },
@@ -780,6 +784,7 @@ export abstract class BaseAuth implements AuthSession {
       throw new MarketError(errMsg(e, 'Sign-in failed.'));
     } finally {
       this.ctx.scope = normal;
+      this.ctx.user = undefined;
       if (this.#abort === ctrl) this.#abort = null;
       this.set({ waiting: null });
     }
@@ -980,8 +985,14 @@ export abstract class BaseAuth implements AuthSession {
     if (this.links) this.watchAppLinks(this.links);
     if (this.#state.status !== 'signed-out') return;
     try {
-      if (this.links && (await this.restoreDeepLink(this.links))) return;
-      if (this.env && (await this.restoreCallback())) return;
+      if (
+        (this.links && (await this.restoreDeepLink(this.links))) ||
+        (this.env && (await this.restoreCallback()))
+      ) {
+        // Cancelled or refused, but somebody was signed in before (it only asked for sync): they stay signed in.
+        if (this.current().status !== 'error' || !(await this.storedRefresh())) return;
+        this.set({ ...SIGNED_OUT });
+      }
       if (await this.restoreRefresh()) return;
       await this.restoreManual();
     } catch (e) {

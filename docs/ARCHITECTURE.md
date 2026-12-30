@@ -161,7 +161,7 @@ mounted underneath so markers survive closing it). No network, no account.
   needs no account: whenever the Marketplace section is open, `useMarketBrowse`
   (`components/MarketListing.tsx`) asks `GET {site}/api/v1/listings` (public, no token) per search / kind / sort,
   24 at a time with the server's `next_cursor`; `market/listings.ts` is the fetch client. When not
-  connected the tagline offers "Connect to Openwick" (for later purchases); subscribed feeds (`props.feed`, signed
+  connected the tagline offers "Sign in" (for later purchases); subscribed feeds (`props.feed`, signed
   in only) are shown first. `ListingView` is the detail (file tabs, read-only, highlighted by the shared
   package). Paid or closed listings (`from_price_cents > 0` or `source_mode: 'closed'`) get no code view, only a
   link to openwick.io. Install keeps an offline copy as an `InstalledScript` with id `market:<slug>` (`ScriptStore.installRemote`);

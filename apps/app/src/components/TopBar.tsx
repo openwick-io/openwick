@@ -191,7 +191,7 @@ function ChartTypeMenu({
   );
 }
 
-function initials(name: string): string {
+export function initials(name: string): string {
   return (
     name
       .split(/\s+/)
@@ -281,11 +281,11 @@ export function Account({
       type="button"
       className="btn small"
       onClick={onConnect}
-      data-tip="Connect the Openwick marketplace (optional)"
+      data-tip="Sign in to Openwick (optional)"
       data-testid="auth-connect"
     >
       <Icon name="user" size={16} />
-      Connect
+      Sign in
     </button>
   );
 }
