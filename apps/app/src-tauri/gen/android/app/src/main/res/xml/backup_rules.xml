@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Charts and settings are part of the backup, sign-in tokens (src/auth.rs) are not. -->
+<full-backup-content>
+    <exclude domain="root" path="auth.json" />
+    <exclude domain="root" path="auth.json.new" />
+</full-backup-content>

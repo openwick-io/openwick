@@ -7,6 +7,7 @@ import {
   type Timeframe,
 } from './types';
 import { TIMEFRAME_MS, isTimeframe } from './types';
+import { readJson, writeJson } from '../lib/storage';
 import { resample } from './csv-parse';
 
 /**
@@ -151,27 +152,17 @@ function sanitizeIndex(raw: unknown): CsvMeta[] {
   return out;
 }
 
+const hasStorage = () => typeof localStorage !== 'undefined';
+
 export function listCsvMeta(): CsvMeta[] {
   if (memIndex) return memIndex;
-  let raw: unknown = null;
-  try {
-    if (typeof localStorage !== 'undefined')
-      raw = JSON.parse(localStorage.getItem(CSV_INDEX_KEY) ?? 'null');
-  } catch {
-    /* corrupt index: start empty */
-  }
-  memIndex = sanitizeIndex(raw);
+  memIndex = sanitizeIndex(hasStorage() ? readJson<unknown>(CSV_INDEX_KEY) : null);
   return memIndex;
 }
 
 function writeIndex(list: CsvMeta[]): void {
   memIndex = list;
-  try {
-    if (typeof localStorage !== 'undefined')
-      localStorage.setItem(CSV_INDEX_KEY, JSON.stringify(list));
-  } catch {
-    /* quota: the in-memory index still works for this session */
-  }
+  if (hasStorage()) writeJson(CSV_INDEX_KEY, list);
   emit();
 }
 

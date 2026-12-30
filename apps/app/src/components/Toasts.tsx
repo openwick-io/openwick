@@ -8,6 +8,8 @@ export interface Toast {
   tone?: 'up' | 'down' | 'neutral' | 'error';
   onClick?: () => void;
   testId?: string;
+  /** Stays until it is dismissed. */
+  sticky?: boolean;
 }
 
 export function useToasts() {
@@ -16,7 +18,10 @@ export function useToasts() {
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
   const push = useCallback((t: Omit<Toast, 'id'>) => {
     const id = next.current++;
-    setToasts((list) => [...list.slice(-3), { ...t, id }]);
+    setToasts((list) => {
+      const passing = list.filter((x) => !x.sticky).slice(-3);
+      return [...list.filter((x) => x.sticky || passing.includes(x)), { ...t, id }];
+    });
     return id;
   }, []);
   return { toasts, push, dismiss };
@@ -24,9 +29,10 @@ export function useToasts() {
 
 function ToastItem({ t, onDismiss }: { t: Toast; onDismiss(id: number): void }) {
   useEffect(() => {
+    if (t.sticky) return;
     const timer = setTimeout(() => onDismiss(t.id), 6000);
     return () => clearTimeout(timer);
-  }, [t.id, onDismiss]);
+  }, [t.id, t.sticky, onDismiss]);
   return (
     <div
       className={`toast ${t.tone ?? 'neutral'}`}
