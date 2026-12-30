@@ -9,7 +9,7 @@ default-members = ["crates/core", "crates/mcp", "crates/trade", "crates/exchange
 
 [workspace.package]
 version = "0.7.1"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 edition = "2021"
 rust-version = "1.77"
 repository = "https://github.com/openwick-io/openwick"
