@@ -17,6 +17,8 @@ import { AlertsCloudCard, BackgroundAlerts } from './BackgroundAlerts';
 import { Modal, Switch } from './ui';
 import { version as APP_VERSION } from '../../package.json';
 
+const SOURCE_URL = 'https://github.com/openwick-io/openwick';
+
 export function StudySettingsDialog({
   study,
   onSave,
@@ -401,9 +403,12 @@ export function SettingsDialog(p: {
           {section === 'About' && (
             <section>
               <p className="muted">
-                Openwick is free and open source (Apache-2.0). Market data: Binance public API.
-                Times in UTC.
+                Openwick is free and open source (AGPL-3.0).{' '}
+                <a href={SOURCE_URL} target="_blank" rel="noreferrer">
+                  Source code
+                </a>
               </p>
+              <p className="muted">Market data: Binance public API. Times in UTC.</p>
               <p className="muted" data-testid="app-version">
                 Version {APP_VERSION}
               </p>

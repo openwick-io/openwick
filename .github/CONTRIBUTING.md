@@ -45,4 +45,12 @@ See [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) for how the pieces fit toget
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the [Apache License 2.0](../LICENSE).
+Openwick is licensed under the [GNU AGPL, version 3 only](../LICENSE). By opening a pull request you agree that:
+
+- you wrote the contribution yourself, or have the right to submit it,
+- it is licensed under the same license,
+- Elias Gottsbacher, the owner of Openwick, may also use it and license it to others under different terms, including
+  commercial ones. This right is worldwide, free of charge, permanent and covers copyright and your patents that the
+  contribution uses.
+
+You keep the copyright to your work.

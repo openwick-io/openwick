@@ -7,7 +7,7 @@ name = "Light"
 base = "light"
 version = "1.0.0"
 author = "openwick"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 description = "Warm paper surfaces with ink text."
 
 [ui]

@@ -1,7 +1,7 @@
 {
   "name": "@openwick/studio",
   "version": "0.0.0",
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-only",
   "private": true,
   "description": "The Openwick Studio: code editor, file tree, tabs and results panels shared by the Openwick app and openwick.io (source only, no build step)",
   "type": "module",

@@ -1,7 +1,7 @@
 {
   "name": "@openwick/app",
   "version": "0.7.1",
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "scripts": {

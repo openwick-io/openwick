@@ -7,7 +7,7 @@ Charts, scripts, backtests and a marketplace, in your browser, on your desktop a
 
 [![CI](https://github.com/openwick-io/openwick/actions/workflows/ci.yml/badge.svg)](https://github.com/openwick-io/openwick/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/openwick-io/openwick?display_name=tag&sort=semver)](https://github.com/openwick-io/openwick/releases/latest)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
 [**Open the web app**](https://openwick.io/app) · [Download](https://openwick.io/download) · [AI agents](docs/MCP.md) · [Marketplace](https://openwick.io/marketplace) · [Docs](docs/)
 
@@ -151,4 +151,17 @@ Please report vulnerabilities privately, see [SECURITY](.github/SECURITY.md).
 
 ## License
 
-[Apache License 2.0](LICENSE). Contributions are licensed under Apache-2.0 as well.
+Copyright (C) 2026 Elias Gottsbacher. Openwick is licensed under the
+[GNU Affero General Public License, version 3](LICENSE) only: use, change and share it, also commercially. Whoever
+gets a changed version from you, or uses it over a network, must be able to get its source code under the same license.
+
+- **Your scripts are yours.** Indicators, strategies and themes you write do not fall under this license because you
+  use them with Openwick. Choose any license for them.
+- **Parts with their own license** keep it: the scripts of the
+  [library](https://github.com/openwick-io/openwick-library) are Apache-2.0, themes that port an existing palette are
+  under the license of the palette (MIT), the fonts are under the SIL Open Font License.
+- **Older versions**, up to and including 0.7.1, and everything published before this change stay under Apache-2.0.
+- **The name and the logo** are not part of the license. You may say that your version is based on Openwick, but give it
+  a name and a logo of its own.
+
+What applies to contributions is described in [CONTRIBUTING](.github/CONTRIBUTING.md#license).

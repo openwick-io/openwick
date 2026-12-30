@@ -8,7 +8,7 @@ name = "Dark"
 base = "dark"
 version = "1.0.0"
 author = "openwick"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 description = "Ink surfaces, hairline lines and the Flame accent."
 
 [ui]

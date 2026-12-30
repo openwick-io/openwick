@@ -259,7 +259,7 @@ function Detail(p: {
           <dt>Author</dt>
           <dd>Openwick</dd>
           <dt>License</dt>
-          <dd>Apache-2.0</dd>
+          <dd>AGPL-3.0</dd>
           <dt>Type</dt>
           <dd>Built-in · {def.pane === 'price' ? 'drawn on the price chart' : 'own pane'}</dd>
         </dl>
