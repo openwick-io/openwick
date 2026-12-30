@@ -16,6 +16,7 @@ import {
   displaySymbol,
   importedSymbols,
   isSourceId,
+  listSettles,
   listSourceSymbols,
   parseSymbolId,
   sourceLabel,
@@ -25,6 +26,7 @@ import {
   type SourceId,
   type SourceSymbol,
 } from '../data';
+import { searchMarkets } from '../data/search';
 import { createPortal } from 'react-dom';
 import { CsvImportDialog } from './CsvImportDialog';
 import { Icon } from './icons';
@@ -49,15 +51,11 @@ export function SourceTag({ id, perp }: { id: string; perp?: boolean }) {
   );
 }
 
-const QUOTE_RANK = ['USDT', 'USD', 'USDC', 'EUR'];
-
-/** Best first: `BTC` lists every BTC/USDT before BTCDOM, whatever the exchange. */
-function rank(it: SourceSymbol, query: string): number {
-  const exact = it.base.toUpperCase() === query || it.symbol.toUpperCase() === query;
-  const starts = it.symbol.toUpperCase().startsWith(query);
-  const quote = QUOTE_RANK.indexOf(it.quote);
-  return (exact ? 0 : starts ? 100 : 200) + (quote < 0 ? QUOTE_RANK.length : quote);
-}
+const SEARCH = 'openwick:search';
+/** Opens the symbol search with this text. */
+export const openSymbolSearch = (text: string): void => {
+  window.dispatchEvent(new CustomEvent(SEARCH, { detail: text }));
+};
 
 /**
  * Symbol search with a source filter: chips for All / each exchange / Imported, per-source symbol
@@ -91,6 +89,18 @@ export function SymbolSearch({
   const ref = useRef<HTMLDivElement>(null);
   const pop = useRef<HTMLDivElement>(null);
   useDismiss(ref, () => setOpen(false), open, pop);
+
+  useEffect(() => {
+    if (add) return;
+    const show = (e: Event) => {
+      setQ(String((e as CustomEvent).detail));
+      setFilter('all');
+      setHi(0);
+      setOpen(true);
+    };
+    window.addEventListener(SEARCH, show);
+    return () => window.removeEventListener(SEARCH, show);
+  }, [add]);
 
   useEffect(() => subscribeCsv(() => setCsvTick((t) => t + 1)), []);
 
@@ -134,51 +144,43 @@ export function SymbolSearch({
       : s === 'binance' && lists[s]?.status !== 'ready'
         ? { status: 'ready', list: curatedBinanceSymbols() }
         : lists[s];
+  const settled = (s: SourceId) => lists[s]?.status === 'ready' || lists[s]?.status === 'error';
+  const loading = (s: SourceId) => lists[s]?.status === 'loading';
   const shown: SourceId[] =
     active === 'all'
       ? ['binance', 'csv', ...availableSources().filter((s) => s !== 'binance' && s !== 'csv')]
       : [active];
 
   const items = (() => {
-    const query = text.toUpperCase();
-    const out: (SourceSymbol & { custom?: boolean })[] = [];
-    for (const s of shown) {
+    const all = shown.flatMap((s) => {
       const st = stateOf(s);
-      if (st?.status !== 'ready') continue;
-      for (const it of st.list) {
-        if (
-          !query ||
-          it.symbol.toUpperCase().includes(query) ||
-          it.name.toUpperCase().includes(query) ||
-          it.base.toUpperCase().startsWith(query)
-        ) {
-          out.push(it);
-        }
-      }
-    }
-    if (query) {
-      const by = new Map(out.map((it) => [it, rank(it, query)]));
-      out.sort((a, b) => by.get(a)! - by.get(b)!);
-    }
+      return st?.status === 'ready' ? st.list : [];
+    });
+    const out: (SourceSymbol & { custom?: boolean })[] = searchMarkets(all, text);
     const total = out.length;
-    // Free-typed symbol (`PEPEUSDT`, `bybit:ETHUSDT`) when it is not in a list, e.g. any Binance pair.
-    if (text && active !== 'csv') {
-      const id = completeSymbolInput(
-        forced ? `${forced}:${text}` : text,
-        active === 'all' ? 'binance' : active,
-      );
-      if (id && !out.some((o) => o.id === id)) {
-        const p = parseSymbolId(id);
-        out.unshift({
+    // `btc.p` or `sol-usd`: a name that is complete only with what the app adds to it.
+    const id =
+      text && active !== 'csv'
+        ? completeSymbolInput(
+            forced ? `${forced}:${text}` : text,
+            active === 'all' ? 'binance' : active,
+          )
+        : null;
+    if (id && !out.some((o) => o.id === id)) {
+      const p = parseSymbolId(id);
+      const real = all.find((o) => o.id === id);
+      if (real) out.unshift(real);
+      // Without the list of the exchange nobody knows, so it can be tried.
+      else if (settled(p.source) && !listSettles(id))
+        out.push({
           id,
           source: p.source,
           symbol: p.symbol,
           base: symbolParts(id).base,
           quote: '',
-          name: `Open this ${SOURCES[p.source].short} symbol`,
+          name: `Try this ${SOURCES[p.source].short} symbol`,
           custom: true,
         });
-      }
     }
     return { rows: out.slice(0, MAX_ROWS), total };
   })();
@@ -219,7 +221,8 @@ export function SymbolSearch({
   const state = active === 'all' ? undefined : stateOf(active);
   const chips: Filter[] = ['all', ...availableSources().filter((s) => !add || s !== 'csv')];
   const waiting =
-    active === 'all' && typed && availableSources().some((s) => lists[s]?.status === 'loading');
+    typed &&
+    (active === 'all' ? availableSources().some(loading) : active === 'binance' && loading(active));
   const toggle = () => {
     const b = ref.current?.getBoundingClientRect();
     // The sidebar cuts off what hangs over its edge, so this one is placed on the window.
@@ -392,14 +395,21 @@ export function SymbolSearch({
             Showing {MAX_ROWS} of {items.total}. Type to narrow down.
           </p>
         )}
-        {rows.length === 0 && state?.status !== 'loading' && state?.status !== 'error' && (
-          <p className="empty">
-            {active === 'csv'
-              ? 'No imported datasets yet. Use "Import CSV / JSON".'
-              : 'No matching symbol'}
+        {rows.length === 0 &&
+          !waiting &&
+          state?.status !== 'loading' &&
+          state?.status !== 'error' && (
+            <p className="empty">
+              {active === 'csv'
+                ? 'No imported datasets yet. Use "Import CSV / JSON".'
+                : 'No matching symbol'}
+            </p>
+          )}
+        {waiting && (
+          <p className="empty source-hint">
+            {rows.length ? 'Searching more exchanges…' : 'Searching…'}
           </p>
         )}
-        {waiting && <p className="empty source-hint">Searching more exchanges…</p>}
       </div>
     </div>
   );

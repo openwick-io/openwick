@@ -17,7 +17,7 @@ export {
   priceStep,
   availableSources,
 } from './registry';
-export { importedSymbols, curatedBinanceSymbols } from './registry';
+export { importedSymbols, curatedBinanceSymbols, listSettles, marketMissing } from './registry';
 export { BYBIT_INTERVALS } from './bybit';
 export { COINBASE_GRANULARITY } from './coinbase';
 export { KRAKEN_INTERVALS } from './kraken';

@@ -1,5 +1,6 @@
 import type { Candle } from '@openwick/chart';
 import { fetchJson, sortDedupe } from './http';
+import { marketName } from './market-names';
 import {
   finiteCandle,
   isObj,
@@ -116,6 +117,10 @@ export function parseKrakenPerps(raw: unknown): SourceSymbol[] {
         String(i.quote),
         true,
         stepText(i.tickSize),
+        // Tokens of stocks are called TSLAx.
+        ['xStocks', 'Indices', 'Forex'].includes(String(i.category))
+          ? marketName(String(i.base).replace(/x$/, ''))
+          : undefined,
       ),
     );
 }

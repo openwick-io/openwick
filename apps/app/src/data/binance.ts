@@ -7,6 +7,7 @@ import {
   type SourceSymbol,
 } from './exchange-common';
 import { fetchJson } from './http';
+import { marketName } from './market-names';
 import { DataError, type DataProvider, type KlinesRequest, type KlinesResult } from './types';
 
 const BASE = 'https://api.binance.com/api/v3/klines';
@@ -36,12 +37,32 @@ export function parseBinanceKlines(raw: unknown): Candle[] {
   return out;
 }
 
-/** `/fapi/v1/exchangeInfo`: the perpetual futures. */
-export function parseBinancePerps(raw: unknown): SourceSymbol[] {
+function trading(raw: unknown): Record<string, unknown>[] {
   if (!isObj(raw) || !Array.isArray(raw.symbols))
     throw new DataError('Unexpected response from Binance');
-  return raw.symbols
-    .filter((s) => isObj(s) && s.contractType === 'PERPETUAL' && s.status === 'TRADING')
+  return raw.symbols.filter(isObj).filter((s) => s.status === 'TRADING');
+}
+
+/** `/api/v3/exchangeInfo`: the spot markets. */
+export const parseBinanceSpot = (raw: unknown): SourceSymbol[] =>
+  trading(raw).map((s) =>
+    sourceSymbol(
+      'binance',
+      String(s.symbol),
+      String(s.baseAsset),
+      String(s.quoteAsset),
+      false,
+      priceFilter(s),
+    ),
+  );
+
+/** Stocks, funds, metals and currencies are a kind of their own at Binance. */
+const TRADFI = 'TRADIFI_PERPETUAL';
+
+/** `/fapi/v1/exchangeInfo`: the perpetual futures. */
+export function parseBinancePerps(raw: unknown): SourceSymbol[] {
+  return trading(raw)
+    .filter((s) => s.contractType === 'PERPETUAL' || s.contractType === TRADFI)
     .map((s) =>
       sourceSymbol(
         'binance',
@@ -50,6 +71,7 @@ export function parseBinancePerps(raw: unknown): SourceSymbol[] {
         String(s.quoteAsset),
         true,
         priceFilter(s),
+        s.contractType === TRADFI ? marketName(String(s.baseAsset)) : undefined,
       ),
     );
 }
@@ -61,7 +83,7 @@ function priceFilter(symbol: unknown): string | undefined {
   return stepText(f?.tickSize);
 }
 
-/** The price step of one spot market. The app has no full list of them. */
+/** The price step of one spot market, without the whole list. */
 export async function fetchBinanceTick(
   symbol: string,
   o: ExchangeOptions & { signal?: AbortSignal } = {},
@@ -69,6 +91,13 @@ export async function fetchBinanceTick(
   const url = `${INFO}?symbol=${encodeURIComponent(symbol)}`;
   const raw = await fetchJson(url, { label: 'Binance', retries: 1, ...o });
   return isObj(raw) && Array.isArray(raw.symbols) ? priceFilter(raw.symbols[0]) : undefined;
+}
+
+export async function fetchBinanceSpot(
+  o: ExchangeOptions & { signal?: AbortSignal } = {},
+): Promise<SourceSymbol[]> {
+  const url = `${INFO}?permissions=SPOT&showPermissionSets=false&symbolStatus=TRADING`;
+  return parseBinanceSpot(await fetchJson(url, { label: 'Binance', retries: 1, ...o }));
 }
 
 export async function fetchBinancePerps(

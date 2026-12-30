@@ -1,5 +1,6 @@
 import type { Candle } from '@openwick/chart';
 import { fetchJson, sortDedupe } from './http';
+import { marketName } from './market-names';
 import {
   chunk,
   finiteCandle,
@@ -72,6 +73,9 @@ export function parseBybitKlines(raw: unknown): Candle[] {
   return sortDedupe(out);
 }
 
+/** What Bybit calls the markets that are not crypto. */
+const REAL = new Set(['stock', 'ETF', 'index', 'commodity', 'forex']);
+
 /** `/v5/market/instruments-info`. */
 export function parseBybitSymbols(raw: unknown, perp = false): SourceSymbol[] {
   const res = checkEnvelope(raw);
@@ -83,7 +87,12 @@ export function parseBybitSymbols(raw: unknown, perp = false): SourceSymbol[] {
     const base = String(it.baseCoin ?? '');
     const quote = String(it.quoteCoin ?? '');
     const tick = stepText(isObj(it.priceFilter) ? it.priceFilter.tickSize : undefined);
-    out.push(sourceSymbol('bybit', it.symbol, base, quote, perp, tick));
+    const title = REAL.has(String(it.symbolType))
+      ? marketName(base)
+      : it.symbolType === 'xstocks' // tokens of stocks: NVDAX
+        ? marketName(base.replace(/X$/, ''))
+        : undefined;
+    out.push(sourceSymbol('bybit', it.symbol, base, quote, perp, tick, title));
   }
   return out;
 }

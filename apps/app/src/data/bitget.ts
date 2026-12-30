@@ -11,6 +11,7 @@ import {
   type SourceSymbol,
 } from './exchange-common';
 import { fetchJson, sortDedupe } from './http';
+import { marketName } from './market-names';
 import { pollBars } from './poll';
 import { ReconnectingSocket } from './socket';
 import type { KlineHandlers, StreamStatus, StreamingProvider, Ticker } from './stream';
@@ -91,6 +92,10 @@ export function parseBitgetSymbols(raw: unknown, perp: boolean): SourceSymbol[] 
         String(s.quoteCoin),
         perp,
         stepText(s.priceMultiplier) ?? stepOf(s.pricePrecision),
+        // Tokens of stocks are called rTSLA.
+        s.instrumentType && s.instrumentType !== 'crypto'
+          ? marketName(String(s.baseCoin).replace(/^r(?=[A-Z])/, ''), s.fullName)
+          : undefined,
       ),
     );
 }
