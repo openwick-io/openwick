@@ -1,9 +1,9 @@
 import type { Drawing } from '@openwick/chart';
 import { DEFAULT_WATCHLIST, migrateSymbolList } from '../data';
 import { canSync, isUnusedPaper, parsePaper, type Kept, type PaperAccount } from './records';
-import type { LayoutPreset } from '../state/workspace';
 import { compress, decompress } from './codec';
 import {
+  Busy,
   isDefaultWatchlist,
   isSyncedMarket,
   MAX_WATCHED,
@@ -12,6 +12,7 @@ import {
   type KeptEntry,
   type Store,
 } from './engine';
+import { ITEM_KINDS, ITEMS, type ItemKind, type Items } from './items';
 import { nameFrom, same } from './json';
 import { NO_NOTES, type LocalNotes } from './notes';
 
@@ -25,6 +26,8 @@ export interface Backup {
   owner: string;
   drawings: number;
   layouts: number;
+  scripts: number;
+  projects: number;
   /** Markets in the watchlist, if the user has one of their own. */
   markets: number;
   /** With a paper trading account that was used. */
@@ -32,7 +35,7 @@ export interface Backup {
 }
 interface Content {
   drawings: Record<string, Drawing[]>;
-  layouts: LayoutPreset[];
+  items: { [K in ItemKind]: Items[K][] };
   watchlist: string[];
   paper?: PaperAccount | null;
 }
@@ -62,19 +65,24 @@ export async function backUp(
       .map((m): [string, Drawing[]] => [m, host.readDrawings(m)])
       .filter(([, items]) => items.length),
   );
-  const layouts = [...host.readLayouts()];
+  const items: Content['items'] = {
+    layout: [...host.readItems('layout')],
+    script: host.readItems('script'),
+    installed: host.readItems('installed'),
+    project: host.readItems('project'),
+  };
   if (why === 'account') {
     // The charts that are open are replaced as well: they come back as a layout.
     const open = host.setup();
-    layouts.push({ ...open, id: `lp-${nameFrom(open)}`, name: 'Open charts' });
+    items.layout.push({ ...open, id: `lp-${nameFrom(open)}`, name: 'Open charts' });
   }
   const all = host.readWatchlist();
   const watchlist = isDefaultWatchlist(all) ? [] : all;
   const used = parsePaper(host.readPaper());
   const paper = used && !isUnusedPaper(used) ? used : null;
-  const content: Content = { drawings, layouts, watchlist, paper };
+  const content: Content = { drawings, items, watchlist, paper };
   const count = Object.values(drawings).reduce((n, l) => n + l.length, 0);
-  if (!count && !layouts.length && !watchlist.length && !paper) return;
+  if (!count && !ITEM_KINDS.some((k) => items[k].length) && !watchlist.length && !paper) return;
   const data = await compress(content);
   const old = await backups(store);
   if (old[0] && same([...old[0].data], [...data])) return; // nothing changed since
@@ -84,7 +92,9 @@ export async function backUp(
     why,
     owner,
     drawings: count,
-    layouts: layouts.length,
+    layouts: items.layout.length,
+    scripts: items.script.length + items.installed.length,
+    projects: items.project.length,
     markets: watchlist.length,
     paper: !!paper,
     data,
@@ -103,15 +113,11 @@ export async function restoreBackup(
   host: Host,
   notes: LocalNotes,
   id: string,
-  maxLayouts: number,
   owner = '',
 ): Promise<void> {
   const saved = (await backups(store)).find((b) => b.id === id);
   if (!saved) throw new Error('This backup is not there any more.');
-  const { drawings, layouts, watchlist, paper } = (await decompress(
-    saved.data,
-    MAX_SIZE,
-  )) as Content;
+  const { drawings, items, watchlist, paper } = (await decompress(saved.data, MAX_SIZE)) as Content;
   await backUp(store, host, 'restore', owner);
   const add = <T extends { id: string }>(now: T[], old: T[]): T[] => {
     const back = new Map(old.map((x) => [x.id, x]));
@@ -134,11 +140,21 @@ export async function restoreBackup(
     notes.watchlist(more);
     if (!host.writeWatchlist(more)) throw new StorageFull();
   }
-  const now = host.readLayouts();
-  const next = add(now, layouts).slice(0, Math.max(maxLayouts, now.length));
-  if (same(now, next)) return;
-  notes.presets(next);
-  if (!host.writeLayouts(next)) throw new StorageFull();
+  const bring = <K extends ItemKind>(kind: K) => {
+    const now = host.readItems(kind);
+    const next = add<Items[K]>(now, items[kind]).slice(0, Math.max(ITEMS[kind].max, now.length));
+    if (same(now, next)) return;
+    if (kind === 'layout') notes.presets(next as Items['layout'][]);
+    else notes.workspace(kind, now, next);
+    write(host, kind, next);
+  };
+  ITEM_KINDS.forEach(bring);
+}
+
+function write<K extends ItemKind>(host: Host, kind: K, list: Items[K][]): void {
+  const done = host.writeItems(kind, list, new Map());
+  if (done === 'busy') throw new Busy();
+  if (done === 'full') throw new StorageFull();
 }
 
 /** Two accounts cannot be added up: if one is in use here, the old one goes to the older versions, where it can be chosen. */
@@ -164,13 +180,18 @@ export async function keepPaper(store: Store, account: PaperAccount): Promise<vo
   await store.save(new Map([[`k/${nameFrom(kept)}`, entry]]));
 }
 
-/** Makes room for the data of another account. Nothing of this counts as deleted by the user. */
-export async function clearDevice(host: Host, notes: LocalNotes): Promise<void> {
+/** Makes room for the data of another account. Nothing of this counts as deleted by the user. `workspace`: scripts and projects too. */
+export async function clearDevice(
+  host: Host,
+  notes: LocalNotes,
+  workspace: boolean,
+): Promise<void> {
   if (!notes.set({ ...NO_NOTES, mark: notes.get()?.mark ?? 0 })) throw new StorageFull();
   for (const m of host.markets())
     if (isSyncedMarket(m) && host.readDrawings(m).length && !host.writeDrawings(m, []))
       throw new StorageFull();
-  if (host.readLayouts().length && !host.writeLayouts([])) throw new StorageFull();
+  for (const kind of ITEM_KINDS)
+    if ((workspace || kind === 'layout') && host.readItems(kind).length) write(host, kind, []);
   for (let raw = host.readPaper(); raw !== null; raw = host.readPaper())
     if ((await host.swapPaper(raw, null)) === 'full') throw new StorageFull();
   const files = host.readWatchlist().filter((x) => !canSync(x));

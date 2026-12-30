@@ -63,7 +63,7 @@ import { useAuth } from './state/useAuth';
 import { useSync } from './state/useSync';
 import { mostImportant } from './cloud/status';
 import { syncStatus } from './sync/status';
-import { notes } from './sync/sync';
+import { notes } from './sync/notes';
 import { readJson, writeJson } from './lib/storage';
 import { applyTheme, getTheme, useThemeRevision } from './theme';
 import { useScriptDraft } from './scripts/useScriptDraft';

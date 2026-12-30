@@ -20,25 +20,21 @@ import {
   type Server,
   type Store,
 } from './engine';
+import { cleanPreset, ITEMS, packItem, readItem, type ItemKind, type Items } from './items';
 import { same } from './json';
 import { backups, backUp, clearDevice, restoreBackup } from './backup';
 import { withOthers } from './merge';
-import {
-  cleanPreset,
-  packDrawings,
-  packKept,
-  packLayout,
-  packWatch,
-  readDrawings,
-  readKept,
-  readLayout,
-  readWatch,
-} from './records';
+import { packDrawings, packKept, packWatch, readDrawings, readKept, readWatch } from './records';
 import { LocalNotes, NO_NOTES, type Notes } from './notes';
 
 class Crash extends Error {}
+const PLUS = ['drawings', 'layout', 'setup', 'kept', 'watchlist', 'paper'];
+const PRO = [...PLUS, 'script', 'installed', 'project'];
 const DEFAULTS = migrateSymbolList(DEFAULT_WATCHLIST);
-const ALL: Decision = { losses: { drawings: Infinity, layouts: Infinity }, keep: false };
+const ALL: Decision = {
+  losses: { drawings: Infinity, layouts: Infinity, scripts: Infinity, projects: Infinity },
+  keep: false,
+};
 
 /** Repeatable random numbers. */
 function dice(seed: number) {
@@ -124,7 +120,7 @@ class Device implements Host, Store, Server {
       device: id,
       deviceName: id,
       generation: cloud.generation,
-      kinds: ['drawings', 'layout', 'setup', 'kept', 'watchlist', 'paper'],
+      kinds: PRO,
       since: 0,
       handled: '',
       mark: 0,
@@ -139,11 +135,11 @@ class Device implements Host, Store, Server {
     this.notes = new LocalNotes(
       () => JSON.parse(this.disk.get('notes') ?? 'null') as Notes | null,
       (n) => !this.diskFull && !!this.disk.set('notes', JSON.stringify(n)),
-      () => this.clock(),
+      () => this.clock() + this.time,
     );
     this.notes.presets(this.readLayouts());
     this.notes.watchlist(this.readWatchlist());
-    this.engine = new Engine(this, this, this, this.notes, () => this.clock());
+    this.engine = new Engine(this, this, this, this.notes, () => this.clock() + this.time);
     return this.notes;
   }
   /** Says yes to every deletion, unless a test asks for something else. */
@@ -163,6 +159,34 @@ class Device implements Host, Store, Server {
     this.disk.set('layouts', JSON.stringify(l));
     return true;
   };
+  /** Added to the clock. */
+  time = 0;
+  /** Scripts and projects do not fit on the disk, or the user is typing in one. */
+  refuse: 'full' | 'busy' | null = null;
+  readItems = <K extends ItemKind>(kind: K) =>
+    (kind === 'layout'
+      ? this.readLayouts()
+      : JSON.parse(this.disk.get(kind) ?? '[]')) as Items[K][];
+  writeItems = <K extends ItemKind>(kind: K, l: Items[K][]) => {
+    if (kind === 'layout')
+      return this.writeLayouts(l as LayoutPreset[]) ? ('done' as const) : ('full' as const);
+    if (this.refuse || this.diskFull) return this.refuse ?? 'full';
+    this.disk.set(kind, JSON.stringify(l));
+    return 'done' as const;
+  };
+  /** The user writes in a script or project. */
+  write<K extends 'script' | 'installed' | 'project'>(
+    kind: K,
+    change: (l: Items[K][]) => Items[K][],
+  ) {
+    const before = this.readItems(kind);
+    const after = change(before);
+    this.notes.workspace(kind, before, after);
+    this.disk.set(kind, JSON.stringify(after));
+  }
+  plan(kinds: string[]) {
+    this.db.set('main', { ...this.main(), kinds });
+  }
   readWatchlist = () =>
     (JSON.parse(this.disk.get('watch') ?? 'null') as string[] | null) ?? [...DEFAULTS];
   writeWatchlist = (l: string[]) => {
@@ -281,6 +305,42 @@ const layout = (id: string, name: string, length = 21): LayoutPreset => {
   }));
   return savePreset({ ...w, cells: c }, name, id).presets[0] as LayoutPreset;
 };
+const script = (id: string, source: string, name = id): Items['script'] => ({
+  id,
+  name,
+  kind: 'indicator',
+  source,
+  updatedAt: Math.random(), // when it was saved does not matter
+});
+const project = (id: string, files: Record<string, string>, name = id): Items['project'] => ({
+  id,
+  name,
+  files,
+  updatedAt: Math.random(),
+});
+const installed = (id: string, version: string): Items['installed'] => ({
+  id,
+  name: id,
+  kind: 'indicator',
+  category: 'trend',
+  version,
+  author: 'a',
+  license: 'l',
+  description: 'd',
+  sha256: '',
+  source: `v = "${version}"`,
+  params: [{ name: 'n', default: 5, type: 'int' }],
+  installedAt: Math.random(),
+});
+/** Replaces it, or adds it. */
+const put =
+  <T extends { id: string }>(x: T) =>
+  (l: T[]) =>
+    l.some((y) => y.id === x.id) ? l.map((y) => (y.id === x.id ? x : y)) : [...l, x];
+const drop =
+  (id: string) =>
+  <T extends { id: string }>(l: T[]) =>
+    l.filter((x) => x.id !== id);
 function devices(...names: string[]) {
   const time = { now: 1_000_000 };
   const cloud = new Cloud();
@@ -453,10 +513,10 @@ describe('records', () => {
       ...p,
       cells: p.cells.map((c, i) => ({ ...c, scripts: i < 2 ? [script(`s${i}`)] : [] })),
     })!;
-    const wire = JSON.stringify(packLayout({ layout: two, t: 3 }));
+    const wire = JSON.stringify(packItem('layout', { item: two, t: 3 }));
     expect(wire.split('plot(').length - 1).toBe(20);
-    expect(readLayout(JSON.parse(wire), 'x')).toEqual({ layout: two, t: 3 });
-    expect(readLayout(JSON.parse(wire), 'y')).toBeNull();
+    expect(readItem('layout', JSON.parse(wire), 'x')).toEqual({ item: two, t: 3 });
+    expect(readItem('layout', JSON.parse(wire), 'y')).toBeNull();
     for (const kept of [
       { kind: 'layout' as const, layout: two },
       { kind: 'drawings' as const, market: 'BTCUSDT', items: [line('1')] },
@@ -823,11 +883,11 @@ describe('the watchlist', () => {
     a.watch(() => mine);
     await a.sync();
     await backUp(a, a, 'account', 'one@example.com');
-    await clearDevice(a, a.notes);
+    await clearDevice(a, a.notes, true);
     expect(a.readWatchlist()).toEqual(DEFAULTS);
     const [b] = await backups(a);
     expect(b).toMatchObject({ markets: 2, drawings: 0 });
-    await restoreBackup(a, a, a.notes, b!.id, 50);
+    await restoreBackup(a, a, a.notes, b!.id);
     expect(a.readWatchlist()).toEqual(mine);
   });
 
@@ -862,7 +922,7 @@ describe('another device deleted a lot', () => {
     await a.sync();
     return { ...x, a, b };
   }
-  const ask = { drawings: 31, layouts: 1 };
+  const ask = { drawings: 31, layouts: 1, scripts: 0, projects: 0 };
   const no = { decision: undefined };
 
   it('asks first, and until then nothing is deleted or sent', async () => {
@@ -870,7 +930,7 @@ describe('another device deleted a lot', () => {
     a.draw('ETHUSDT', add('e3'));
     await a.sync();
     const out = await b.sync(no);
-    expect(out).toMatchObject({ ask, held: 0, odd: [], many: false });
+    expect(out).toMatchObject({ ask, held: 0, odd: [], many: [] });
     expect(ids(b)).toHaveLength(30);
     expect(b.readLayouts()).toHaveLength(1);
     const rev = cloud.items.get('drawings/BTCUSDT')!.rev;
@@ -952,7 +1012,7 @@ describe('another device deleted a lot', () => {
     expect(ids(b)).toHaveLength(18);
     a.draw('BTCUSDT', (l) => l.slice(10));
     await a.sync();
-    expect((await b.sync(no)).ask).toEqual({ drawings: 10, layouts: 0 });
+    expect((await b.sync(no)).ask).toEqual({ drawings: 10, layouts: 0, scripts: 0, projects: 0 });
   });
 });
 
@@ -971,8 +1031,8 @@ describe('backups on the device', () => {
     await settle(all);
     expect(ids(a).sort()).toEqual(['2', 'new']);
     const [first] = await backups(a);
-    expect(first).toMatchObject({ why: 'sync', drawings: 2, layouts: 1 });
-    await restoreBackup(a, a, a.notes, first!.id, 50);
+    expect(first).toMatchObject({ why: 'sync', drawings: 2, layouts: 1, scripts: 0, projects: 0 });
+    await restoreBackup(a, a, a.notes, first!.id);
     // Counts as an edit of now, so it also wins on a device that has to compare everything again.
     expect(Object.keys(a.notes.get()!.t['drawings/BTCUSDT']!).sort()).toEqual(['1', '2', 'new']);
     expect(a.notes.get()!.gone['drawings/BTCUSDT']).toEqual({});
@@ -1016,7 +1076,7 @@ describe('backups on the device', () => {
     await m.sync();
     a.chart = 'ETHUSDT';
     await backUp(a, a, 'account', 'one@example.com');
-    await clearDevice(a, a.notes);
+    await clearDevice(a, a.notes, true);
     expect(a.chart).toBe('BTCUSDT');
     const here = new Device('here', two.cloud, () => two.time.now++);
     here.disk = a.disk;
@@ -1029,11 +1089,11 @@ describe('backups on the device', () => {
     expect(ids(here, 'csv:x')).toEqual(['file']);
     const [b] = await backups(a);
     expect(b).toMatchObject({ drawings: 2, layouts: 2, owner: 'one@example.com' });
-    await restoreBackup(a, a, a.notes, b!.id, 50);
+    await restoreBackup(a, a, a.notes, b!.id);
     const open = a.readLayouts().find((p) => p.name === 'Open charts');
     expect(open!.cells[0]!.symbol).toContain('ETHUSDT');
     // Stopped after clearing, signed in to the first account again: nothing is missing.
-    await clearDevice(a, a.notes);
+    await clearDevice(a, a.notes, true);
     a.start();
     await settle([a]);
     expect(ids(a)).toEqual(['a1']);
@@ -1055,6 +1115,8 @@ describe('by chance', () => {
     /** By drawing: every version that existed; who deleted it. */
     const versions = new Map<string, Drawing[]>();
     const deleted = new Set<string>();
+    /** Everything typed in scripts and projects. */
+    const typed = new Set<string>();
     const [seen, unseen] = [new Set<string>(DEFAULTS), new Set<string>()];
     let next = 0;
     for (let i = 0; i < 70; i++) {
@@ -1070,6 +1132,34 @@ describe('by chance', () => {
           return gone ? l.filter((y) => y !== x) : [...l, x];
         });
       }
+      const work = r.int(6);
+      if (work < 3) {
+        const kind = r.of(['script', 'project'] as const);
+        const word = `w${next++};`;
+        const id = r.int(3) ? `${kind}${r.int(3)}` : (r.of(d.readItems(kind))?.id ?? `${kind}0`);
+        const x = d.readItems(kind).find((y) => y.id === id) as
+          (Items['script'] & Items['project']) | undefined;
+        if (x && r.int(7) === 0) {
+          for (const w of JSON.stringify(x).match(/w\d+;/g) ?? []) typed.delete(w);
+          d.write(kind, drop(x.id));
+        } else {
+          typed.add(word);
+          const file = r.of(['main.star', 'lib/a.star']);
+          if (kind === 'script') d.write(kind, put(script(id, (x?.source ?? '') + word)));
+          else {
+            const files = x?.files ?? { 'main.star': '' };
+            d.write(kind, put(project(id, { ...files, [file]: (files[file] ?? '') + word })));
+          }
+        }
+      } else if (work === 3) {
+        const id = `lib${r.int(2)}`;
+        const has = d.readItems('installed').some((x) => x.id === id);
+        d.write(
+          'installed',
+          has && r.int(3) === 0 ? drop(id) : put(installed(id, `1.${r.int(12)}.0`)),
+        );
+      } else if (work === 4) d.plan(r.int(3) ? PRO : PLUS);
+      d.refuse = r.int(6) ? null : r.of(['full', 'busy'] as const);
       const act = r.int(12);
       if (act < 3 || (act < 6 && !have.length)) {
         const x = `d${next++}`;
@@ -1111,6 +1201,10 @@ describe('by chance', () => {
         d.step = () => undefined;
       }
     }
+    for (const d of all) {
+      d.refuse = null;
+      d.plan(PRO);
+    }
     await settle(all);
     await settle(all);
     const [a, ...others] = all as [Device, Device, Device];
@@ -1130,6 +1224,18 @@ describe('by chance', () => {
       if (!deleted.has(id)) expect(there.has(id), `seed ${seed}: ${id} disappeared`).toBe(true);
       if (there.has(id)) expect(v.some((x) => same(x, there.get(id)))).toBe(true);
     }
+    for (const kind of ['script', 'installed', 'project'] as const) {
+      const of = (d: Device) => Object.fromEntries(d.readItems(kind).map((x) => [x.id, x]));
+      const plain = (d: Device) =>
+        Object.fromEntries(
+          Object.entries(of(d)).map(([k, x]) => [k, { ...x, updatedAt: 0, installedAt: 0 }]),
+        );
+      for (const o of others)
+        expect(same(plain(o), plain(a)), `seed ${seed} ${kind}: ${o.id}`).toBe(true);
+    }
+    const everything = JSON.stringify([a.readItems('script'), a.readItems('project'), a.kept()]);
+    for (const w of typed)
+      expect(everything.includes(w), `seed ${seed}: the text ${w} disappeared`).toBe(true);
     const { pushes } = cloud;
     for (const d of all) await d.sync();
     expect(cloud.pushes, `seed ${seed} is quiet at the end`).toBe(pushes);
@@ -1254,15 +1360,15 @@ describe('the paper account', () => {
   it('is in the backup, and comes back without replacing one that is in use', async () => {
     const { a } = await pair();
     await backUp(a, a, 'account');
-    await clearDevice(a, a.notes);
+    await clearDevice(a, a.notes, true);
     expect(a.readPaper()).toBeNull();
     const { id } = (await backups(a))[0]!;
     a.trade('new');
-    await restoreBackup(a, a, a.notes, id, 50);
+    await restoreBackup(a, a, a.notes, id);
     expect(a.paper()).toEqual(['new']);
     expect(a.kept().map((k) => k.kept)).toEqual([{ kind: 'paper', account: { history: ['a1'] } }]);
     a.disk.delete('paper');
-    await restoreBackup(a, a, a.notes, id, 50);
+    await restoreBackup(a, a, a.notes, id);
     expect(a.paper()).toEqual(['a1']);
   });
 
@@ -1313,5 +1419,205 @@ describe('the paper account', () => {
       ]);
       for (const x of acts) expect(there.has(x), `seed ${seed}: ${x}`).toBe(true);
     }
+  });
+});
+
+describe('scripts and Studio projects (Cloud Pro)', () => {
+  const main = (files: Record<string, string>) => ({ 'main.star': 'a', ...files });
+  const start = async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.write('script', put(script('s1', 'one')));
+    a.write('project', put(project('p1', main({ 'lib/x.star': 'x' }))));
+    a.write('installed', put(installed('market:x', '1.9.0')));
+    await settle(all);
+    return { a, b, all, cloud };
+  };
+  const files = (d: Device) => d.readItems('project').map((p) => [p.name, p.files]);
+
+  it('are the same on both devices, and then quiet', async () => {
+    const { a, b, all, cloud } = await start();
+    for (const kind of ['script', 'project', 'installed'] as const) {
+      expect(b.readItems(kind)).toHaveLength(1);
+      expect(b.readItems(kind)).toEqual(a.readItems(kind));
+    }
+    const { pushes } = cloud;
+    a.write('script', put(script('s1', 'one'))); // saved again without a change
+    await settle(all);
+    expect(cloud.pushes).toBe(pushes);
+    b.write('script', drop('s1'));
+    await settle(all);
+    expect(a.readItems('script')).toEqual([]);
+  });
+
+  it('without Cloud Pro nothing is sent, and what was sent before stays readable', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    for (const d of all) d.plan(PLUS);
+    a.write('script', put(script('s1', 'one')));
+    a.write('project', put(project('p1', main({}))));
+    a.draw('BTCUSDT', add('1'));
+    await settle(all);
+    expect([...cloud.items.values()].map((i) => i.kind)).not.toContain('script');
+    expect([...cloud.items.values()].map((i) => i.kind)).not.toContain('project');
+    expect([ids(b), b.readItems('script')]).toEqual([['1'], []]);
+    // Now with Pro: both devices' are merged, nothing is written over.
+    b.write('script', put(script('s2', 'two')));
+    for (const d of all) d.plan(PRO);
+    await settle(all);
+    for (const d of all)
+      expect(
+        d
+          .readItems('script')
+          .map((x) => x.id)
+          .sort(),
+      ).toEqual(['s1', 's2']);
+    // Back to Plus: each device goes on by itself.
+    for (const d of all) d.plan(PLUS);
+    a.write('script', put(script('s1', 'only here')));
+    b.write('script', drop('s2'));
+    await settle(all);
+    expect(
+      a
+        .readItems('script')
+        .map((x) => x.source)
+        .sort(),
+    ).toEqual(['only here', 'two']);
+    expect(b.readItems('script').map((x) => x.source)).toEqual(['one']);
+    for (const d of all) d.plan(PRO);
+    await settle(all);
+    for (const d of all) expect(d.readItems('script').map((x) => x.source)).toEqual(['only here']);
+  });
+
+  it('a project changed on both devices: other files are joined, the same file gives two projects', async () => {
+    const { a, b, all } = await start();
+    a.write('project', put(project('p1', main({ 'lib/x.star': 'x pc' }), 'p1')));
+    b.write('project', put(project('p1', main({ 'lib/x.star': 'x', 'new.star': 'n' }), 'Renamed')));
+    await settle(all);
+    for (const d of all)
+      expect(files(d)).toEqual([['Renamed', main({ 'lib/x.star': 'x pc', 'new.star': 'n' })]]);
+    a.write('project', (l) => l.map((p) => ({ ...p, files: main({ 'lib/x.star': '1' }) })));
+    b.write('project', (l) => l.map((p) => ({ ...p, files: main({ 'lib/x.star': '2' }) })));
+    await settle(all);
+    for (const d of all)
+      expect(files(d)).toEqual([
+        ['Renamed', main({ 'lib/x.star': '1' })],
+        ['Renamed (phone)', main({ 'lib/x.star': '2' })],
+      ]);
+  });
+
+  it('a script changed on both stays twice, an installed one takes the newer version', async () => {
+    const { a, b, all } = await start();
+    a.write('script', put(script('s1', 'pc')));
+    b.write('script', put(script('s1', 'phone')));
+    a.write('installed', put(installed('market:x', '1.10.0')));
+    b.write('installed', put(installed('market:x', '1.9.5')));
+    await settle(all);
+    for (const d of all) {
+      expect(d.readItems('script').map((x) => [x.name, x.source])).toEqual([
+        ['s1', 'pc'],
+        ['s1 (phone)', 'phone'],
+      ]);
+      expect(d.readItems('installed').map((x) => x.version)).toEqual(['1.10.0']);
+    }
+  });
+
+  it('a device that lost its sync state keeps a script that was deleted elsewhere, not an installed one', async () => {
+    const { a, b, all, cloud } = await start();
+    b.write('script', put(script('s1', 'typed')));
+    b.write('installed', put(installed('market:x', '2.0.0')));
+    for (const k of [...b.db.keys()]) if (k.startsWith('r/')) b.db.delete(k);
+    b.db.set('main', { ...b.main(), since: 0 });
+    cloud.seq = 1e8; // the server's clock is later than the edits
+    a.write('script', drop('s1'));
+    a.write('installed', drop('market:x'));
+    await settle(all);
+    expect(b.kept().map((k) => k.kept)).toMatchObject([
+      { kind: 'script', script: { source: 'typed' } },
+    ]);
+    expect([b.readItems('script'), b.readItems('installed')]).toEqual([[], []]);
+    // It is removed after 30 days, also after a change to Plus.
+    for (const d of all) d.plan(PLUS);
+    a.time = b.time = 2e9 + KEPT_FOR;
+    await settle(all);
+    expect(b.kept()).toEqual([]);
+  });
+
+  it('no room or typing holds back only scripts and projects', async () => {
+    const { a, b, all } = await start();
+    a.write('project', put(project('p1', main({ 'lib/x.star': 'news' }))));
+    a.draw('BTCUSDT', add('1'));
+    await a.sync();
+    b.refuse = 'busy';
+    b.write('script', put(script('mine', 'm')));
+    expect(await b.sync()).toMatchObject({ later: true, many: [] });
+    expect([ids(b), files(b)[0]![1]]).toEqual([['1'], main({ 'lib/x.star': 'x' })]);
+    b.refuse = 'full';
+    expect(await b.sync()).toMatchObject({ later: false, many: ['project'] });
+    await a.sync();
+    expect(a.readItems('script').map((x) => x.id)).toContain('mine');
+    b.refuse = null;
+    expect(await b.sync()).toMatchObject({ later: false, many: [] });
+    await settle(all);
+    for (const d of all) expect(files(d)).toEqual([['p1', main({ 'lib/x.star': 'news' })]]);
+  });
+
+  it('a project that is too large stays as it is and is named', async () => {
+    const { a, b, all } = await start();
+    const big = main({ 'lib/x.star': 'x'.repeat(70_000) });
+    a.write('project', put(project('p1', big, 'Big')));
+    b.write('project', put(project('p1', main({ 'lib/x.star': 'phone' }))));
+    await b.sync();
+    expect((await a.sync()).tooBig).toEqual(['Big']);
+    await settle(all);
+    expect(files(a)).toEqual([['Big', big]]);
+    expect(files(b)[0]![1]).toEqual(main({ 'lib/x.star': 'phone' }));
+  });
+
+  it('many deletions are asked about, and backups contain them', async () => {
+    const { a, b, all } = await start();
+    a.write('script', () => Array.from({ length: 8 }, (_, i) => script(`x${i}`, `${i}`)));
+    await settle(all);
+    a.write('script', () => []);
+    await a.sync();
+    expect((await b.sync({ decision: undefined })).ask).toEqual({
+      drawings: 0,
+      layouts: 0,
+      scripts: 8,
+      projects: 0,
+    });
+    expect(b.readItems('script')).toHaveLength(8);
+    await backUp(b, b, 'account');
+    await clearDevice(b, b.notes, false);
+    expect(b.readItems('script')).toHaveLength(8);
+    await clearDevice(b, b.notes, true);
+    for (const kind of ['script', 'project', 'installed'] as const)
+      expect(b.readItems(kind)).toEqual([]);
+    const [saved] = await backups(b);
+    expect(saved).toMatchObject({ scripts: 9, projects: 1 });
+    await restoreBackup(b, b, b.notes, saved!.id);
+    expect([b.readItems('script').length, b.readItems('project').length]).toEqual([8, 1]);
+  });
+
+  it('refuses what is not in order', () => {
+    const wire = (x: object) => JSON.parse(JSON.stringify(x)) as unknown;
+    const good = project('p', main({}));
+    expect(readItem('project', wire(packItem('project', { item: good, t: 1 })), 'p')).toEqual({
+      item: good,
+      t: 1,
+    });
+    for (const bad of [
+      { ...good, more: 1 },
+      { ...good, files: { 'x.star': '' } },
+      { ...good, files: main({ '../x.star': '' }) },
+      { ...good, id: '__proto__' },
+      { ...good, id: 'constructor' },
+    ])
+      expect(ITEMS.project.clean(wire(bad))).toBeNull();
+    expect(
+      ITEMS.installed.clean(wire({ ...installed('a', '1'), params: [{ name: 1 }] })),
+    ).toBeNull();
+    expect(ITEMS.installed.clean(wire(installed('market:a-b', '1')))).not.toBeNull();
+    expect(ITEMS.script.clean(wire({ ...script('a', 'b'), name: 5 }))).toBeNull();
   });
 });

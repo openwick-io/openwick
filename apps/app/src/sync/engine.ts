@@ -5,31 +5,28 @@ import {
   migrateSymbolList,
   normalizeSymbolId,
 } from '../data';
-import type { LayoutPreset } from '../state/workspace';
 import { compress, decompress } from './codec';
+import { ITEM_KINDS, ITEMS, packItem, readItem, type ItemKind, type Items } from './items';
 import { nameFrom, same } from './json';
 import {
+  mergeDoc,
   mergeList,
-  mergeLayout,
+  sameDoc,
   sameList,
-  sameLayout,
+  type Doc,
   type DrawingsDoc,
-  type LayoutDoc,
   type WatchDoc,
 } from './merge';
 import { drawingsRec, NO_NOTES, type LocalNotes, type Notes } from './notes';
 import {
-  cleanPreset,
   packDrawings,
   packKept,
-  packLayout,
   packPaper,
   packSetup,
   canSync,
   packWatch,
   readDrawings,
   readKept,
-  readLayout,
   readPaper,
   readWatch,
   isUnusedPaper,
@@ -55,8 +52,14 @@ export interface Host {
   readDrawings(market: string): Drawing[];
   /** Saves and shows them. False when there is no room. */
   writeDrawings(market: string, items: Drawing[]): boolean;
-  readLayouts(): LayoutPreset[];
-  writeLayouts(list: LayoutPreset[]): boolean;
+  /** Layouts, own and installed scripts, Studio projects. */
+  readItems<K extends ItemKind>(kind: K): Items[K][];
+  /** `busy`: the user is typing in one that would change. `copies`: of one that was changed on two devices, id → the copy with the version of this device. */
+  writeItems<K extends ItemKind>(
+    kind: K,
+    list: Items[K][],
+    copies: ReadonlyMap<string, string>,
+  ): 'done' | 'full' | 'busy';
   readWatchlist(): string[];
   writeWatchlist(list: string[]): boolean;
   /** The paper trading account as it is stored, or null. */
@@ -150,8 +153,7 @@ export interface SetupEntry {
 export class Busy extends Error {}
 export class StorageFull extends Error {}
 
-const HANDLED = 'drawings,kept,layout,paper,setup,watchlist:1';
-export const MAX_LAYOUTS = 50;
+const HANDLED = 'drawings,installed,kept,layout,paper,project,script,setup,watchlist:1';
 /** As many as the app keeps (sanitizeWorkspace). */
 export const MAX_WATCHED = 500;
 const MAX_RECORD = 1024 * 1024;
@@ -160,6 +162,8 @@ const MAX_ITEMS = 100;
 const SETUP_EVERY = 60_000;
 export const KEPT_FOR = 30 * 86_400_000;
 
+type News = Map<string, { raw: unknown; rev: number; at: number }>;
+const isItem = (kind: string): kind is ItemKind => (ITEM_KINDS as readonly string[]).includes(kind);
 const entryKey = (kind: string, name: string) => `r/${kind}/${name}`;
 /** Names of markets are part of a storage key, so only real ones. Imported files exist only on this device. */
 export function isSyncedMarket(name: string): boolean {
@@ -180,8 +184,10 @@ export interface Outcome {
   held: number;
   /** Markets with drawings on this device that cannot be synced. */
   odd: string[];
-  /** This device has no room for more layouts. */
-  many: boolean;
+  /** This device has no room for more of these. */
+  many: ItemKind[];
+  /** Something waits until the user stops typing. */
+  later: boolean;
   /** Other devices deleted so much that the user has to decide first. Nothing of it was applied yet. */
   ask: Losses | null;
   /** The paper account of this device was replaced by the one of the server. */
@@ -193,7 +199,17 @@ export interface Outcome {
 export interface Losses {
   drawings: number;
   layouts: number;
+  scripts: number;
+  projects: number;
 }
+export const LOSSES: readonly (keyof Losses)[] = ['drawings', 'layouts', 'scripts', 'projects'];
+const LOSS: Record<string, keyof Losses> = {
+  drawings: 'drawings',
+  layout: 'layouts',
+  script: 'scripts',
+  installed: 'scripts',
+  project: 'projects',
+};
 /** What the user decided about `losses`: delete them here too, or keep them (and bring them back everywhere). */
 export interface Decision {
   losses: Losses;
@@ -201,16 +217,16 @@ export interface Decision {
 }
 /** More than 20 at once, or more than half of what is here. */
 const isMuch = (l: Losses, here: Losses): boolean =>
-  l.drawings + l.layouts > 20 ||
-  (here.drawings >= 5 && l.drawings > here.drawings / 2) ||
-  (here.layouts >= 5 && l.layouts > here.layouts / 2);
+  LOSSES.reduce((n, k) => n + l[k], 0) > 20 ||
+  LOSSES.some((k) => here[k] >= 5 && l[k] > here[k] / 2);
 
 const nothing = (): Outcome => ({
   tooBig: [],
   full: false,
   held: 0,
   odd: [],
-  many: false,
+  many: [],
+  later: false,
   ask: null,
   paper: false,
   paperNewer: false,
@@ -227,6 +243,8 @@ export class Engine {
   /** This device may send. If not (no plan), its paper account is its own. */
   private sends = true;
   private paperOdd = false;
+  /** Kinds that could not be applied in this run: they wait, the others go on. */
+  private readonly stuck = new Map<ItemKind, 'full' | 'busy'>();
   private deletions: 'collect' | 'apply' | 'keep' = 'collect';
   private readonly waiting = new Map<string, number>();
 
@@ -280,10 +298,11 @@ export class Engine {
     this.changes = new Map();
     this.out = nothing();
     this.skip.clear();
+    this.stuck.clear();
     if (!this.main) return this.out;
     if (this.myNotes().mark < this.main.mark) {
       // The system stopped the app before the last changes were on disk, or the data was cleared.
-      for (const kind of ['drawings', 'layout', 'watchlist', 'paper'])
+      for (const kind of ['drawings', 'watchlist', 'paper', ...ITEM_KINDS])
         for (const name of this.names(kind))
           this.put(entryKey(kind, name), { ...this.entry(kind, name), unsure: true });
       await this.commit();
@@ -305,13 +324,18 @@ export class Engine {
       if (h.raw !== null && !readDrawings(h.raw)) this.out.held++;
       else if (!this.out.odd.includes(m)) this.out.odd.push(m);
     }
-    for (const id of this.names('layout')) {
-      if (this.waiting.has(entryKey('layout', id))) continue;
-      const h = this.entry('layout', id)?.held;
-      if (!h) continue;
-      if (h.raw !== null && !readLayout(h.raw, id)) this.out.held++;
-      else this.out.many = true;
+    for (const kind of ITEM_KINDS) {
+      for (const id of this.names(kind)) {
+        if (this.waiting.has(entryKey(kind, id))) continue;
+        const h = this.entry(kind, id)?.held;
+        if (!h || this.stuck.get(kind) === 'busy') continue;
+        if (h.raw !== null && !readItem(kind, h.raw, id)) this.out.held++;
+        else if (!this.out.many.includes(kind)) this.out.many.push(kind);
+      }
+      if (this.stuck.get(kind) === 'full' && !this.out.many.includes(kind))
+        this.out.many.push(kind);
     }
+    this.out.later = [...this.stuck.values()].includes('busy');
     if (this.entry('watchlist', 'main')?.held) this.out.held++;
     if (this.entry('paper', 'main')?.held && this.paperOdd) {
       this.out.held++;
@@ -335,12 +359,16 @@ export class Engine {
         await this.commit();
         continue;
       }
-      const layouts = new Map<string, { raw: unknown; rev: number; at: number }>();
+      const items = new Map<ItemKind, News>();
       for (const i of page.items) {
         if ((this.entry(i.kind, i.name)?.rev ?? 0) >= i.rev) continue; // sent by this device
         const raw = i.deleted ? null : await decompress(i.data).catch(() => undefined);
         if (i.kind === 'drawings') await this.mergeDrawings(i.name, { raw, rev: i.rev, at: i.at });
-        else if (i.kind === 'layout') layouts.set(i.name, { raw, rev: i.rev, at: i.at });
+        else if (isItem(i.kind))
+          items.set(
+            i.kind,
+            (items.get(i.kind) ?? new Map()).set(i.name, { raw, rev: i.rev, at: i.at }),
+          );
         else if (i.kind === 'watchlist' && i.name === 'main')
           this.mergeWatchlist({ raw, rev: i.rev, at: i.at });
         else if (i.kind === 'paper' && i.name === 'main')
@@ -353,7 +381,7 @@ export class Engine {
           if (kept) this.put(`k/${i.name}`, { kept, at: i.at, rev: i.rev } satisfies KeptEntry);
         }
       }
-      if (layouts.size) await this.mergeLayouts(layouts);
+      for (const [kind, news] of items) await this.mergeItems(kind, news);
       const last = page.items.at(-1);
       this.setMain({ since: page.more && last ? last.seq : page.seq });
       await this.commit();
@@ -379,7 +407,7 @@ export class Engine {
     const merge = async () => {
       this.waiting.clear();
       for (const m of markets) if (isSyncedMarket(m)) await this.mergeDrawings(m, null);
-      await this.mergeLayouts(new Map());
+      for (const kind of ITEM_KINDS) await this.mergeItems(kind, new Map());
     };
     this.mergeWatchlist(null);
     await this.mergePaper(null);
@@ -388,10 +416,7 @@ export class Engine {
     this.out.ask = null;
     if (this.waiting.size) {
       const losses = this.losses();
-      const known =
-        decision &&
-        losses.drawings <= decision.losses.drawings &&
-        losses.layouts <= decision.losses.layouts;
+      const known = decision && LOSSES.every((k) => losses[k] <= decision.losses[k]);
       if (known || !isMuch(losses, this.here())) {
         this.deletions = known && decision.keep ? 'keep' : 'apply';
         await merge();
@@ -400,15 +425,17 @@ export class Engine {
     await this.commit();
   }
   private losses(): Losses {
-    const l = { drawings: 0, layouts: 0 };
-    for (const [k, n] of this.waiting) l[k.startsWith('r/layout/') ? 'layouts' : 'drawings'] += n;
+    const l = { drawings: 0, layouts: 0, scripts: 0, projects: 0 };
+    for (const [k, n] of this.waiting) l[LOSS[k.split('/')[1]!]!] += n;
     return l;
   }
   private here(): Losses {
     const markets = this.host.markets().filter(isSyncedMarket);
     return {
       drawings: markets.reduce((n, m) => n + this.host.readDrawings(m).length, 0),
-      layouts: this.host.readLayouts().length,
+      layouts: this.host.readItems('layout').length,
+      scripts: this.host.readItems('script').length + this.host.readItems('installed').length,
+      projects: this.host.readItems('project').length,
     };
   }
 
@@ -645,50 +672,64 @@ export class Engine {
     }
   }
 
-  private async mergeLayouts(
-    news: Map<string, { raw: unknown; rev: number; at: number }>,
-  ): Promise<void> {
+  /** Without Cloud Pro there is nothing to do for scripts and projects, unless some were synced before. */
+  private uses(kind: ItemKind): boolean {
+    return kind === 'layout' || this.main.kinds.includes(kind) || this.names(kind).length > 0;
+  }
+
+  private async mergeItems<K extends ItemKind>(kind: K, news: News): Promise<void> {
+    type T = Items[K];
+    const { clean, max, ...rules } = ITEMS[kind];
+    if (!news.size && (this.stuck.has(kind) || !this.uses(kind))) return;
     for (;;) {
       const n = this.myNotes();
-      const before = this.host.readLayouts();
-      let list = [...before];
-      const t = { ...n.t.layout };
-      const gone = { ...n.gone.layout };
-      const lost: LayoutPreset[] = [];
+      const before = this.host.readItems(kind);
+      let list: T[] = [...before];
+      const t = { ...n.t[kind] };
+      const gone = { ...n.gone[kind] };
+      const lost: T[] = [];
+      const copies = new Map<string, string>();
       const entries: [string, Entry][] = [];
+      const hold = (id: string, held: Entry['held']) =>
+        entries.push([id, { rev: 0, doc: null, ...this.entry(kind, id), held }]);
       const names = new Set([
         ...news.keys(),
-        ...this.names('layout'),
+        ...this.names(kind),
         ...before.map((p) => p.id),
         ...Object.keys(gone),
       ]);
       for (const id of names) {
-        const e = this.entry('layout', id);
+        const e = this.entry(kind, id);
         const from = news.get(id) ?? e?.held;
-        let theirs = (e?.doc ?? null) as LayoutDoc | null;
+        const at = list.findIndex((p) => p.id === id);
+        const item = at < 0 ? null : clean(list[at]);
+        if (at >= 0 && !item) {
+          // Something here that a record cannot hold, for example a file that is too large: nothing of it is touched.
+          if (from) hold(id, from);
+          continue;
+        }
+        let theirs = (e?.doc ?? null) as Doc<T> | null;
         if (from) {
-          const doc = from.raw === null ? { gone: from.at } : readLayout(from.raw, id);
-          const there = list.some((p) => p.id === id);
-          if (!doc || ('layout' in doc && !there && list.length >= MAX_LAYOUTS)) {
-            entries.push([id, { rev: 0, doc: null, ...e, held: from }]);
+          const doc = from.raw === null ? { gone: from.at } : readItem(kind, from.raw, id);
+          if (!doc || ('item' in doc && at < 0 && list.length >= max)) {
+            hold(id, from);
             continue;
           }
           theirs = doc;
         }
-        const at = list.findIndex((p) => p.id === id);
-        const clean = at < 0 ? null : cleanPreset(list[at]);
-        const mine: LayoutDoc | null = clean
-          ? { layout: clean, t: t[id] ?? 0 }
+        const mine: Doc<T> | null = item
+          ? { item, t: t[id] ?? 0 }
           : gone[id] !== undefined
             ? { gone: gone[id] }
             : null;
-        const base = e?.unsure ? null : ((e?.doc ?? null) as LayoutDoc | null);
-        const m = mergeLayout(base, mine, theirs);
-        if (m.lost) lost.push(m.lost);
-        if (m.doc && !sameLayout(m.doc, mine)) {
+        const base = e?.unsure ? null : ((e?.doc ?? null) as Doc<T> | null);
+        const m = mergeDoc<T>(rules, base, mine, theirs);
+        // Installed scripts come from the library: they can be installed again.
+        if (m.lost && kind !== 'installed') lost.push(m.lost);
+        if (m.doc && !sameDoc<T>(m.doc, mine, rules.equal)) {
           if ('gone' in m.doc && at >= 0 && this.deletions === 'collect') {
-            this.waiting.set(entryKey('layout', id), 1);
-            if (from) entries.push([id, { rev: 0, doc: null, ...e, held: from }]);
+            this.waiting.set(entryKey(kind, id), 1);
+            if (from) hold(id, from);
             continue;
           }
           if ('gone' in m.doc && at >= 0 && this.deletions === 'keep') {
@@ -699,54 +740,61 @@ export class Engine {
             gone[id] = m.doc.gone;
             delete t[id];
           } else {
-            const layout = m.doc.layout;
-            list = at < 0 ? [...list, layout] : list.map((p, i) => (i === at ? layout : p));
+            const next = m.doc.item;
+            list = at < 0 ? [...list, next] : list.map((p, i) => (i === at ? next : p));
             t[id] = m.doc.t;
             delete gone[id];
           }
         }
         if (m.both) {
-          const copy = `lp-${nameFrom(id, m.both)}`;
+          const copy = `${kind === 'layout' ? 'lp' : 'c'}-${nameFrom(id, m.both)}`;
           if (!list.some((p) => p.id === copy) && gone[copy] === undefined) {
             const name = `${m.both.name.slice(0, 30)} (${this.main.deviceName})`.slice(0, 60);
-            if (list.length < MAX_LAYOUTS) {
+            if (list.length < max) {
               list = [...list, { ...m.both, id: copy, name }];
               t[copy] = this.now();
+              copies.set(id, copy);
             } else lost.push(m.both);
           }
         }
         if (from || e?.unsure) entries.push([id, { rev: from?.rev ?? e!.rev, doc: theirs }]);
       }
       // Saving a layout writes over the one with the same name, so names must differ. The same choice on every device.
-      const byName = new Map<string, string>();
-      for (const p of [...list].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+      const byName = new Set<string>();
+      for (const p of kind === 'layout' ? [...list].sort((a, b) => (a.id < b.id ? -1 : 1)) : []) {
         let name = p.name;
         for (let i = 2; byName.has(name.toLowerCase()); i++) name = `${p.name.slice(0, 55)} ${i}`;
-        byName.set(name.toLowerCase(), p.id);
+        byName.add(name.toLowerCase());
         if (name !== p.name) {
           list = list.map((x) => (x.id === p.id ? { ...x, name } : x));
           t[p.id] = Math.max(this.now(), (t[p.id] ?? 0) + 1);
         }
       }
-      const fresh = this.unkept(lost.map((layout) => ({ kind: 'layout', layout })));
+      const fresh = this.unkept(lost.map((x) => ({ kind, [kind]: x }) as unknown as Kept));
       if (fresh.length) {
         await this.keep(fresh);
         continue;
       }
       const changed = !same(before, list);
-      if (changed && this.host.busy()) throw new Busy();
-      if (changed || !same(n.gone.layout ?? {}, gone) || !same(n.t.layout ?? {}, t))
+      if (changed && kind === 'layout' && this.host.busy()) throw new Busy();
+      if (changed || !same(n.gone[kind] ?? {}, gone) || !same(n.t[kind] ?? {}, t))
         this.saveNotes({
           ...n,
           mark: this.nextMark(),
-          t: { ...n.t, layout: t },
-          gone: { ...n.gone, layout: gone },
+          t: { ...n.t, [kind]: t },
+          gone: { ...n.gone, [kind]: gone },
         });
-      if (changed && !this.host.writeLayouts(list)) {
-        this.notes.set(n);
-        throw new StorageFull();
+      const done = changed ? this.host.writeItems(kind, list, copies) : 'done';
+      if (done !== 'done') {
+        this.notes.set({ ...n, mark: this.myNotes().mark });
+        if (kind === 'layout') throw new StorageFull();
+        // No room, or the user is typing: this kind waits, everything else goes on.
+        this.stuck.set(kind, done);
+        for (const [id, x] of news)
+          this.put(entryKey(kind, id), { rev: 0, doc: null, ...this.entry(kind, id), held: x });
+        return;
       }
-      for (const [id, e] of entries) this.put(entryKey('layout', id), e);
+      for (const [id, e] of entries) this.put(entryKey(kind, id), e);
       return;
     }
   }
@@ -783,6 +831,7 @@ export class Engine {
       if (e.rev && !old) continue;
       if (!e.rev && old) this.put(k, undefined);
       else {
+        if (!old && isItem(e.kept.kind) && !this.main.kinds.includes(e.kept.kind)) continue;
         const body = old ? null : packKept(e.kept);
         list.push({ kind: 'kept', name: k.slice(2), rev: e.rev, doc: e, body });
       }
@@ -800,21 +849,30 @@ export class Engine {
       }
       list.push({ kind: 'drawings', name: m, rev: e?.rev ?? 0, doc, body: packDrawings(doc) });
     }
-    const presets = new Map(this.host.readLayouts().map((p) => [p.id, p]));
-    for (const id of new Set([...presets.keys(), ...this.names('layout')])) {
-      const e = this.entry('layout', id);
-      if (e?.held || this.waiting.has(entryKey('layout', id))) continue;
-      const base = (e?.doc ?? null) as LayoutDoc | null;
-      const layout = presets.has(id) ? cleanPreset(presets.get(id)) : null;
-      const gone = n.gone.layout?.[id];
-      const doc: LayoutDoc | null = layout
-        ? { layout, t: n.t.layout?.[id] ?? 0 }
-        : gone !== undefined
-          ? { gone }
-          : null;
-      if (!doc || sameLayout(doc, base) || (!base && 'gone' in doc)) continue;
-      const body = 'gone' in doc ? null : packLayout(doc);
-      list.push({ kind: 'layout', name: id, rev: e?.rev ?? 0, doc, body });
+    for (const kind of ITEM_KINDS) {
+      if (!this.main.kinds.includes(kind) || this.stuck.has(kind)) continue;
+      const { clean, equal } = ITEMS[kind] as (typeof ITEMS)['layout'];
+      const here = new Map(this.host.readItems(kind).map((p) => [p.id, p as Items['layout']]));
+      for (const id of new Set([...here.keys(), ...this.names(kind)])) {
+        const e = this.entry(kind, id);
+        const item = here.has(id) ? clean(here.get(id)) : null;
+        if (here.has(id) && !item) {
+          const { name } = here.get(id)!;
+          if (!this.out.tooBig.includes(name)) this.out.tooBig.push(name);
+          continue;
+        }
+        if (e?.held || this.waiting.has(entryKey(kind, id))) continue;
+        const base = (e?.doc ?? null) as Doc<Items['layout']> | null;
+        const gone = n.gone[kind]?.[id];
+        const doc: typeof base = item
+          ? { item, t: n.t[kind]?.[id] ?? 0 }
+          : gone !== undefined
+            ? { gone }
+            : null;
+        if (!doc || sameDoc(doc, base, equal) || (!base && 'gone' in doc)) continue;
+        const body = 'gone' in doc ? null : packItem(kind, doc as never);
+        list.push({ kind, name: id, rev: e?.rev ?? 0, doc, body });
+      }
     }
     const w = this.entry('watchlist', 'main');
     if (!w?.held) {

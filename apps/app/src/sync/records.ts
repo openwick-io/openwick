@@ -1,9 +1,9 @@
 import { isDrawingType, type Drawing } from '@openwick/chart';
-import { sanitizePresets, type LayoutPreset } from '../state/workspace';
+import type { LayoutPreset } from '../state/workspace';
 import { packCharts, unpackCharts } from './codec';
-import { same } from './json';
+import type { DrawingsDoc, WatchDoc } from './merge';
+import { cleanPreset, ITEMS, type Items } from './items';
 import { normalizeSymbolId } from '../data';
-import type { DrawingsDoc, LayoutDoc, WatchDoc } from './merge';
 
 /**
  * Records as they travel. What comes in is untrusted. `null` means: made by a newer app, or not in order. Such a record is left
@@ -72,22 +72,6 @@ export function readWatch(raw: unknown): WatchDoc | null {
   return { items: (raw.items as string[]).map((id) => ({ id })), t, removed };
 }
 
-/** What the app itself would make of it after a restart, so that both sides compare the same thing. */
-export const cleanPreset = (p: unknown): LayoutPreset | null =>
-  sanitizePresets([JSON.parse(JSON.stringify(p))])[0] ?? null;
-
-export const packLayout = (d: Extract<LayoutDoc, { layout: unknown }>): object => ({
-  v: VERSION,
-  t: d.t,
-  layout: packCharts(d.layout),
-});
-export function readLayout(raw: unknown, name: string): LayoutDoc | null {
-  if (!isObj(raw) || raw.v !== VERSION || !isNum(raw.t)) return null;
-  const plain = unpackCharts(raw.layout);
-  const layout = isObj(plain) ? cleanPreset(plain) : null;
-  return layout && layout.id === name && same(layout, plain) ? { layout, t: raw.t } : null;
-}
-
 /** The paper trading account and the device that runs it: only that one fills its orders. */
 export interface PaperDoc {
   account: PaperAccount;
@@ -133,6 +117,8 @@ export type Kept =
   | { kind: 'drawings'; market: string; items: Drawing[] }
   | { kind: 'drawing'; market: string; drawing: Drawing }
   | { kind: 'layout'; layout: LayoutPreset }
+  | { kind: 'script'; script: Items['script'] }
+  | { kind: 'project'; project: Items['project'] }
   | { kind: 'paper'; account: PaperAccount };
 export const packKept = (k: Kept): object => ({
   v: VERSION,
@@ -150,6 +136,14 @@ export function readKept(raw: unknown): Kept | null {
     return typeof raw.market === 'string' && Array.isArray(raw.items) && raw.items.every(isDrawing)
       ? { kind: 'drawings', market: raw.market, items: raw.items }
       : null;
+  if (raw.kind === 'script') {
+    const script = ITEMS.script.clean(raw.script);
+    return script && { kind: 'script', script };
+  }
+  if (raw.kind === 'project') {
+    const project = ITEMS.project.clean(raw.project);
+    return project && { kind: 'project', project };
+  }
   const layout = raw.kind === 'layout' ? cleanPreset(unpackCharts(raw.layout)) : null;
   return layout && { kind: 'layout', layout };
 }

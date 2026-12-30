@@ -29,7 +29,7 @@ describe('the state of the cloud', () => {
     expect(kind({ pending: true })).toBe('busy');
     expect(kind({ last: null })).toBe('busy');
     expect(kind({ pending: true, note: 'Openwick is not reachable.' })).toBe('problem');
-    expect(kind({ ask: { drawings: 9, layouts: 0 } })).toBe('problem');
+    expect(kind({ ask: { drawings: 9, layouts: 0, scripts: 0, projects: 0 } })).toBe('problem');
     expect(syncStatus(view({ level: 'none', note: 'x' }), 'signed-in')?.text).toBe(
       'Sync is paused',
     );

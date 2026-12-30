@@ -13,6 +13,11 @@ export function canonical(v: unknown): string {
 }
 export const same = (a: unknown, b: unknown): boolean => a === b || canonical(a) === canonical(b);
 
+/** The same content. When it was saved does not count. */
+export const sameItem = (a: object | undefined, b: object | undefined): boolean =>
+  a === b || (!!a && !!b && same(plain(a), plain(b)));
+const plain = (x: object) => ({ ...x, updatedAt: 0, installedAt: 0 });
+
 /** Short name made from the content, the same on every device. Not for security. */
 export function nameFrom(...parts: unknown[]): string {
   const text = canonical(parts);

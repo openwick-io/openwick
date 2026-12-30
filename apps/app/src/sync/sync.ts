@@ -10,7 +10,6 @@ import { canCompress, decompress } from './codec';
 import {
   Busy,
   Engine,
-  MAX_LAYOUTS,
   Refused,
   StorageFull,
   type Decision,
@@ -20,8 +19,8 @@ import {
   type Main,
   type SetupEntry,
 } from './engine';
-import { nameFrom } from './json';
-import { LocalNotes, NO_NOTES, type Notes } from './notes';
+import { nameFrom, same } from './json';
+import { NO_NOTES, notes } from './notes';
 import {
   isUnusedPaper,
   parsePaper,
@@ -35,10 +34,11 @@ import { idbStore } from './store';
 
 /** Account sync in this window: when it runs, and what the user sees of it. */
 const FLAG_KEY = 'openwick.sync.v1';
-export const NOTES_KEY = 'openwick.sync.notes.v1';
 const WANTED_KEY = 'openwick.sync.wanted';
 const DRAWINGS_PREFIX = 'openwick.drawings.';
 const AFTER_EDIT = 3_000;
+/** Scripts and projects are larger, and people type in them for a long time. */
+const AFTER_TYPING = 10_000;
 const EVERY = 5 * 60_000;
 const INFO_AGE = 60 * 60_000;
 /** News of another device can be this old before a paper order. */
@@ -98,11 +98,6 @@ const HIDDEN: SyncView = {
   paperOn: null,
 };
 
-export const notes = new LocalNotes(
-  () => readJson<Notes>(NOTES_KEY),
-  (n) => writeJson(NOTES_KEY, n),
-);
-
 /** Which session a token belongs to. Only to notice a change, so an unreadable one is fine. */
 function sessionOf(token: string | null): string {
   try {
@@ -136,6 +131,8 @@ export class SyncController {
   private due = Infinity;
   private running = false;
   private again = false;
+  /** Something waits until the user stops typing. */
+  private later = false;
   private failures = 0;
   private stopped = false;
   private readonly api: SyncApi;
@@ -174,9 +171,10 @@ export class SyncController {
     this.offs.push(
       notes.onChange((what) => {
         if (what === 'setup') return this.plan(60_000);
+        if (what === 'workspace' && this.info && !this.info.kinds.includes('script')) return;
         this.edits++;
         if (this.on) this.show({ pending: true });
-        this.plan(AFTER_EDIT);
+        this.plan(what === 'workspace' ? AFTER_TYPING : AFTER_EDIT);
       }),
     );
     const front = () => (document.hidden ? this.on && void this.run(true) : this.plan(500));
@@ -248,7 +246,10 @@ export class SyncController {
 
   /** Back from another window, maybe from choosing a plan on the website. */
   private async back(): Promise<void> {
-    if (this.view.state === 'on' && this.view.level === 'none') {
+    const { state, level } = this.view;
+    // From Plus to Pro as well: then there is more to sync.
+    const old = level === 'none' || (level === 'chart' && Date.now() - this.infoAt > FRESH);
+    if (state === 'on' && old) {
       this.infoAt = 0;
       return this.plan(0);
     }
@@ -271,6 +272,7 @@ export class SyncController {
     try {
       const info = await this.api.info();
       if (this.user?.id !== id) return;
+      if (this.info && !same(this.info.kinds, info.kinds)) this.plan(0);
       this.info = info;
       this.infoAt = Date.now();
       this.allowed = true;
@@ -379,7 +381,7 @@ export class SyncController {
     if (old?.generation !== generation)
       for (const k of data.keys())
         if (reset ? /^[rsk]\//.test(k) : /^[rs]\//.test(k)) changes.set(k, undefined);
-    const same = old?.generation === generation ? old : undefined;
+    const mine = old?.generation === generation ? old : undefined;
     const known = notes.get();
     changes.set('main', {
       since: 0,
@@ -387,17 +389,20 @@ export class SyncController {
       sending: null,
       setupAt: 0,
       mark: known?.mark ?? 0,
-      ...same,
+      ...mine,
       user: user.id,
       email: user.email ?? '',
       device,
       deviceName: name,
       generation,
-      kinds: this.info?.kinds ?? same?.kinds ?? [],
+      kinds: this.info?.kinds ?? mine?.kinds ?? [],
     } satisfies Main);
     // If this is interrupted, the flag still names the other account: nothing is mixed, and the backup is there.
-    if (replace) await clearDevice(this.host, notes);
-    else if ((!known || reset) && !notes.set({ ...NO_NOTES, mark: known?.mark ?? 0 }))
+    if (replace) {
+      // Scripts and projects only if they belong to one of the two accounts, not if they were never synced.
+      const synced = [...data.keys()].some((k) => /^r\/(script|installed|project)\//.test(k));
+      await clearDevice(this.host, notes, synced || !!this.info?.kinds.includes('script'));
+    } else if ((!known || reset) && !notes.set({ ...NO_NOTES, mark: known?.mark ?? 0 }))
       throw new StorageFull();
     await idbStore.save(changes);
     this.setFlag({
@@ -451,7 +456,7 @@ export class SyncController {
   // ---- when other devices deleted a lot
   private ask(l: Losses | null): void {
     const before = this.view.ask;
-    if (before?.drawings === l?.drawings && before?.layouts === l?.layouts) return;
+    if (same(before, l)) return;
     this.show({ ask: l });
     this.host.ask?.(l);
   }
@@ -464,7 +469,7 @@ export class SyncController {
   // ---- backups on this device
   backups = (): Promise<Backup[]> => backups(idbStore);
   async restoreBackup(id: string): Promise<void> {
-    await restoreBackup(idbStore, this.host, notes, id, MAX_LAYOUTS, this.flag?.email ?? '');
+    await restoreBackup(idbStore, this.host, notes, id, this.flag?.email ?? '');
     this.plan(0);
   }
 
@@ -557,6 +562,7 @@ export class SyncController {
       this.show({ working: false, ...(done && edits === this.edits ? { pending: false } : {}) });
     }
     if (this.again) [this.again, next] = [false, Math.min(next, AFTER_EDIT)];
+    if (this.later) next = Math.min(next, AFTER_TYPING);
     this.plan(next);
   }
 
@@ -587,6 +593,7 @@ export class SyncController {
       ...(this.decision ? { decision: this.decision } : {}),
     });
     this.pulledAt = Date.now();
+    this.later = out.later;
     if (out.paper) this.swaps++;
     this.paperNewer = out.paperNewer;
     // A device that joined since the list was read: ask for its name, once.
@@ -607,9 +614,9 @@ export class SyncController {
             : out.odd.length
               ? `Some drawings cannot be synced: ${out.odd.slice(0, 3).join(', ')}.`
               : out.held
-                ? 'Some of your charts were made with a newer version. Please update Openwick.'
-                : out.many
-                  ? 'You have too many layouts to show all of them on this device.'
+                ? 'Something was made with a newer version. Please update Openwick.'
+                : out.many.length
+                  ? `There is no room on this device for all your ${out.many.map((k) => ROOM[k]).join(' and ')}.`
                   : null;
     this.show({ note: note ?? (out.ask ? 'Waiting for your answer.' : null), last: Date.now() });
     await this.present();
@@ -680,7 +687,7 @@ export class SyncController {
     } finally {
       this.running = false;
       this.show({ working: false });
-      this.plan(this.again ? AFTER_EDIT : EVERY);
+      this.plan(this.again ? AFTER_EDIT : this.later ? AFTER_TYPING : EVERY);
       this.again = false;
     }
   }
@@ -743,6 +750,12 @@ export class SyncController {
   }
 }
 
+const ROOM = {
+  layout: 'layouts',
+  script: 'scripts',
+  installed: 'installed scripts',
+  project: 'Studio projects',
+};
 const NOT_NOW =
   'Paper trading runs on another device. You need a connection to Openwick to trade here.';
 

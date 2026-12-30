@@ -138,7 +138,7 @@ function SyncSection({
         : (v.note ??
           (on && v.last
             ? `Last synced ${when(v.last)}`
-            : 'Drawings, layouts, watchlist and paper trading on all your devices.'));
+            : `Drawings, layouts, watchlist${v.level === 'workspace' ? ', paper trading, scripts and Studio projects' : ' and paper trading'} on all your devices.`));
   const button = v.browser ? (
     <button type="button" className="btn" onClick={() => c.cancel()}>
       Cancel
@@ -362,6 +362,9 @@ function label(x: { device: string; kept?: Kept }): string {
   if (!x.kept) return x.device;
   if (x.kept.kind === 'layout') return `Layout “${x.kept.layout.name}”, changed on two devices`;
   if (x.kept.kind === 'paper') return 'Paper trading account';
+  if (x.kept.kind === 'script') return `Script “${x.kept.script.name}”, changed on two devices`;
+  if (x.kept.kind === 'project')
+    return `Studio project “${x.kept.project.name}”, changed on two devices`;
   return x.kept.kind === 'drawings' ? 'Before a restore' : 'One drawing, changed on two devices';
 }
 
@@ -390,6 +393,8 @@ function Versions({ sync, onDone }: { sync: SyncUi; onDone(): void }) {
       else if (k.kind === 'layout') sync.restoreLayout(k.layout);
       else if (k.kind === 'drawings') await sync.restoreDrawings(k.items);
       else if (k.kind === 'paper') await c.usePaper(k.account);
+      else if (k.kind === 'script') sync.restoreScript(k.script);
+      else if (k.kind === 'project') sync.restoreProject(k.project);
       else {
         const { drawing } = k;
         await sync.restoreDrawings([...sync.current().filter((d) => d.id !== drawing.id), drawing]);

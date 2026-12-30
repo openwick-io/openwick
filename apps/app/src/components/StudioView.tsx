@@ -101,12 +101,12 @@ function LocalWorkspace(p: {
       onRename={p.onRename}
       extraData={p.extraData}
       onRun={p.onRun}
-      runNote="Runs on this device. Your code and the candles stay here; nothing is sent anywhere."
+      runNote="Runs on this device, not on a server."
       back={p.back}
       nameAside={p.nameAside}
       headerEnd={p.headerEnd}
       statusStart={
-        <span className="sx-st ok" title="Projects are kept in this browser's local storage.">
+        <span className="sx-st ok" title="Your projects are saved here.">
           <SxI name="check" size={12} /> Saved on this device
         </span>
       }
@@ -121,7 +121,7 @@ function LocalWorkspace(p: {
 
 /**
  * The Studio: the same editor, file tree and panels as on openwick.io (the shared @openwick/studio package), with
- * projects kept on this device and scripts run by the local engine. No account, nothing is sent anywhere.
+ * projects kept on this device and scripts run by the local engine. Works without an account.
  */
 export function StudioView(p: {
   candlesRef: MutableRefObject<Candle[]>;

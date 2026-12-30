@@ -13,16 +13,19 @@ import type { useToasts } from '../components/Toasts';
 import { readJson, storageState, writeJson } from '../lib/storage';
 import type { AuthSession } from '../market/auth';
 import { paperStores } from '../trade/paper';
-import type { Host } from '../sync/engine';
-import type { Setup } from '../sync/records';
+import type { Host, Losses } from '../sync/engine';
+import type { ItemKind, Items } from '../sync/items';
+import { SCRIPTS_KEY, scriptStore } from '../scripts/store';
 import {
-  marketsWithDrawings,
-  notes,
-  NOTES_KEY,
-  SyncController,
-  useSyncView,
-  type SyncView,
-} from '../sync/sync';
+  addProjectToStore,
+  applyProjects,
+  liveStudio,
+  projectsToSync,
+  STUDIO_KEY,
+} from '../studio/store';
+import { notes, NOTES_KEY } from '../sync/notes';
+import type { Setup } from '../sync/records';
+import { marketsWithDrawings, SyncController, useSyncView, type SyncView } from '../sync/sync';
 import { mirror, newPresetId } from './layouts';
 import { leaves } from './layoutTree';
 import { drawingsChanged, type Cell } from './useCell';
@@ -36,10 +39,16 @@ import {
   type Workspace,
 } from './workspace';
 
-/** "12 drawings and 1 layout" */
-export function howMany(l: { drawings: number; layouts: number }): string {
+/** "12 drawings, 3 scripts and 1 layout" */
+export function howMany(l: Losses): string {
   const part = (n: number, what: string) => (n ? [`${n} ${what}${n === 1 ? '' : 's'}`] : []);
-  return [...part(l.drawings, 'drawing'), ...part(l.layouts, 'layout')].join(' and ');
+  const all = [
+    ...part(l.drawings, 'drawing'),
+    ...part(l.layouts, 'layout'),
+    ...part(l.scripts, 'script'),
+    ...part(l.projects, 'project'),
+  ];
+  return [all.slice(0, -1).join(', '), ...all.slice(-1)].filter(Boolean).join(' and ');
 }
 const keyOf = (market: string) => `openwick.drawings.${market}`;
 
@@ -54,6 +63,8 @@ export interface SyncUi {
   /** Puts drawings on the active chart (can be undone; what is there now is kept). */
   restoreDrawings(list: Drawing[]): Promise<void>;
   restoreLayout(p: LayoutPreset): void;
+  restoreScript(s: Items['script']): void;
+  restoreProject(p: Items['project']): void;
 }
 
 /** Connects account sync with the charts, layouts and alerts of the app. */
@@ -90,6 +101,24 @@ export function useSync(o: {
         flushSync(() => setWs((w) => ({ ...w, watchlist: watchlist as string[] })));
       }
     };
+    const readers: { [K in ItemKind]: () => Items[K][] } = {
+      layout: () => {
+        flushSync(() => setWs((w) => w)); // whatever is still on its way
+        adopt();
+        return ws().presets;
+      },
+      script: () => scriptStore().fresh().mine,
+      installed: () => Object.values(scriptStore().fresh().installed),
+      project: projectsToSync,
+    };
+    const writeLayouts = (presets: LayoutPreset[]) => {
+      const before = ws().presets;
+      notes.presetsApplied(presets);
+      flushSync(() => setWs((w) => ({ ...w, presets })));
+      if (ws().presets === presets && storageState().saving === 'ok') return true;
+      notes.presetsApplied(before);
+      return false;
+    };
     const paper = paperStores.live;
     let asked: number | null = null;
     const host: Host = {
@@ -106,18 +135,15 @@ export function useSync(o: {
         flushSync(() => drawingsChanged(keyOf(m)));
         return true;
       },
-      readLayouts: () => {
-        flushSync(() => setWs((w) => w)); // whatever is still on its way
-        adopt();
-        return ws().presets;
-      },
-      writeLayouts: (presets: LayoutPreset[]) => {
-        const before = ws().presets;
-        notes.presetsApplied(presets);
-        flushSync(() => setWs((w) => ({ ...w, presets })));
-        if (ws().presets === presets && storageState().saving === 'ok') return true;
-        notes.presetsApplied(before);
-        return false;
+      readItems: <K extends ItemKind>(kind: K) => readers[kind]() as Items[K][],
+      writeItems: (kind, list, copies) => {
+        if (kind === 'project') return applyProjects(list as Items['project'][], copies);
+        if (kind === 'layout') return writeLayouts(list as LayoutPreset[]) ? 'done' : 'full';
+        const patch =
+          kind === 'script'
+            ? { mine: list as Items['script'][] }
+            : { installed: Object.fromEntries(list.map((s) => [s.id, s as Items['installed']])) };
+        return scriptStore().apply(patch) ? 'done' : 'full';
       },
       readWatchlist: () => {
         flushSync(() => setWs((w) => w));
@@ -198,6 +224,12 @@ export function useSync(o: {
     };
     void paper.reload();
     const other = (e: StorageEvent) => {
+      // Another window of the app changed them.
+      if (e.key === SCRIPTS_KEY) scriptStore().fresh();
+      if (e.key === STUDIO_KEY) {
+        liveStudio()?.flush();
+        liveStudio()?.reload(true);
+      }
       if (!notes.get() || !e.newValue) return;
       if (e.key === NOTES_KEY) void paper.reload();
       else if (e.key === WORKSPACE_KEY) made.adopt();
@@ -241,6 +273,18 @@ export function useSync(o: {
       const cell = o.cells[w.focused] as Cell;
       await controller?.keep(drawingsName(w.symbol), cell.drawings);
       cell.chart?.replaceDrawings(list);
+    },
+    restoreScript: (s) =>
+      void scriptStore().saveMine({
+        name: `${s.name.slice(0, 100)} (restored)`,
+        kind: s.kind,
+        source: s.source,
+      }),
+    restoreProject: (p) => {
+      liveStudio()?.flush();
+      if (!addProjectToStore(`${p.name.slice(0, 60)} (restored)`, p.files))
+        throw new Error('The Studio has no room for more projects. Delete one first.');
+      liveStudio()?.reload();
     },
     restoreLayout: (p) =>
       setWs((x) => ({

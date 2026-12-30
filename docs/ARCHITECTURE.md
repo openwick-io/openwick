@@ -208,6 +208,17 @@ turns its state into one (`src/sync/status.ts`). `App.tsx` passes the most impor
 and the phone header, and Settings → Account shows a `CloudCard` for each part (`components/Cloud.tsx`), next to the plan of the account (`src/cloud/plan.ts`). A new part needs a
 function that returns its status, an entry in `mostImportant([...])` and a card.
 
+## Scripts and Studio projects in account sync
+
+Layouts, own scripts, installed scripts and Studio projects go through one merge (`mergeItems` in `src/sync/engine.ts`). What
+differs is in `src/sync/items.ts`: how a record is checked, what counts as a change, and what happens when two devices changed
+the same thing. Projects are merged file by file; the same file on both sides gives two projects, and an open Studio goes on
+with the one of this device. Scripts stay twice. Of an installed script the newer version wins.
+
+The server says which kinds the plan contains. For scripts and projects that is only Cloud Pro: otherwise nothing of them is sent.
+The stores (`src/scripts/store.ts`, `src/studio/store.ts`) note edits for sync and read what is stored before they write, because
+another window or sync may have changed it. Without room, or while the user types, only that kind waits.
+
 ## Paper trading on several devices
 
 Two paper accounts cannot be added up, so with account sync one device runs it and fills its orders, and the others show it.

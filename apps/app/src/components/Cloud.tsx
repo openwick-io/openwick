@@ -103,7 +103,9 @@ export function PlanCard({ plan, siteUrl }: { plan: PlanInfo; siteUrl: string })
               ? 'The app is free. Cloud services like sync run on our servers and need Cloud Plus or Cloud Pro.'
               : plan.trial_ends
                 ? `Free trial until ${new Date(plan.trial_ends).toLocaleDateString(undefined, { dateStyle: 'medium' })}. It ends by itself.`
-                : 'Includes sync on all your devices.'}
+                : plan.plan === 'pro'
+                  ? 'Syncs your charts, watchlist, paper trading, scripts and Studio projects.'
+                  : 'Syncs your charts, watchlist and paper trading.'}
           </small>
         </span>
         <PricesLink siteUrl={siteUrl}>

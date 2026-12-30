@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { same } from '../sync/json';
+import { withOthers } from '../sync/merge';
 import type { Files } from './project';
 import {
   MAX_PROJECTS,
@@ -7,6 +9,7 @@ import {
   projectFromTemplate,
   saveStudio,
   setLiveStudio,
+  storedProjects,
   type StudioProject,
   type StudioState,
 } from './store';
@@ -36,8 +39,30 @@ export function useLocalStudio(): LocalStudio {
   const saved = useRef(state);
   const persist = useRef(() => {
     if (ref.current === saved.current) return;
-    saved.current = ref.current;
-    saveStudio(ref.current);
+    const mine = ref.current;
+    // Another window of the app, or sync there, may have changed other projects meanwhile.
+    const stored = storedProjects();
+    const projects = stored.length
+      ? withOthers(saved.current.projects, mine.projects, stored)
+      : mine.projects;
+    const next =
+      projects === mine.projects || !projects.length
+        ? mine
+        : {
+            ...mine,
+            projects,
+            activeId: projects.some((p) => p.id === mine.activeId)
+              ? mine.activeId
+              : (projects[0] as StudioProject).id,
+          };
+    saved.current = next;
+    ref.current = next;
+    if (next !== mine) {
+      const shown = (s: StudioState) => s.projects.find((p) => p.id === s.activeId)?.files;
+      setState(next);
+      if (!same(shown(mine), shown(next))) setRevision((r) => r + 1);
+    }
+    saveStudio(next);
   });
 
   useEffect(() => {
@@ -53,13 +78,17 @@ export function useLocalStudio(): LocalStudio {
     };
   }, []);
 
+  const typed = useRef(0);
   useEffect(
     () =>
       setLiveStudio({
+        busy: () => Date.now() - typed.current < 5_000,
         flush: () => persist.current(),
-        reload: () => {
+        reload: (stay) => {
           const old = ref.current;
-          const next = loadStudio();
+          const now = loadStudio();
+          const here = stay && now.projects.some((p) => p.id === old.activeId);
+          const next = here ? { ...now, activeId: old.activeId } : now;
           const files = (s: StudioState) =>
             JSON.stringify(s.projects.find((p) => p.id === next.activeId)?.files);
           saved.current = next;
@@ -94,13 +123,15 @@ export function useLocalStudio(): LocalStudio {
           if (rest.length === 0) return defaultState();
           return { ...s, projects: rest, activeId: (rest[rest.length - 1] as StudioProject).id };
         }),
-      setFiles: (id: string, files: Files) =>
+      setFiles: (id: string, files: Files) => {
+        typed.current = Date.now();
         setState((s) => ({
           ...s,
           projects: s.projects.map((p) =>
             p.id === id ? { ...p, files, updatedAt: Date.now() } : p,
           ),
-        })),
+        }));
+      },
       flush: () => persist.current(),
     }),
     [],

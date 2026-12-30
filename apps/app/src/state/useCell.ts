@@ -27,7 +27,7 @@ import { timeSync } from './timeSync';
 import { useMarketData } from './useMarketData';
 import { useScripts, type ScriptRun } from './useScripts';
 import { withOthers } from '../sync/merge';
-import { notes } from '../sync/sync';
+import { notes } from '../sync/notes';
 import { drawingsKey, drawingsName, type CellConfig, type ThemeName } from './workspace';
 
 export const loadDrawings = (symbol: string): Drawing[] => readDrawingList(drawingsKey(symbol));

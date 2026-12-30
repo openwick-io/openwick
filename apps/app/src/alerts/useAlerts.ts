@@ -10,7 +10,7 @@ import {
 } from '../data';
 import type { Toast } from '../components/Toasts';
 import { drawingsName } from '../state/workspace';
-import { notes } from '../sync/sync';
+import { notes } from '../sync/notes';
 import { backgroundStore, useBackground } from './background';
 import { AlertEngine } from './engine';
 import { overlayLevels } from './evaluate';

@@ -1,6 +1,7 @@
 import type { Drawing } from '@openwick/chart';
+import { readJson, writeJson } from '../lib/storage';
 import type { LayoutPreset } from '../state/workspace';
-import { same } from './json';
+import { same, sameItem } from './json';
 
 /**
  * What this device remembers about its own edits: when something was changed and what was deleted. Without it a missing drawing
@@ -9,7 +10,7 @@ import { same } from './json';
 export interface Notes {
   /** Goes up with everything that is sent. If it is behind the sync state, the latest local changes were never saved to disk. */
   mark: number;
-  /** `drawings/<market>`, `layout` or `watchlist` → id → time of the last edit. */
+  /** `drawings/<market>`, `watchlist`, or a kind of `Items` (layouts, scripts, projects) → id → time of the last edit. */
   t: Record<string, Record<string, number>>;
   /** The same for deletions. Contains those of the other devices as well. */
   gone: Record<string, Record<string, number>>;
@@ -27,10 +28,13 @@ export const NO_NOTES: Notes = {
 };
 export const drawingsRec = (name: string) => `drawings/${name}`;
 
+/** `setup`: the open charts. `workspace`: scripts and Studio projects, only synced with Cloud Pro. */
+export type Changed = 'content' | 'setup' | 'workspace';
+
 export class LocalNotes {
   private layouts: readonly LayoutPreset[] | null = null;
   private watched: readonly string[] | null = null;
-  private readonly listeners = new Set<(what: 'content' | 'setup') => void>();
+  private readonly listeners = new Set<(what: Changed) => void>();
 
   constructor(
     private readonly load: () => Notes | null,
@@ -45,11 +49,11 @@ export class LocalNotes {
   set(n: Notes): boolean {
     return this.store(n);
   }
-  onChange(cb: (what: 'content' | 'setup') => void): () => void {
+  onChange(cb: (what: Changed) => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
   }
-  changed(what: 'content' | 'setup'): void {
+  changed(what: Changed): void {
     for (const l of this.listeners) l(what);
   }
 
@@ -61,7 +65,7 @@ export class LocalNotes {
     this.changed('content');
   }
 
-  private edit(rec: string, edited: string[], deleted: string[]): void {
+  private edit(rec: string, edited: string[], deleted: string[], what: Changed = 'content'): void {
     const n = this.get();
     if (!n || (!edited.length && !deleted.length)) return;
     const t = { ...n.t[rec] };
@@ -86,7 +90,7 @@ export class LocalNotes {
       gone: { ...n.gone, [rec]: gone },
       far: n.far.filter((x) => !mine.has(x)),
     });
-    this.changed('content');
+    this.changed(what);
   }
 
   /** The user (or undo, or an AI agent) changed the drawings of a market. Call before they are saved. */
@@ -113,6 +117,22 @@ export class LocalNotes {
       before.filter((p) => !now.has(p.id)).map((p) => p.id),
     );
   }
+  /** The user (or an AI agent) changed scripts or projects. */
+  workspace<T extends { id: string }>(
+    kind: 'script' | 'installed' | 'project',
+    before: readonly T[],
+    after: readonly T[],
+  ): void {
+    if (!this.get()) return;
+    const old = new Map(before.map((x) => [x.id, x]));
+    const now = new Set(after.map((x) => x.id));
+    this.edit(
+      kind,
+      after.filter((x) => !sameItem(old.get(x.id), x)).map((x) => x.id),
+      before.filter((x) => !now.has(x.id)).map((x) => x.id),
+      'workspace',
+    );
+  }
   /** The watchlist as it is now. Compares with the last call. */
   watchlist(list: readonly string[]): void {
     const before = this.watched;
@@ -131,3 +151,9 @@ export class LocalNotes {
     this.layouts = list;
   }
 }
+
+export const NOTES_KEY = 'openwick.sync.notes.v1';
+export const notes = new LocalNotes(
+  () => readJson<Notes>(NOTES_KEY),
+  (n) => writeJson(NOTES_KEY, n),
+);

@@ -1,5 +1,4 @@
 import type { Drawing } from '@openwick/chart';
-import type { LayoutPreset } from '../state/workspace';
 import { canonical, same } from './json';
 
 /**
@@ -94,11 +93,11 @@ export function mergeList<T extends { id: string }>(
   return { doc, lost };
 }
 /** An edit made on the basis of `shown`, applied to what is stored by now. Returns `edited` itself if nothing else changed. */
-export function withOthers(
-  shown: readonly Drawing[],
-  edited: Drawing[],
-  stored: readonly Drawing[],
-): Drawing[] {
+export function withOthers<T extends { id: string }>(
+  shown: readonly T[],
+  edited: T[],
+  stored: readonly T[],
+): T[] {
   if (same(shown, stored)) return edited;
   const before = new Map(shown.map((d) => [d.id, d]));
   const now = new Map(stored.map((d) => [d.id, d]));
@@ -120,33 +119,50 @@ export const sameList = <T extends { id: string }>(
   same(a?.items ?? [], b?.items ?? []) &&
   same(Object.keys(a?.removed ?? {}).sort(), Object.keys(b?.removed ?? {}).sort());
 
-/** A saved layout, or that it was deleted. */
-export type LayoutDoc = { layout: LayoutPreset; t: number } | { gone: number };
-export const sameLayout = (a: LayoutDoc | null, b: LayoutDoc | null): boolean =>
+/** A whole thing with a name (layout, script, project), or that it was deleted. */
+export type Doc<T> = { item: T; t: number } | { gone: number };
+/** What differs between the kinds. */
+export interface Rules<T> {
+  equal(a: T, b: T): boolean;
+  /** Changed on both sides: one version with both changes, or null when that is not possible. `base` is null in a first sync. */
+  join(base: T | null, mine: T, theirs: T): T | null;
+}
+export const sameDoc = <T>(
+  a: Doc<T> | null,
+  b: Doc<T> | null,
+  equal: (a: T, b: T) => boolean,
+): boolean =>
   a === null || b === null
     ? a === b
     : 'gone' in a || 'gone' in b
       ? 'gone' in a && 'gone' in b
-      : same(a.layout, b.layout);
+      : equal(a.item, b.item);
 
-export function mergeLayout(
-  base: LayoutDoc | null,
-  local: LayoutDoc | null,
-  remote: LayoutDoc | null,
-): { doc: LayoutDoc | null; lost: LayoutPreset | null; both: LayoutPreset | null } {
+export function mergeDoc<T>(
+  rules: Rules<T>,
+  base: Doc<T> | null,
+  local: Doc<T> | null,
+  remote: Doc<T> | null,
+): { doc: Doc<T> | null; lost: T | null; both: T | null } {
+  const eq = (a: Doc<T> | null, b: Doc<T> | null) => sameDoc(a, b, rules.equal);
   const l = local ?? base;
   const r = remote ?? base;
-  const done = (doc: LayoutDoc | null) => ({ doc, lost: null, both: null });
-  if (!l || !r || sameLayout(l, r)) return done(l ?? r);
-  if (base && sameLayout(l, base)) return done(r);
-  if (base && sameLayout(r, base)) return done(l);
+  const done = (doc: Doc<T> | null) => ({ doc, lost: null, both: null });
+  if (!l || !r || eq(l, r)) return done(l ?? r);
+  if (base && eq(l, base)) return done(r);
+  if (base && eq(r, base)) return done(l);
   if ('gone' in l || 'gone' in r) {
     if (base) return done('gone' in l ? r : l);
-    const at = (x: LayoutDoc) => ('gone' in x ? x.gone : x.t);
-    return done(at(l) === at(r) ? ('gone' in l ? l : r) : at(l) > at(r) ? l : r);
+    const at = (x: Doc<T>) => ('gone' in x ? x.gone : x.t);
+    const win = at(l) === at(r) ? ('gone' in l ? l : r) : at(l) > at(r) ? l : r;
+    // This device does not know if the deletion was about this version, so it can be brought back.
+    const other = win === l ? r : l;
+    return { doc: win, lost: 'gone' in win && 'item' in other ? other.item : null, both: null };
   }
-  // Changed on both devices: the server's stays and this one becomes a second layout.
-  if (base) return { doc: r, lost: null, both: l.layout };
-  const mine = l.t !== r.t ? l.t > r.t : canonical(l.layout) > canonical(r.layout);
-  return { doc: mine ? l : r, lost: (mine ? r : l).layout, both: null };
+  const item = rules.join(base && 'item' in base ? base.item : null, l.item, r.item);
+  if (item) return done({ item, t: Math.max(l.t, r.t) });
+  // Changed on both devices: the server's stays and this one becomes a second one.
+  if (base) return { doc: r, lost: null, both: l.item };
+  const mine = l.t !== r.t ? l.t > r.t : canonical(l.item) > canonical(r.item);
+  return { doc: mine ? l : r, lost: (mine ? r : l).item, both: null };
 }
