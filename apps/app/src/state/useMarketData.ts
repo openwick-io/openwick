@@ -168,6 +168,7 @@ export function useMarketData(opts: {
               onTickRef.current?.(symbol, timeframe, c, closed, arr);
               scheduleBump();
             },
+            current: () => candlesRef.current[candlesRef.current.length - 1],
             onStatus: (s) => {
               setLive(s);
               if (s !== 'live') return;

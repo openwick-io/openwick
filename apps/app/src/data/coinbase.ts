@@ -180,6 +180,7 @@ export class CoinbaseStream implements StreamingProvider {
       (data) => {
         const t = parseCoinbaseTick(data);
         if (!t || t.product !== product) return;
+        builder.sync(h.current?.());
         const r = builder.push(t.price, t.size, t.time);
         if (!r) return;
         if (r.closed) h.onBar(r.closed, true);

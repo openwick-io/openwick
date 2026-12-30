@@ -15,6 +15,36 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     );
   });
 
+/** A request can hang forever on a connection that died while the device slept. */
+const TIMEOUT_MS = 20_000;
+
+/** Fails when `run` takes too long, and stops the request. */
+async function withTimeout<T>(
+  ms: number,
+  outer: AbortSignal | undefined,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const ctrl = new AbortController();
+  const stop = () => ctrl.abort(outer?.reason);
+  if (outer?.aborted) stop();
+  outer?.addEventListener('abort', stop);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      run(ctrl.signal),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('Timeout'));
+          ctrl.abort();
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', stop);
+  }
+}
+
 export interface FetchJsonOptions {
   signal?: AbortSignal;
   /** Name shown in error messages, e.g. `Bybit`. */
@@ -24,6 +54,8 @@ export interface FetchJsonOptions {
   /** Retries on HTTP 429 / 5xx / network errors. Default 3. */
   retries?: number;
   fetchImpl?: typeof fetch;
+  /** For one try, answer included. Default 20 s. */
+  timeoutMs?: number;
   /** Test hook: replaces real sleeping. */
   sleepImpl?: (ms: number) => Promise<void>;
 }
@@ -49,8 +81,17 @@ export async function fetchJson(url: string, o: FetchJsonOptions): Promise<unkno
     lastCall.set(host, next);
     if (next > now) await wait(next - now);
     let res: Response;
+    let body: { json: unknown } | { bad: unknown } | null = null;
     try {
-      res = await doFetch(url, { signal: o.signal });
+      res = await withTimeout(o.timeoutMs ?? TIMEOUT_MS, o.signal, async (signal) => {
+        const r = await doFetch(url, { signal });
+        if (r.ok)
+          body = await r.json().then(
+            (json: unknown) => ({ json }),
+            (bad: unknown) => ({ bad }),
+          );
+        return r;
+      });
     } catch (e) {
       if (o.signal?.aborted || e instanceof DataError) throw e;
       if (attempt < retries) {
@@ -66,11 +107,10 @@ export async function fetchJson(url: string, o: FetchJsonOptions): Promise<unkno
       continue;
     }
     if (!res.ok) throw new DataError(`${o.label} returned HTTP ${res.status}`);
-    try {
-      return await res.json();
-    } catch (e) {
-      throw new DataError(`${o.label} sent a response that is not JSON`, e);
-    }
+    const b = body as { json: unknown } | { bad: unknown } | null;
+    if (b && 'json' in b) return b.json;
+    if (o.signal?.aborted) throw o.signal.reason;
+    throw new DataError(`${o.label} sent a response that is not JSON`, b?.bad);
   }
 }
 

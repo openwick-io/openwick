@@ -27,8 +27,12 @@ impl BinanceClient {
 
     /// Point the client elsewhere (a proxy, `api.binance.us`, or a mock server in tests).
     pub fn with_base_url(base_url: impl Into<String>) -> Self {
+        let http = reqwest::Client::builder();
+        // A phone that slept may still hold a dead connection: give up, so that the app can ask again.
+        #[cfg(not(target_arch = "wasm32"))]
+        let http = http.timeout(std::time::Duration::from_secs(20));
         Self {
-            http: reqwest::Client::new(),
+            http: http.build().unwrap_or_default(),
             base_url: base_url.into().trim_end_matches('/').to_string(),
         }
     }

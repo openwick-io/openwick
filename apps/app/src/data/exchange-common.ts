@@ -74,6 +74,10 @@ export class CandleBuilder {
   ) {
     this.cur = seed ? { ...seed } : null;
   }
+  /** The chart knows this bar better: it was read from the exchange after a break. */
+  sync(known: Candle | undefined): void {
+    if (known && (!this.cur || known.time >= this.cur.time)) this.cur = { ...known };
+  }
   /** Returns the updated live bar and, when a new bar started, the bar that just closed. */
   push(price: number, size: number, timeMs: number): { bar: Candle; closed?: Candle } | null {
     if (![price, size, timeMs].every(Number.isFinite)) return null;

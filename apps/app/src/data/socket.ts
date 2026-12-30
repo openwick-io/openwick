@@ -40,8 +40,9 @@ export class ReconnectingSocket {
   };
 
   private readonly onWake = () => {
-    if (document.hidden || Date.now() - this.heard < WAKE_MS || navigator.onLine === false) return;
-    this.onOnline();
+    if (document.hidden || navigator.onLine === false) return;
+    // Without a socket the next try may be half a minute away.
+    if (!this.ws || Date.now() - this.heard >= WAKE_MS) this.onOnline();
   };
 
   constructor(
