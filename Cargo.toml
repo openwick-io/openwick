@@ -8,7 +8,7 @@ exclude = ["openwick-engine", "vendor"]
 default-members = ["crates/core", "crates/mcp", "crates/trade", "crates/exchange"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.8.1"
 license = "AGPL-3.0-only"
 edition = "2021"
 rust-version = "1.77"
