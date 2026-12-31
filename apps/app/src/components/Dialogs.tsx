@@ -1,5 +1,5 @@
 import { AgentSettings } from './AgentSettings';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   SOURCES,
   getIndicator,
@@ -269,11 +269,11 @@ export function SettingsDialog(p: {
   showVolume: boolean;
   embedded: boolean;
   mock: boolean;
-  signedIn: boolean;
+  /** Who is signed in, and account sync. */
+  account: ReactNode;
   platformUrl: string;
   /** Returns false when the URL is invalid. */
   onPlatformUrl(url: string): boolean;
-  onOpenAuth(): void;
   focusMarket: boolean;
   focusAgents: boolean;
   libraryUrl: string;
@@ -328,8 +328,8 @@ export function SettingsDialog(p: {
             </section>
           )}
           {section === 'Account' && (
-            <section className={p.focusMarket ? 'highlight' : ''}>
-              <h4>Connect marketplace</h4>
+            <section className="account-settings">
+              <h4>Account</h4>
               {p.mock ? (
                 <p className="muted">
                   Using the built-in mock marketplace (?mockmarket=1). Nothing leaves your machine.
@@ -339,24 +339,8 @@ export function SettingsDialog(p: {
                   Running inside openwick.io: your website session is used automatically. Sign in on
                   the website to see your subscriptions.
                 </p>
-              ) : p.signedIn ? (
-                <>
-                  <p className="muted">
-                    Connected to <b>{p.platformUrl}</b>.
-                  </p>
-                  <button type="button" className="btn danger" onClick={p.onDisconnect}>
-                    Sign out
-                  </button>
-                </>
               ) : (
-                <>
-                  <p className="muted">
-                    Optional. Sign in with Google or GitHub to use the marketplace.
-                  </p>
-                  <button type="button" className="btn primary" onClick={p.onOpenAuth}>
-                    Connect…
-                  </button>
-                </>
+                p.account
               )}
             </section>
           )}

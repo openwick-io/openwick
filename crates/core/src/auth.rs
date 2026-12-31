@@ -17,6 +17,8 @@ pub const MAX_REQUEST_BYTES: usize = 8 * 1024;
 pub const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maximum size of a keychain value.
 pub const MAX_KEYCHAIN_VALUE_BYTES: usize = 16 * 1024;
+/// Android: marks a value that was encrypted with the key from the Android Keystore.
+pub const SEALED_PREFIX: &str = "ks1:";
 /// Keychain keys must start with this prefix.
 pub const KEYCHAIN_KEY_PREFIX: &str = "auth.";
 
@@ -36,8 +38,8 @@ pub enum ParseError {
     BadRequest,
     /// Path is not `/callback`.
     NotFound,
-    /// The IdP / platform returned `error=` (and optionally `error_description=`).
-    Provider(String),
+    /// The platform returned `error=` (and optionally `error_description=`), for the sign-in with this `state`.
+    Provider { message: String, state: String },
     /// `code` or `state` missing or empty.
     MissingParam(&'static str),
 }
@@ -51,10 +53,6 @@ pub enum LoopbackError {
     Cancelled,
     #[error("sign-in failed: {0}")]
     Provider(String),
-    #[error("sign-in response was incomplete: missing {0}")]
-    Missing(&'static str),
-    #[error("sign-in state mismatch")]
-    StateMismatch,
     #[error("could not listen on the loopback interface: {0}")]
     Bind(String),
 }
@@ -132,9 +130,10 @@ pub fn parse_callback(head: &str) -> Result<Callback, ParseError> {
             Some(d) => format!("{e}: {d}"),
             None => e,
         };
-        return Err(ParseError::Provider(
-            msg.chars().filter(|c| !c.is_control()).take(200).collect(),
-        ));
+        return Err(ParseError::Provider {
+            message: msg.chars().filter(|c| !c.is_control()).take(200).collect(),
+            state: state.unwrap_or_default(),
+        });
     }
     match (
         code.filter(|c| !c.is_empty()),
@@ -143,15 +142,6 @@ pub fn parse_callback(head: &str) -> Result<Callback, ParseError> {
         (Some(code), Some(state)) => Ok(Callback { code, state }),
         (None, _) => Err(ParseError::MissingParam("code")),
         (_, None) => Err(ParseError::MissingParam("state")),
-    }
-}
-
-/// Returns the callback if `state` matches `expected` (constant time).
-pub fn check_state(cb: Callback, expected: &str) -> Result<Callback, LoopbackError> {
-    if ct_eq(&cb.state, expected) {
-        Ok(cb)
-    } else {
-        Err(LoopbackError::StateMismatch)
     }
 }
 
@@ -200,20 +190,22 @@ fn read_head(stream: &mut TcpStream) -> Option<String> {
 }
 
 type Outcome = Result<Callback, LoopbackError>;
+/// What a request brought, with the `state` it named. `None`: the listener itself stopped.
+type Arrival = (Option<String>, Outcome);
 
 /// A running one-shot loopback listener.
 #[derive(Debug)]
 pub struct Loopback {
     port: u16,
     cancel: Arc<AtomicBool>,
-    rx: Receiver<Outcome>,
+    rx: Receiver<Arrival>,
 }
 
 impl Loopback {
-    /// Binds `127.0.0.1:<random port>` and serves in a background thread until one valid callback arrives
-    /// (success or `error=`), the timeout passes, or [`Loopback::cancel`] is called. Stray requests (wrong path,
-    /// wrong method, oversized, malformed) get 404/400/405 and do not consume the attempt; the listener closes
-    /// right after the first real callback.
+    /// Binds `127.0.0.1:<random port>` and serves in a background thread until the callback with the right
+    /// `state` arrives (success or `error=`), the timeout passes, or [`Loopback::cancel`] is called. Any program on
+    /// this computer can send requests here, so all others (wrong path, method or `state`, incomplete, oversized)
+    /// do not end the attempt.
     pub fn start(timeout: Duration) -> Result<Self, LoopbackError> {
         let listener = TcpListener::bind(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)))
             .map_err(|e| LoopbackError::Bind(e.to_string()))?;
@@ -229,25 +221,27 @@ impl Loopback {
         let flag = cancel.clone();
         let deadline = Instant::now() + timeout;
         thread::spawn(move || {
-            let outcome = loop {
+            let end = loop {
                 if flag.load(Ordering::Relaxed) {
-                    break Err(LoopbackError::Cancelled);
+                    break LoopbackError::Cancelled;
                 }
                 if Instant::now() >= deadline {
-                    break Err(LoopbackError::Timeout);
+                    break LoopbackError::Timeout;
                 }
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         let _ = stream.set_nonblocking(false);
                         if let Some(o) = serve_one(&mut stream) {
-                            break o;
+                            if tx.send(o).is_err() {
+                                return;
+                            }
                         }
                     }
                     Err(_) => thread::sleep(Duration::from_millis(20)),
                 }
             };
             drop(listener);
-            let _ = tx.send(outcome);
+            let _ = tx.send((None, Err(end)));
         });
         Ok(Self { port, cancel, rx })
     }
@@ -261,12 +255,14 @@ impl Loopback {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
-    /// Blocks until the callback arrives, then checks `state`.
+    /// Blocks until the callback with this `state` arrives (compared in constant time). Closes the listener.
     pub fn wait(self, expected_state: &str) -> Outcome {
-        match self.rx.recv() {
-            Ok(Ok(cb)) => check_state(cb, expected_state),
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err(LoopbackError::Cancelled),
+        loop {
+            match self.rx.recv() {
+                Ok((Some(state), _)) if !ct_eq(&state, expected_state) => {}
+                Ok((_, outcome)) => return outcome,
+                Err(_) => return Err(LoopbackError::Cancelled),
+            }
         }
     }
 }
@@ -277,8 +273,8 @@ impl Drop for Loopback {
     }
 }
 
-/// Handles one connection. `Some(outcome)` ends the attempt, `None` keeps listening.
-fn serve_one(stream: &mut TcpStream) -> Option<Outcome> {
+/// Handles one connection. `None`: not a callback at all.
+fn serve_one(stream: &mut TcpStream) -> Option<Arrival> {
     let Some(head) = read_head(stream) else {
         respond(stream, "400 Bad Request", "Bad request");
         return None;
@@ -286,20 +282,19 @@ fn serve_one(stream: &mut TcpStream) -> Option<Outcome> {
     match parse_callback(&head) {
         Ok(cb) => {
             respond(stream, "200 OK", &PAGE.replace("%TITLE%", "Signed in"));
-            Some(Ok(cb))
+            Some((Some(cb.state.clone()), Ok(cb)))
         }
-        Err(ParseError::Provider(msg)) => {
+        Err(ParseError::Provider { message, state }) => {
             respond(
                 stream,
                 "200 OK",
                 &PAGE.replace("%TITLE%", "Sign-in was not completed"),
             );
-            Some(Err(LoopbackError::Provider(msg)))
+            Some((Some(state), Err(LoopbackError::Provider(message))))
         }
-        Err(ParseError::MissingParam(p)) => {
+        Err(ParseError::MissingParam(_)) => {
             respond(stream, "400 Bad Request", "Missing parameter");
-            // A callback that lacks code/state is a failed attempt, not a stray request.
-            Some(Err(LoopbackError::Missing(p)))
+            None
         }
         Err(ParseError::NotFound) => {
             respond(stream, "404 Not Found", "Not found");
@@ -435,7 +430,13 @@ mod tests {
             "/callback?error=access_denied&error_description=No%20thanks&state=s",
         ))
         .unwrap_err();
-        assert_eq!(e, ParseError::Provider("access_denied: No thanks".into()));
+        assert_eq!(
+            e,
+            ParseError::Provider {
+                message: "access_denied: No thanks".into(),
+                state: "s".into()
+            }
+        );
     }
 
     #[test]
@@ -471,16 +472,9 @@ mod tests {
 
     #[test]
     fn state_check() {
-        let cb = Callback {
-            code: "c".into(),
-            state: "abc".into(),
-        };
-        assert!(check_state(cb.clone(), "abc").is_ok());
-        assert_eq!(
-            check_state(cb.clone(), "abd"),
-            Err(LoopbackError::StateMismatch)
-        );
-        assert_eq!(check_state(cb, "ab"), Err(LoopbackError::StateMismatch));
+        assert!(ct_eq("abc", "abc"));
+        assert!(!ct_eq("abc", "abd"));
+        assert!(!ct_eq("abc", "ab"));
         assert!(ct_eq("", ""));
     }
 
@@ -512,16 +506,29 @@ mod tests {
                 state: "s1".into()
             }
         );
-        // Listener is closed: only one callback is ever accepted.
+        // The listener is closed: only one callback is ever accepted.
         thread::sleep(Duration::from_millis(100));
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
     }
 
     #[test]
-    fn loopback_state_mismatch_and_error() {
+    fn other_programs_cannot_end_the_sign_in() {
         let lb = Loopback::start(Duration::from_secs(10)).unwrap();
+        for stray in [
+            "/callback?code=c&state=evil",
+            "/callback?error=access_denied&state=evil",
+            "/callback?error=access_denied",
+            "/callback?code=c",
+            "/callback",
+        ] {
+            roundtrip(&lb, get(stray).as_bytes());
+        }
+        roundtrip(&lb, get("/callback?code=real&state=good").as_bytes());
+        assert_eq!(lb.wait("good").unwrap().code, "real");
+
+        let lb = Loopback::start(Duration::from_millis(300)).unwrap();
         roundtrip(&lb, get("/callback?code=c&state=evil").as_bytes());
-        assert_eq!(lb.wait("good"), Err(LoopbackError::StateMismatch));
+        assert_eq!(lb.wait("good"), Err(LoopbackError::Timeout));
 
         let lb = Loopback::start(Duration::from_secs(10)).unwrap();
         roundtrip(&lb, get("/callback?error=access_denied&state=s").as_bytes());

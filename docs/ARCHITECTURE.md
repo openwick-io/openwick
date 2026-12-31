@@ -161,7 +161,7 @@ mounted underneath so markers survive closing it). No network, no account.
   needs no account: whenever the Marketplace section is open, `useMarketBrowse`
   (`components/MarketListing.tsx`) asks `GET {site}/api/v1/listings` (public, no token) per search / kind / sort,
   24 at a time with the server's `next_cursor`; `market/listings.ts` is the fetch client. When not
-  connected the tagline offers "Connect to Openwick" (for later purchases); subscribed feeds (`props.feed`, signed
+  connected the tagline offers "Sign in" (for later purchases); subscribed feeds (`props.feed`, signed
   in only) are shown first. `ListingView` is the detail (file tabs, read-only, highlighted by the shared
   package). Paid or closed listings (`from_price_cents > 0` or `source_mode: 'closed'`) get no code view, only a
   link to openwick.io. Install keeps an offline copy as an `InstalledScript` with id `market:<slug>` (`ScriptStore.installRemote`);
@@ -200,3 +200,29 @@ exposed through other bindings.
 The Tauri window has a restrictive CSP and only `core:default` permissions; network access happens
 in Rust, so no HTTP plugin permission is granted. No telemetry. The app handles no secrets today;
 user-supplied API keys will need OS keychain storage on desktop before they are supported.
+
+## Cloud status
+
+`src/cloud/status.ts` has one small type for "how is this part of the cloud doing" (off, ok, busy, problem). Account sync
+turns its state into one (`src/sync/status.ts`). `App.tsx` passes the most important one to the cloud button in the top bar
+and the phone header, and Settings → Account shows a `CloudCard` for each part (`components/Cloud.tsx`), next to the plan of the account (`src/cloud/plan.ts`). A new part needs a
+function that returns its status, an entry in `mostImportant([...])` and a card.
+
+## Scripts and Studio projects in account sync
+
+Layouts, own scripts, installed scripts and Studio projects go through one merge (`mergeItems` in `src/sync/engine.ts`). What
+differs is in `src/sync/items.ts`: how a record is checked, what counts as a change, and what happens when two devices changed
+the same thing. Projects are merged file by file; the same file on both sides gives two projects, and an open Studio goes on
+with the one of this device. Scripts stay twice. Of an installed script the newer version wins.
+
+The server says which kinds the plan contains. For scripts and projects that is only Cloud Pro: otherwise nothing of them is sent.
+The stores (`src/scripts/store.ts`, `src/studio/store.ts`) note edits for sync and read what is stored before they write, because
+another window or sync may have changed it. Without room, or while the user types, only that kind waits.
+
+## Paper trading on several devices
+
+Two paper accounts cannot be added up, so with account sync one device runs it and fills its orders, and the others show it.
+`PaperStore` (`src/trade/paper.ts`) asks its `link` before it writes. Before every order of the user, `SyncController.paperTurn`
+makes this device the one that runs it: it fetches the newest state, saves it with its own id, and goes on only when the server
+has accepted that. If the account changed on the way, the order is not placed and the user sees the new state first. The rules for
+merging are in `mergePaper` (`src/sync/engine.ts`). The demo account is never synced.

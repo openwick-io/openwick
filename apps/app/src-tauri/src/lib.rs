@@ -58,7 +58,9 @@ pub fn run() {
     let builder = background::install(builder).manage(exchange::Exchange::default());
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(mobile)]
-    let builder = builder.plugin(tauri_plugin_opener::init());
+    let builder = builder
+        .plugin(tauri_plugin_opener::init())
+        .plugin(auth::store::init());
     // Keys are typed in the main window: it must never become a page from the internet that looks the same.
     #[cfg(desktop)]
     let builder = builder.plugin(

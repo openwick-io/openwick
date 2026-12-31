@@ -1,11 +1,15 @@
-/** Studio persistence (localStorage, same conventions as scripts/store.ts). Nothing leaves the device. */
+/** Studio persistence (localStorage, same conventions as scripts/store.ts). Only account sync with Cloud Pro sends it anywhere. */
 import { ENTRY, LIMITS, validatePath } from '@openwick/studio';
 import { readJson, writeJson } from '../lib/storage';
+import { same } from '../sync/json';
+import { notes } from '../sync/notes';
 import type { Files } from './project';
 import { TEMPLATES } from './templates';
 
 export const STUDIO_KEY = 'openwick.studio.v1';
 export const MAX_PROJECTS = 40;
+/** The editor warns above 64 KB. A file that is somewhat larger is kept anyway, so that nothing the user typed is gone. */
+const MAX_STORED = 16 * LIMITS.fileBytes;
 
 export interface StudioProject {
   id: string;
@@ -24,8 +28,10 @@ export interface StudioState {
 export interface LiveStudio {
   /** Saves what the user has typed. */
   flush(): void;
-  /** Shows what is stored now. */
-  reload(): void;
+  /** Shows what is stored now. `stay`: another window saved it, so the open project stays open here. */
+  reload(stay?: boolean): void;
+  /** The user is typing. */
+  busy(): boolean;
 }
 let live: LiveStudio | null = null;
 export const liveStudio = (): LiveStudio | null => live;
@@ -56,11 +62,11 @@ export function defaultState(): StudioState {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
-function sanitizeProject(v: unknown): StudioProject | null {
+export function sanitizeProject(v: unknown): StudioProject | null {
   if (!isObj(v) || typeof v.id !== 'string' || !isObj(v.files)) return null;
   const files: Files = {};
   for (const [p, src] of Object.entries(v.files)) {
-    if (typeof src !== 'string' || src.length > LIMITS.fileBytes) continue;
+    if (typeof src !== 'string' || src.length > MAX_STORED) continue;
     if (Object.keys(files).length >= LIMITS.files) break;
     if (validatePath(p, Object.keys(files)) !== null) continue;
     files[p] = src;
@@ -96,9 +102,60 @@ export function loadStudio(): StudioState {
   return sanitizeStudio(readJson<unknown>(STUDIO_KEY));
 }
 
-/** `orNothing`: when it does not fit, what was stored stays and the answer is false. */
+/** The projects that are really stored, without the one a new Studio starts with. */
+export function storedProjects(): StudioProject[] {
+  const raw = readJson<{ projects?: unknown }>(STUDIO_KEY);
+  return Array.isArray(raw?.projects) && raw.projects.length ? sanitizeStudio(raw).projects : [];
+}
+
+/** A template nobody has changed. It is on every device already. */
+const untouched = (p: StudioProject): boolean =>
+  TEMPLATES.some((t) => t.name === p.name && same(t.files, p.files));
+
+/** An edit of the user or an agent. `orNothing`: when it does not fit, what was stored stays and the answer is false. */
 export function saveStudio(s: StudioState, orNothing = false): boolean {
-  return writeJson(STUDIO_KEY, s, orNothing);
+  const before = notes.get() ? storedProjects() : [];
+  const old = new Set(before.map((p) => p.id));
+  if (!writeJson(STUDIO_KEY, s, orNothing) && orNothing) return false;
+  notes.workspace(
+    'project',
+    before,
+    s.projects.filter((p) => old.has(p.id) || !untouched(p)),
+  );
+  return true;
+}
+
+/** Not of interest for other devices: a template that was never edited. */
+const hidden = (p: StudioProject): boolean =>
+  untouched(p) && notes.get()?.t.project?.[p.id] === undefined;
+/** For sync: the projects of the user, with what was just typed. */
+export function projectsToSync(): StudioProject[] {
+  live?.flush();
+  return storedProjects().filter((p) => !hidden(p));
+}
+/** From sync. `copies`: of a project that was changed on two devices, the one with the text of this device. */
+export function applyProjects(
+  list: StudioProject[],
+  copies: ReadonlyMap<string, string> = new Map(),
+): 'done' | 'full' | 'busy' {
+  const now = loadStudio();
+  const active = copies.get(now.activeId) ?? now.activeId;
+  const shown = (l: StudioProject[]) => l.find((p) => p.id === now.activeId);
+  if (live?.busy() && !same(shown(now.projects)?.files, shown(list)?.files)) {
+    const stored = shown(storedProjects());
+    if (stored && !hidden(stored)) return 'busy';
+  }
+  const here = new Set(list.map((p) => p.id));
+  const stored = storedProjects();
+  // Only the project a new Studio starts with, never touched: it gives way.
+  const starter = stored.length === 1 && list.length > 0;
+  const mine = starter ? [] : stored.filter((p) => hidden(p) && !here.has(p.id));
+  const projects = [...list, ...mine].slice(0, Math.max(MAX_PROJECTS, list.length));
+  const activeId = projects.some((p) => p.id === active) ? active : (projects[0]?.id ?? '');
+  if (!writeJson(STUDIO_KEY, { v: 1, projects, activeId } satisfies StudioState, true))
+    return 'full';
+  live?.reload();
+  return 'done';
 }
 
 /**

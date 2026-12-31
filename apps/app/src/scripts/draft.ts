@@ -9,6 +9,8 @@ export interface EditorDraft {
   source: string;
   /** Matches what is stored in My scripts. */
   saved: boolean;
+  /** The stored source this one started from: sync may change it meanwhile. */
+  base?: string;
 }
 
 export function resolveKind(d: Pick<EditorDraft, 'kind' | 'source'>): ScriptKind {

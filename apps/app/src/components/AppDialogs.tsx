@@ -8,6 +8,7 @@ import { savePlatformUrl, type createAuthSession } from '../market';
 import { LIBRARY_URL_KEY } from '../scripts/library-url';
 import type { MyScript } from '../scripts/types';
 import type { useAuth } from '../state/useAuth';
+import type { SyncUi } from '../state/useSync';
 import type { useMarketplace } from '../state/useMarketplace';
 import type { StudyConfig, Workspace } from '../state/workspace';
 import { addProjectToStore } from '../studio/store';
@@ -15,6 +16,8 @@ import { AlertDialog } from './AlertDialog';
 import { AuthDialog } from './AuthDialog';
 import { ScriptSettingsDialog, SettingsDialog, StudySettingsDialog, TextDialog } from './Dialogs';
 import type { AddScriptSpec } from './Library';
+import type { CloudStatus } from '../cloud/status';
+import { AccountSettings } from './SyncSection';
 import type { useToasts } from './Toasts';
 
 const LibraryDialog = lazy(() => import('./Library').then((m) => ({ default: m.LibraryDialog })));
@@ -57,6 +60,8 @@ interface Props {
   embedded: boolean;
   auth: ReturnType<typeof createAuthSession> | null;
   authState: ReturnType<typeof useAuth>;
+  sync: SyncUi;
+  syncState: CloudStatus | null;
   platformUrl: string;
   onPlatformUrl: (url: string) => void;
   onDisconnect: () => void;
@@ -89,6 +94,8 @@ export function AppDialogs({
   embedded,
   auth,
   authState,
+  sync,
+  syncState,
   platformUrl,
   onPlatformUrl,
   onDisconnect,
@@ -195,7 +202,20 @@ export function AppDialogs({
           showVolume={ws.showVolume}
           embedded={embedded}
           mock={mock}
-          signedIn={authState.status === 'signed-in'}
+          account={
+            <AccountSettings
+              user={authState.status === 'signed-in' ? authState.user : null}
+              status={syncState}
+              offline={authState.offline}
+              sync={sync}
+              siteUrl={siteUrl}
+              platformUrl={platformUrl}
+              onSignIn={() => setDialog({ kind: 'auth' })}
+              onSignOut={onDisconnect}
+              onRemove={() => auth?.signOut() ?? Promise.resolve()}
+              onDone={() => setDialog(null)}
+            />
+          }
           platformUrl={platformUrl}
           onPlatformUrl={(u) => {
             const n = savePlatformUrl(u);
@@ -205,7 +225,6 @@ export function AppDialogs({
             }
             return n !== null;
           }}
-          onOpenAuth={() => setDialog({ kind: 'auth' })}
           focusMarket={dialog.market === true}
           focusAgents={dialog.agents === true}
           libraryUrl={library.setting}

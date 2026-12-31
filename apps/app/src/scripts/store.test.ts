@@ -74,4 +74,15 @@ describe('ScriptStore', () => {
     expect(Object.keys(s.installed)).toEqual(['y']);
     expect(s.mine.map((m) => m.id)).toEqual(['m']);
   });
+
+  it('does not undo what another window or sync saved meanwhile', () => {
+    const kv = memory();
+    const [a, b] = [new ScriptStore(kv), new ScriptStore(kv)];
+    const one = a.saveMine({ name: 'One', source: 'x' });
+    b.saveMine({ name: 'Two', source: 'y' });
+    expect(new ScriptStore(kv).get().mine.map((m) => m.name)).toEqual(['Two', 'One']);
+    a.apply({ mine: [{ ...one, source: 'from sync', updatedAt: 5 }] });
+    b.install(entry(), 'src');
+    expect(b.get().mine).toEqual([{ ...one, source: 'from sync', updatedAt: 5 }]);
+  });
 });

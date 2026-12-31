@@ -9,6 +9,8 @@ import {
   type Timeframe,
 } from '../data';
 import type { Toast } from '../components/Toasts';
+import { drawingsName } from '../state/workspace';
+import { notes } from '../sync/notes';
 import { backgroundStore, useBackground } from './background';
 import { AlertEngine } from './engine';
 import { overlayLevels } from './evaluate';
@@ -98,11 +100,13 @@ export function useAlerts(opts: {
   // Keep drawing-based alerts in step with their drawing (anchors, extend flags).
   useEffect(() => {
     if (!drawings.length) return;
+    const far = new Set(notes.get()?.far);
     alertStore.patchMany((a) => {
       const c = a.condition;
       if (c.kind !== 'drawing' || a.symbol !== symbol) return null;
       const d = drawings.find((x) => x.id === c.drawingId);
-      if (!d) return null;
+      // Moved on another device: the alert keeps its price until the drawing is moved here.
+      if (!d || far.has(`${drawingsName(symbol)}/${d.id}`)) return null;
       const same =
         JSON.stringify(d.points) === JSON.stringify(c.points) &&
         (d.extendLeft === true) === (c.extendLeft === true) &&

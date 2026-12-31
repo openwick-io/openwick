@@ -69,3 +69,18 @@ describe('script header and params', () => {
     }
   });
 });
+
+it('finds parameters quickly in a very long script', () => {
+  const start = performance.now();
+  expect(extractParams(`param("a", ${'1'.repeat(90_000)}x`)).toEqual([]);
+  expect(performance.now() - start).toBeLessThan(500);
+  const found = extractParams(
+    'param("a", 1_000)\nparam("b", -.5)\nparam("c", 2.5e-3)\nparam("d", 7)',
+  );
+  expect(found.map((p) => [p.name, p.default, p.type])).toEqual([
+    ['a', 1000, 'int'],
+    ['b', -0.5, 'float'],
+    ['c', 0.0025, 'float'],
+    ['d', 7, 'int'],
+  ]);
+});

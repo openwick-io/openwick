@@ -6,12 +6,19 @@ import { orderPrice, type Instrument, type Order } from '../../trade/types';
 import type { Trading } from '../../trade/useTrading';
 import { Icon } from '../icons';
 import { Modal } from '../ui';
-import { AccountMenu, AccountTools, ExchangeNotes, StartTrading } from './AccountMenu';
+import {
+  AccountMenu,
+  AccountTools,
+  ExchangeNotes,
+  RunsElsewhere,
+  StartTrading,
+} from './AccountMenu';
 import './trade.css';
 
 type Tab = 'positions' | 'orders' | 'history' | 'balances';
 
-const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+const when = (ms: number) =>
+  Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') : '';
 const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
 const point = (v: string) => v.replace(',', '.').trim();
 
@@ -515,6 +522,7 @@ export function TradePanel({ t, onSymbol }: { t: Trading; onSymbol(id: string): 
         )}
       </div>
       <ExchangeNotes t={t} />
+      <RunsElsewhere t={t} />
       {'partial' in t.state && t.state.partial === true && (
         <div className="acc-note" role="status">
           <span>There is more in this account than Openwick can show.</span>

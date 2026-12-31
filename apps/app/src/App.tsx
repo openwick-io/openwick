@@ -60,6 +60,10 @@ import {
 } from './market';
 import { AppDialogs, type AppDialog } from './components/AppDialogs';
 import { useAuth } from './state/useAuth';
+import { useSync } from './state/useSync';
+import { mostImportant } from './cloud/status';
+import { syncStatus } from './sync/status';
+import { notes } from './sync/notes';
 import { readJson, writeJson } from './lib/storage';
 import { applyTheme, getTheme, useThemeRevision } from './theme';
 import { useScriptDraft } from './scripts/useScriptDraft';
@@ -143,7 +147,11 @@ export function App() {
   const exitConfirm = useAndroidExitConfirm();
   const [ws, setWs] = useState<Workspace>(init.ws);
   const update = useCallback((patch: Partial<Workspace>) => setWs((w) => applyPatch(w, patch)), []);
-  useEffect(() => void writeJson(WORKSPACE_KEY, ws), [ws]);
+  useEffect(() => {
+    notes.presets(ws.presets);
+    notes.watchlist(ws.watchlist);
+    writeJson(WORKSPACE_KEY, ws);
+  }, [ws]);
 
   const [forceDemo, setForceDemo] = useState(init.demo);
   const [tool, setTool] = useState<DrawingTool>('crosshair');
@@ -310,10 +318,28 @@ export function App() {
     [init.mock, init.embedded, platformUrl],
   );
   const authState = useAuth(auth);
+  const sync = useSync({
+    auth: init.embedded || forceDemo ? null : auth,
+    base: platformUrl,
+    libraryUrl,
+    ws: wsRef,
+    setWs,
+    cells,
+    toast,
+    dismiss,
+    openSettings: () => setDialog({ kind: 'settings', market: true }),
+  });
+  const syncState =
+    !auth || init.embedded || forceDemo
+      ? null
+      : syncStatus(sync.view, authState.status, authState.offline);
+  // Every part of the cloud goes in here, and as a card into the account settings.
+  const cloud = mostImportant([syncState]);
+  const openAccount = () => setDialog({ kind: 'settings', market: true });
   // A sign-in that failed while the page was away (tampered state, denied) must be visible.
   useEffect(() => {
-    if (authState.status === 'error') setDialog({ kind: 'auth' });
-  }, [authState.status]);
+    if (authState.status === 'error' && !authState.offline) setDialog({ kind: 'auth' });
+  }, [authState.status, authState.offline]);
   // A forced sign-out (refresh token rejected) is announced once; local data is untouched.
   const lastAuthNotice = useRef<string | null>(null);
   useEffect(() => {
@@ -935,6 +961,9 @@ export function App() {
           onScreenshot={screenshot}
           onExportCsv={exportCsv}
           onSettings={() => setDialog({ kind: 'settings' })}
+          cloud={cloud}
+          plan={syncState && sync.view.plan}
+          onCloud={openAccount}
           market={market.state}
           marketMode={client?.mode ?? null}
           siteUrl={siteUrl}
@@ -977,6 +1006,9 @@ export function App() {
             onScreenshot={screenshot}
             onFullscreen={toggleFullscreen}
             onSettings={() => setDialog({ kind: 'settings' })}
+            cloud={cloud}
+            plan={syncState && sync.view.plan}
+            onCloud={openAccount}
             studio={studioOpen}
             onStudio={() => setStudioOpen((o) => !o)}
             onConnect={() => setDialog({ kind: 'auth' })}
@@ -1073,6 +1105,8 @@ export function App() {
         embedded={init.embedded}
         auth={auth}
         authState={authState}
+        sync={sync}
+        syncState={syncState}
         platformUrl={platformUrl}
         onPlatformUrl={setPlatformUrl}
         onDisconnect={disconnect}

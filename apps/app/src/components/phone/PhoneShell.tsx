@@ -1,3 +1,6 @@
+import type { PlanInfo } from '../../cloud/plan';
+import type { CloudStatus } from '../../cloud/status';
+import { CloudButton, CloudIcon } from '../Cloud';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   toolGroups,
@@ -108,6 +111,9 @@ export interface PhoneShellProps {
   marketMode: 'web' | 'token' | 'mock' | null;
   siteUrl: string;
   onConnect(): void;
+  cloud: CloudStatus | null;
+  plan: PlanInfo | null;
+  onCloud(): void;
   onDisconnect(): void;
 }
 
@@ -182,6 +188,7 @@ export function PhoneShell(p: PhoneShellProps) {
           <Icon name="indicators" size={20} />
         </button>
         <span className="spacer" />
+        {p.cloud?.kind !== 'off' && <CloudButton status={p.cloud} onClick={p.onCloud} />}
         <span className={`ph-live ${p.live}`} aria-label={`Stream: ${p.live}`} />
         <button
           type="button"
@@ -390,6 +397,7 @@ function MenuList(p: PhoneShellProps & { onPage(pg: MenuPage): void }) {
     <div className="ph-menu">
       <div className="ph-account">
         <Account
+          plan={p.plan}
           market={p.market}
           mode={p.marketMode}
           siteUrl={p.siteUrl}
@@ -397,6 +405,17 @@ function MenuList(p: PhoneShellProps & { onPage(pg: MenuPage): void }) {
           onDisconnect={p.onDisconnect}
         />
       </div>
+
+      {p.cloud && (
+        <Row
+          icon={<CloudIcon kind={p.cloud.kind} size={20} />}
+          chevron
+          onClick={p.onCloud}
+          testId="ph-menu-cloud"
+        >
+          {p.cloud.text}
+        </Row>
+      )}
 
       <h3 className="ph-section">Chart</h3>
       <div className="ph-seg" role="group" aria-label="Price scale">

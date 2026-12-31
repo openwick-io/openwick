@@ -39,7 +39,7 @@ The platform repo is separate from this one, so §5 is the contract it must impl
 ```
 App                              System browser                    Platform                     IdP
  │ generate code_verifier (43–128 random chars), state, port
- │ start loopback server on 127.0.0.1:<random port> (one request, 3 min timeout)
+ │ start loopback server on 127.0.0.1:<random port> (3 min timeout)
  │ open ──────────────────────►  GET /oauth/authorize
  │   ?client_id=openwick-app            ?response_type=code&code_challenge=S256(verifier)
  │   &redirect_uri=http://127.0.0.1:PORT/callback&state=…&device_name=…
@@ -56,7 +56,8 @@ App                              System browser                    Platform     
 - Loopback uses the exact redirect `http://127.0.0.1:<port>/callback` (RFC 8252). The platform accepts any port on
   `127.0.0.1` for `client_id=openwick-app` but nothing else (no wildcards, no `localhost` hostname, no other hosts).
 - Fallback if a port can't be bound: custom scheme `openwick://auth/callback` (registered by Tauri's deep-link plugin).
-- The loopback server answers one request, then closes. It validates `state`, ignores everything else.
+- The loopback server closes after the request with the right `state`. It ignores everything else, so another program on
+  the computer cannot end the sign-in.
 
 ### 3.2 Web build: redirect (cookie session)
 
@@ -90,6 +91,12 @@ for scripts and CI. These tokens are long-lived, scoped, individually revocable.
   (server-side script runs), `publish` (creator actions). The app asks for the first four and never requests `publish`:
   publishing is done on the website only.
 - A refresh failure (revoked/expired) drops the app back to the signed-out state with a toast; local data is untouched.
+- **Phone storage:** a file in the app's private data directory. On Android each value is encrypted with a key from the
+  Android Keystore that cannot leave the phone (`SecureStore.kt`, called from `src-tauri/src/auth.rs`); tokens that an
+  older app version stored are encrypted when they are read. The file is not part of backups.
+- **One more permission:** account sync has its own scope. The app then opens `/oauth/authorize` with `user=<id>` of its
+  account. A browser that is signed in to the same account on the website only shows "Allow sync for this device?"; in
+  every other case the user signs in. Cancelling leaves the app signed in as before.
 - **Desktop storage:** the OS keychain (Secret Service / libsecret on Linux, Keychain on macOS, Credential Manager on
   Windows) through a small Tauri command. If no keychain is available, ask before falling back to a file in the app
   config dir with mode `0600`.
@@ -126,14 +133,14 @@ Rules the platform enforces:
 
 ## 6. App changes (when implementing)
 
-| Area                                | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/app/src/market/auth.ts` (new) | `AuthSession` interface: `signIn(method)`, `signOut()`, `current()`, `onChange()`, `accessToken()` (refreshes when < 60 s left). Implementations: `LoopbackAuth` (desktop), `RedirectAuth` (web cookie), `DeviceAuth`, `ManualTokenAuth`, `MockAuth` (tests). PKCE helpers in a pure module with vitest tests (RFC 7636 vectors).                                                                                                                                                 |
-| `apps/app/src-tauri`                | Commands: `auth_begin_loopback` (binds `127.0.0.1:0`, returns port, resolves with `code` + `state`), `keychain_get/set/delete`. Capability limited to these commands. CSP `connect-src` already needs the platform origin added.                                                                                                                                                                                                                                                  |
-| `market/http.ts`                    | `token` option accepts a getter so refreshed tokens are used; one retry on 401 after refresh.                                                                                                                                                                                                                                                                                                                                                                                     |
-| `state/useMarketplace.ts`           | Drives `connected / signed-out / refreshing / error` from `AuthSession`.                                                                                                                                                                                                                                                                                                                                                                                                          |
-| UI                                  | The **Connect** button opens one dialog: a single **Connect to Openwick** button (Openwick's own sign-in page offers Google and GitHub), "Sign in on another device", "Use an API token". Signed in: avatar menu with username, "Manage account", "Sign out". Marketplace tab and Library "Marketplace" section light up immediately; installed marketplace scripts sync. All elements get `data-testid`s (`auth-connect-openwick`, `auth-device`, `auth-token`, `auth-signout`). |
-| Settings → Advanced                 | Platform URL (default `https://openwick.io`) for self-hosters and local development.                                                                                                                                                                                                                                                                                                                                                                                              |
+| Area                                | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/app/src/market/auth.ts` (new) | `AuthSession` interface: `signIn(method)`, `signOut()`, `current()`, `onChange()`, `accessToken()` (refreshes when < 60 s left). Implementations: `LoopbackAuth` (desktop), `RedirectAuth` (web cookie), `DeviceAuth`, `ManualTokenAuth`, `MockAuth` (tests). PKCE helpers in a pure module with vitest tests (RFC 7636 vectors).                                                                                                                                                |
+| `apps/app/src-tauri`                | Commands: `auth_begin_loopback` (binds `127.0.0.1:0`, returns port, resolves with `code` + `state`), `keychain_get/set/delete`. Capability limited to these commands. CSP `connect-src` already needs the platform origin added.                                                                                                                                                                                                                                                 |
+| `market/http.ts`                    | `token` option accepts a getter so refreshed tokens are used; one retry on 401 after refresh.                                                                                                                                                                                                                                                                                                                                                                                    |
+| `state/useMarketplace.ts`           | Drives `connected / signed-out / refreshing / error` from `AuthSession`.                                                                                                                                                                                                                                                                                                                                                                                                         |
+| UI                                  | The **Sign in** button opens one dialog with a single **Sign in** button (Openwick's own sign-in page offers email, Google and GitHub), "Sign in on another device", "Use an API token". Signed in: avatar menu with username, "Manage account", "Sign out". Marketplace tab and Library "Marketplace" section light up immediately; installed marketplace scripts sync. All elements get `data-testid`s (`auth-connect-openwick`, `auth-device`, `auth-token`, `auth-signout`). |
+| Settings → Advanced                 | Platform URL (default `https://openwick.io`) for self-hosters and local development.                                                                                                                                                                                                                                                                                                                                                                                             |
 
 Nothing outside `market/` and the Connect dialog imports auth code, so the open-source app builds and runs with
 the platform URL pointing nowhere.
@@ -142,7 +149,7 @@ the platform URL pointing nowhere.
 
 `pnpm dev:platform` (port 4390) starts a tiny mock platform (Node, in `e2e/mock-platform/`) implementing §5 with a
 fake IdP page ("Sign in as test-user"), no secrets, no network. The Playwright suite and the agent loop use it.
-Open the app with `?platform=http://localhost:4390` (remembered in local storage; also Settings → Advanced → Platform URL).
+Open the app with `?platform=http://localhost:4390` (only servers on this computer, except in developer builds; remembered in local storage; also Settings → Advanced → Platform URL).
 Tests: `node --test e2e/mock-platform/tokens.test.mjs` (token logic, part of `pnpm test`) and `e2e/auth.spec.ts`.
 The mock adds `/__test/*` hooks (reset, expire-access, config, approve-device, state) that the real platform never has.
 The existing `?mockmarket=1` mode stays for UI-only work. Real-network tests are not allowed (.github/CONTRIBUTING.md).
@@ -151,7 +158,7 @@ The existing `?mockmarket=1` mode stays for UI-only work. Real-network tests are
 
 | Threat                                                   | Mitigation                                                                                                             |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Another local app steals the code from the loopback port | PKCE (code is useless without the verifier), `state`, single-request listener, 60 s code lifetime                      |
+| Another local app steals the code from the loopback port | PKCE (code is useless without the verifier), `state`, listener that ignores other requests, 60 s code lifetime         |
 | Phishing page imitating the Connect flow                 | The app only opens the configured platform origin; consent screen shows device name; sessions list lets users revoke   |
 | Stolen refresh token                                     | Single-use rotation with reuse detection revokes the family; keychain storage                                          |
 | Patched client skips entitlement checks                  | Entitlements are only server-side; paid scripts run on the server (`run:scripts`) and signals are authorised per token |

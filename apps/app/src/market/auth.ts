@@ -30,12 +30,14 @@ import { isValidToken } from './storage';
 import type { User } from './types';
 
 export const CLIENT_ID = 'openwick-app';
-export const DEFAULT_SCOPE = 'read:profile read:library read:feed run:scripts publish';
+export const DEFAULT_SCOPE = 'read:profile read:library read:feed run:scripts';
 const REFRESH_KEY = 'openwick.auth.refresh';
 const MANUAL_KEY = 'openwick.market.connection'; // same key/shape as the legacy connection record
 const PENDING_KEY = 'openwick.auth.pending';
 /** Refresh when fewer than this many ms of lifetime are left. */
 const SKEW_MS = 60_000;
+/** Without an answer after this time the refresh is tried again later. */
+const REFRESH_TIMEOUT_MS = 30_000;
 const LOOPBACK_TIMEOUT_SECS = 180;
 /** Phones: where the browser hands the code back to the app (registered by the deep-link plugin). */
 export const APP_REDIRECT_URI = 'openwick://auth/callback';
@@ -68,6 +70,8 @@ export interface AuthState {
   /** What `signing-in` is waiting for. */
   waiting: 'browser' | 'device' | null;
   device: DeviceChallenge | null;
+  /** Status `error`, but only because Openwick could not be reached at the start: `retry` signs in again without asking. */
+  offline: boolean;
 }
 
 export interface SignInOptions {
@@ -81,6 +85,11 @@ export interface AuthSession {
   onChange(cb: (s: AuthState) => void): () => void;
   /** Resolves when the attempt ends; failures are reported through `current().error`, not thrown. */
   signIn(method: SignInMethod, opts?: SignInOptions): Promise<void>;
+  /**
+   * Signs in once more to get another permission (account sync). Whoever is signed in stays so if it fails or is cancelled.
+   * Throws the reason; false when cancelled or when the page is leaving for the sign-in.
+   */
+  allow(scope: string): Promise<boolean>;
   signOut(): Promise<void>;
   /** Abort a pending `signIn` (browser wait, device polling). */
   cancel(): void;
@@ -92,6 +101,8 @@ export interface AuthSession {
   refresh(): Promise<boolean>;
   /** Pick up an existing session on startup (callback URL, keychain, cookie). */
   restore(): Promise<void>;
+  /** After an `offline` start. Changes nothing while Openwick is still out of reach. */
+  retry(): Promise<void>;
   dispose(): void;
 }
 
@@ -291,6 +302,8 @@ interface Ctx {
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   invoke: Invoke;
   scope: string;
+  /** The account that asks for one more permission: a browser signed in to the same one needs one click only. */
+  user?: string;
   deviceName: string;
 }
 
@@ -370,6 +383,7 @@ function authorizeUrl(
   });
   // Optional hint; the platform may ignore it and show its own provider choice.
   if (p.provider) q.set('provider', p.provider);
+  if (ctx.user) q.set('user', ctx.user);
   return `${ctx.base}/oauth/authorize?${q}`;
 }
 
@@ -650,6 +664,7 @@ const SIGNED_OUT: AuthState = {
   via: null,
   waiting: null,
   device: null,
+  offline: false,
 };
 
 export abstract class BaseAuth implements AuthSession {
@@ -717,7 +732,7 @@ export abstract class BaseAuth implements AuthSession {
     return () => this.#listeners.delete(cb);
   }
   protected set(patch: Partial<AuthState>): void {
-    this.#state = { ...this.#state, ...patch };
+    this.#state = { ...this.#state, offline: false, ...patch };
     for (const l of [...this.#listeners]) l(this.#state);
   }
   currentToken(): string | null {
@@ -750,6 +765,38 @@ export abstract class BaseAuth implements AuthSession {
     }
   }
 
+  async allow(scope: string): Promise<boolean> {
+    if (this.#state.status !== 'signed-in') throw new MarketError('Sign in first.');
+    this.cancel();
+    const ctrl = new AbortController();
+    this.#abort = ctrl;
+    const normal = this.ctx.scope;
+    this.ctx.scope = `${normal} ${scope}`;
+    this.ctx.user = this.#state.user?.id;
+    try {
+      const grant = await this.acquire(
+        { kind: 'provider' },
+        {
+          signal: ctrl.signal,
+          waiting: (waiting) => this.set({ waiting }),
+          device: () => undefined,
+          remember: this.#persisted,
+        },
+      );
+      if (ctrl.signal.aborted || grant.kind === 'navigating') return false;
+      await this.adopt(grant, this.#persisted);
+      return true;
+    } catch (e) {
+      if (isAbort(e) || ctrl.signal.aborted) return false;
+      throw new MarketError(errMsg(e, 'Sign-in failed.'));
+    } finally {
+      this.ctx.scope = normal;
+      this.ctx.user = undefined;
+      if (this.#abort === ctrl) this.#abort = null;
+      this.set({ waiting: null });
+    }
+  }
+
   cancel(): void {
     this.#abort?.abort();
     this.#abort = null;
@@ -778,12 +825,36 @@ export abstract class BaseAuth implements AuthSession {
     }
     const t = grant.tokens;
     let user = t.user ?? null;
+    const before = this.#refreshToken ?? (await this.storedRefresh());
     this.applyTokens(t);
     if (!user) user = await fetchMe(this.ctx, t.access_token);
     this.#persisted = this.#persistRefresh || remember;
     // A keychain that cannot be written must not block signing in: the session just won't survive a restart.
     await this.persistRefresh().catch(() => undefined);
     this.set({ ...SIGNED_OUT, status: 'signed-in', user, via: grant.via });
+    // The session this one replaces would otherwise stay in the list of devices.
+    if (before && before !== this.#refreshToken) void this.revoke(before);
+  }
+
+  private async storedRefresh(): Promise<string | null> {
+    try {
+      const v = JSON.parse((await this.store.get(REFRESH_KEY)) ?? 'null') as {
+        siteUrl?: string;
+        refresh_token?: string;
+      } | null;
+      return v?.siteUrl === this.ctx.base && typeof v.refresh_token === 'string'
+        ? v.refresh_token
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  private async revoke(token: string): Promise<void> {
+    await postForm(this.ctx, '/oauth/revoke', {
+      client_id: CLIENT_ID,
+      token,
+      token_type_hint: 'refresh_token',
+    }).catch(() => undefined);
   }
 
   private applyTokens(t: TokenResponse): void {
@@ -832,7 +903,22 @@ export abstract class BaseAuth implements AuthSession {
     return this.#inflight;
   }
 
+  /**
+   * One window at a time: they share the stored token, and each token works only once. A window that was late goes on with the
+   * one the other window has stored by now.
+   */
   private async doRefresh(): Promise<boolean> {
+    const { locks } = (typeof navigator === 'undefined' ? {} : navigator) as {
+      locks?: LockManager;
+    };
+    if (!locks || !this.#persisted) return this.renew();
+    return (await locks.request('openwick-auth', async () => {
+      const stored = await this.storedRefresh();
+      if (stored && this.#refreshToken) this.#refreshToken = stored;
+      return this.renew();
+    })) as boolean;
+  }
+  private async renew(): Promise<boolean> {
     const rt = this.#refreshToken;
     if (!rt) {
       // API tokens / cookies cannot be refreshed: a 401 means the credential is gone.
@@ -841,18 +927,24 @@ export abstract class BaseAuth implements AuthSession {
       return false;
     }
     const prev = this.#state;
-    this.set({ status: 'refreshing' });
+    if (!prev.offline) this.set({ status: 'refreshing' });
     try {
-      const json = await postForm(this.ctx, '/oauth/token', {
-        grant_type: 'refresh_token',
-        client_id: CLIENT_ID,
-        refresh_token: rt,
-      });
+      const json = await postForm(
+        this.ctx,
+        '/oauth/token',
+        { grant_type: 'refresh_token', client_id: CLIENT_ID, refresh_token: rt },
+        AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+      );
       const t = asTokens(json);
       if (!t.refresh_token) throw new MarketError('Unexpected response from the platform');
       this.applyTokens(t);
       await this.persistRefresh();
-      this.set({ status: 'signed-in', user: t.user ?? prev.user, error: null });
+      this.set({
+        status: 'signed-in',
+        user: t.user ?? prev.user,
+        error: null,
+        via: prev.via ?? 'oauth',
+      });
       return true;
     } catch (e) {
       if (e instanceof OAuthError && (e.status === 400 || e.status === 401)) {
@@ -860,6 +952,7 @@ export abstract class BaseAuth implements AuthSession {
         await this.forceSignedOut('Your session expired. Please sign in again.');
         return false;
       }
+      if (prev.offline) return false;
       // Network trouble: keep what we have and try again later.
       this.set({ status: 'signed-in', user: prev.user, via: prev.via });
       if (!this.#disposed && Number.isFinite(this.#expiresAt)) {
@@ -921,8 +1014,14 @@ export abstract class BaseAuth implements AuthSession {
     if (this.links) this.watchAppLinks(this.links);
     if (this.#state.status !== 'signed-out') return;
     try {
-      if (this.links && (await this.restoreDeepLink(this.links))) return;
-      if (this.env && (await this.restoreCallback())) return;
+      if (
+        (this.links && (await this.restoreDeepLink(this.links))) ||
+        (this.env && (await this.restoreCallback()))
+      ) {
+        // Cancelled or refused, but somebody was signed in before (it only asked for sync): they stay signed in.
+        if (this.current().status !== 'error' || !(await this.storedRefresh())) return;
+        this.set({ ...SIGNED_OUT });
+      }
       if (await this.restoreRefresh()) return;
       await this.restoreManual();
     } catch (e) {
@@ -1004,6 +1103,18 @@ export abstract class BaseAuth implements AuthSession {
       return false;
     }
     this.set({ status: 'refreshing', via: 'oauth' });
+    const ok = await this.refreshWithUser();
+    if (!ok && this.#state.status !== 'signed-out')
+      // Offline: keep the stored refresh token and report; `retry` goes on with it.
+      this.set({
+        ...SIGNED_OUT,
+        status: 'error',
+        error: 'Could not reach the Openwick platform.',
+        offline: true,
+      });
+    return true;
+  }
+  private async refreshWithUser(): Promise<boolean> {
     const ok = await this.refresh();
     if (ok && !this.#state.user) {
       try {
@@ -1012,10 +1123,13 @@ export abstract class BaseAuth implements AuthSession {
         /* user fills in on the next market call */
       }
     }
-    if (!ok && this.#state.status !== 'signed-out')
-      // Offline: keep the stored refresh token and report; a reload tries again.
-      this.set({ ...SIGNED_OUT, status: 'error', error: 'Could not reach the Openwick platform.' });
-    return true;
+    return ok;
+  }
+
+  async retry(): Promise<void> {
+    if (!this.#state.offline) return;
+    if (this.#refreshToken) await this.refreshWithUser();
+    else await this.restoreManual();
   }
 
   private async restoreManual(): Promise<void> {
@@ -1030,7 +1144,7 @@ export abstract class BaseAuth implements AuthSession {
       /* ignore */
     }
     if (!token) return;
-    this.set({ status: 'signing-in' });
+    if (!this.#state.offline) this.set({ status: 'signing-in' });
     try {
       this.#access = token;
       this.set({
@@ -1049,6 +1163,7 @@ export abstract class BaseAuth implements AuthSession {
           ...SIGNED_OUT,
           status: 'error',
           error: errMsg(e, 'Could not reach the Openwick platform.'),
+          offline: true,
         });
       }
     }
@@ -1219,6 +1334,9 @@ export class MockAuth implements AuthSession {
       via: m.kind === 'token' ? 'token' : 'oauth',
     });
   }
+  async allow(): Promise<boolean> {
+    return true;
+  }
   async signOut() {
     this.#token = null;
     this.set(SIGNED_OUT);
@@ -1241,6 +1359,7 @@ export class MockAuth implements AuthSession {
     return true;
   }
   async restore() {}
+  async retry() {}
   dispose() {}
 }
 

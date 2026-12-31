@@ -115,6 +115,21 @@ export function writeJson(key: string, value: unknown, orNothing = false): boole
   return false;
 }
 
+/** Keys of saved values that start with `prefix`, also of those that wait for room. */
+export function keysWith(prefix: string): string[] {
+  const keys = new Set([...waiting.keys()].filter((k) => k.startsWith(prefix)));
+  try {
+    const ls = window.localStorage;
+    for (let i = 0; i < ls.length; i++) {
+      const k = ls.key(i);
+      if (k?.startsWith(prefix)) keys.add(k);
+    }
+  } catch {
+    /* blocked */
+  }
+  return [...keys];
+}
+
 export function removeKey(key: string): void {
   waiting.delete(key);
   try {

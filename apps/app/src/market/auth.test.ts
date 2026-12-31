@@ -71,6 +71,66 @@ function setup(handler: Handler, extra: Partial<AuthOptions> = {}) {
   return { opts, calls, store, clock };
 }
 
+describe('one more permission (account sync)', () => {
+  function app() {
+    let n = 0;
+    let answer: 'yes' | 'no' | 'never' = 'yes';
+    const scopes: (string | null)[] = [];
+    const users: (string | null)[] = [];
+    const invoke = (async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'auth_loopback_start') return { port: 4000 };
+      if (cmd === 'open_external') {
+        const q = new URL(String(args?.url)).searchParams;
+        scopes.push(q.get('scope'));
+        users.push(q.get('user'));
+      }
+      if (cmd !== 'auth_loopback_wait') return undefined;
+      if (answer === 'never') return new Promise(() => undefined);
+      return { code: 'C', state: answer === 'yes' ? args?.state : 'wrong' };
+    }) as Invoke;
+    const s = setup((path) => (path === '/oauth/token' ? json(tok(++n)) : json({})), { invoke });
+    const revoked = () =>
+      s.calls.filter((c) => c.path === '/oauth/revoke').map((c) => c.body.get('token'));
+    return {
+      ...s,
+      auth: new PlatformAuth(s.opts),
+      scopes,
+      users,
+      revoked,
+      will: (a: typeof answer) => (answer = a),
+    };
+  }
+
+  it('asks for it only then, and replaces the old session', async () => {
+    const a = app();
+    await a.auth.signIn({ kind: 'provider' });
+    expect(a.revoked()).toEqual([]);
+    expect(await a.auth.allow('sync')).toBe(true);
+    expect(a.auth.currentToken()).toContain('access2');
+    await vi.waitFor(() => expect(a.revoked()).toEqual(['owkr_refresh1']));
+    expect(await a.store.get('openwick.auth.refresh')).toContain('owkr_refresh2');
+    await a.auth.signIn({ kind: 'provider' });
+    expect(a.scopes.map((x) => x?.split(' ').includes('sync'))).toEqual([false, true, false]);
+  });
+
+  it('cancelled or refused: still signed in with the old session', async () => {
+    const a = app();
+    await a.auth.signIn({ kind: 'provider' });
+    a.will('never');
+    const waiting = a.auth.allow('sync');
+    await vi.waitFor(() => expect(a.auth.current().waiting).toBe('browser'));
+    expect(a.auth.current().status).toBe('signed-in');
+    a.auth.cancel();
+    expect(await waiting).toBe(false);
+    a.will('no');
+    await expect(a.auth.allow('sync')).rejects.toThrow('did not match');
+    expect(a.users).toEqual([null, USER.id, USER.id]); // only then it says who is asking
+    expect(a.auth.current()).toMatchObject({ status: 'signed-in', waiting: null, user: USER });
+    expect(a.auth.currentToken()).toContain('access1');
+    expect(a.revoked()).toEqual([]);
+  });
+});
+
 describe('deep-link sign-in (phones)', () => {
   function links(start: string[] = []) {
     let cb: ((urls: string[]) => void) | null = null;
@@ -254,6 +314,50 @@ describe('LoopbackAuth (desktop)', () => {
     });
   });
 
+  it('started without a connection: says so, stays quiet, and signs in later', async () => {
+    let online = false;
+    const f = (async (url: string) => {
+      if (!online) throw new TypeError('offline');
+      return String(url).endsWith('/oauth/token')
+        ? new Response(JSON.stringify({ access_token: 'a2', refresh_token: 'r2', expires_in: 900 }))
+        : new Response(JSON.stringify({ id: 'u1', display_name: 'One' }));
+    }) as typeof fetch;
+    const saved = new Map([
+      [
+        'openwick.auth.refresh',
+        JSON.stringify({ v: 1, siteUrl: 'https://p.test', refresh_token: 'r1' }),
+      ],
+    ]);
+    const s = new LoopbackAuth({
+      platformUrl: 'https://p.test',
+      fetchImpl: f,
+      invoke: (async () => undefined) as never,
+      store: {
+        get: async (k: string) => saved.get(k) ?? null,
+        set: async (k: string, v: string) => void saved.set(k, v),
+        delete: async (k: string) => void saved.delete(k),
+      },
+      env: null as never,
+    });
+    await s.restore();
+    expect(s.current()).toMatchObject({ status: 'error', offline: true, user: null });
+    const seen: string[] = [];
+    s.onChange((x) => seen.push(x.status));
+    await s.retry();
+    expect(seen).toEqual([]);
+    expect(saved.size).toBe(1);
+    online = true;
+    await s.retry();
+    expect(s.current()).toMatchObject({
+      status: 'signed-in',
+      offline: false,
+      via: 'oauth',
+      user: { id: 'u1' },
+    });
+    expect(saved.get('openwick.auth.refresh')).toContain('r2');
+    s.dispose();
+  });
+
   it('restores from the keychain with a rotating refresh', async () => {
     const s = setup(
       (path, body) => {
@@ -314,6 +418,40 @@ describe('refresh', () => {
     expect(refreshes[0]!.body.get('refresh_token')).toBe('owkr_refresh1');
     expect(auth.current().status).toBe('signed-in');
     expect(s.store.map.get('openwick.auth.refresh')).toContain('owkr_refresh2');
+  });
+
+  it('two windows with one stored session never use a token twice', async () => {
+    let queue: Promise<unknown> = Promise.resolve();
+    const locks = {
+      request: (_: string, work: () => Promise<unknown>) => (queue = queue.then(work)),
+    };
+    vi.stubGlobal('navigator', { ...navigator, userAgent: navigator.userAgent, locks });
+    try {
+      const store = new MemoryStore();
+      await store.set(
+        'openwick.auth.refresh',
+        JSON.stringify({ v: 1, siteUrl: BASE, refresh_token: 'owkr_refresh1' }),
+      );
+      const used: string[] = [];
+      let n = 1;
+      const s = setup(
+        (_, body) => {
+          used.push(body.get('refresh_token')!);
+          return json(tok(++n));
+        },
+        { store },
+      );
+      const [one, two] = [new PlatformAuth(s.opts), new PlatformAuth(s.opts)];
+      await one.restore();
+      await two.restore();
+      await Promise.all([one.refresh(), two.refresh()]);
+      await one.refresh();
+      expect(new Set(used).size).toBe(used.length);
+      expect(used).toHaveLength(5);
+      expect([one, two].map((x) => x.current().status)).toEqual(['signed-in', 'signed-in']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('goes signed-out and wipes storage when the refresh token is rejected (reuse/revoked)', async () => {
@@ -486,6 +624,28 @@ describe('RedirectAuth (web)', () => {
     expect(e2.replaced).toEqual(['/?keep=1']); // code and state scrubbed from the address bar
     expect(e2.session.getItem('openwick.auth.pending')).toBeNull();
     expect(s.store.map.size).toBe(0); // no refresh token persisted without opt-in
+  });
+
+  it('cancelled while signed in (one more permission): stays signed in', async () => {
+    const e1 = env();
+    const s = setup((path) => (path === '/oauth/token' ? json(tok(2)) : json({}, 404)), {
+      env: e1,
+    });
+    await new RedirectAuth(s.opts).signIn({ kind: 'provider' });
+    const state = new URL(e1.assigned[0]!).searchParams.get('state')!;
+    const back = async () => {
+      const e2 = env(`?error=access_denied&state=${state}`);
+      e2.session.setItem('openwick.auth.pending', e1.session.getItem('openwick.auth.pending')!);
+      const a = new RedirectAuth({ ...s.opts, env: e2 });
+      await a.restore();
+      return a.current();
+    };
+    expect(await back()).toMatchObject({ status: 'error', error: 'access_denied' });
+    await s.store.set(
+      'openwick.auth.refresh',
+      JSON.stringify({ v: 1, siteUrl: BASE, refresh_token: 'owkr_stored' }),
+    );
+    expect(await back()).toMatchObject({ status: 'signed-in', error: null });
   });
 
   it('persists the refresh token only with remember', async () => {

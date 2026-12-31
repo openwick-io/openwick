@@ -16,15 +16,9 @@ import {
   type LineColors,
 } from './lines';
 import { accountWord, toMarket } from './exchange';
-import { PaperStore } from './paper';
+import { paperStores, type PaperState } from './paper';
 import type { Grid, GridQuote, Instrument, Intent, Margin, Order, Quote } from './types';
 import { useExchange, type Exchange } from './useExchange';
-
-const stores = {
-  live: new PaperStore('openwick.paper'),
-  // Invented prices never touch the account that follows real ones.
-  demo: new PaperStore('openwick.paper.demo'),
-};
 
 /** An order that is being written, as lines on the chart that can be dragged. */
 export interface Draft {
@@ -68,13 +62,17 @@ export interface Trading {
   elsewhere: string | null;
   preview(intent: Intent): { quote?: Quote; error?: string };
   previewGrid(grid: Grid): { quote?: GridQuote; error?: string };
-  state: ReturnType<PaperStore['get']>;
+  state: Omit<PaperState, 'away'>;
   /** The market of the focused chart; null when it cannot be traded. */
   instrument: Instrument | null;
   /** Newest price per market. */
   prices: Readonly<Record<string, number>>;
   /** Why nothing can be sent now. */
   blocked: string | null;
+  /** The device that runs the paper account, if it is another one. */
+  away: string | null;
+  /** This device runs it from now on. */
+  takeOver(): void;
   start(): void;
   /** Resolves to true when the order was accepted. */
   place(intent: Intent): Promise<boolean>;
@@ -105,7 +103,7 @@ export function useTrading(o: {
   active: boolean;
   toast: ReturnType<typeof useToasts>['push'];
 }): Trading & { chartTick(symbol: string, price: number): void } {
-  const store = o.demo ? stores.demo : stores.live;
+  const store = o.demo ? paperStores.demo : paperStores.live;
   const paper = useSyncExternalStore(store.subscribe, store.get);
   const exchange = useExchange({ active: o.active && !o.demo, symbol: o.symbol, toast: o.toast });
   /** The chosen exchange account, or null: paper trading. */
@@ -288,6 +286,12 @@ export function useTrading(o: {
       return false;
     }
   };
+  /** With the paper account. The prices are read after it is certain that this device runs it. */
+  const onPaper = (fn: () => Promise<unknown>) =>
+    attempt(async () => {
+      await store.link.turn();
+      return fn();
+    });
   const now = (market: string) =>
     decimal((own && marks?.[market]) || latest.current[market] || marks?.[market] || 0);
   const quote = instrument?.quote ?? 'USDT';
@@ -309,15 +313,15 @@ export function useTrading(o: {
             'Changed',
           );
         })()
-      : attempt(() => store.protect(market, tp, sl, now(market)));
+      : onPaper(() => store.protect(market, tp, sl, now(market)));
   const amend = (x: Order, to: string, qty?: string) =>
     live
       ? exchange.amend(x, to, qty)
-      : attempt(() => store.amend(Number(x.id), to, now(x.instrument.id), qty));
+      : onPaper(() => store.amend(Number(x.id), to, now(x.instrument.id), qty));
   const cancel = (x: Order) =>
-    live ? exchange.cancel(x) : void attempt(() => store.cancel(Number(x.id)));
+    live ? exchange.cancel(x) : void onPaper(() => store.cancel(Number(x.id)));
   const close = (market: string, percent = 100) =>
-    void attempt(() => {
+    void (live ? attempt : onPaper)(() => {
       const p = account?.positions[market];
       const h = p ?? account?.holdings[market];
       if (!h) throw new Error('This position is already closed.');
@@ -476,9 +480,11 @@ export function useTrading(o: {
     instrument,
     prices,
     blocked,
-    start: () => void attempt(() => store.start(quote)),
+    away: live ? null : (paper.away ?? null),
+    takeOver: () => void attempt(() => store.link.turn(true)),
+    start: () => void onPaper(() => store.start(quote)),
     place: (intent) =>
-      attempt(async () => {
+      (live ? attempt : onPaper)(async () => {
         if (blockedRef.current) throw new Error(blockedRef.current);
         if (live) return sent(await exchange.place(intent));
         const { changed } = await store.place(intent, now(intent.instrument.id));
@@ -494,10 +500,10 @@ export function useTrading(o: {
     cancelAll: () =>
       void (live
         ? exchange.run({ do: 'cancel_all' }, 'Orders cancelled')
-        : attempt(() => store.cancelAll())),
+        : onPaper(() => store.cancelAll())),
     close,
     reverse: (market) =>
-      void attempt(() => {
+      void (live ? attempt : onPaper)(() => {
         const p = account?.positions[market];
         if (!p) throw new Error('This position is already closed.');
         const m = live && exchange.info && toMarket(exchange.info, p.instrument.id);
@@ -517,7 +523,7 @@ export function useTrading(o: {
         );
       }),
     placeGrid: (g) =>
-      attempt(async () => {
+      (live ? attempt : onPaper)(async () => {
         if (blockedRef.current) throw new Error(blockedRef.current);
         if (live) return sent(await exchange.placeGrid(g));
         const { changed } = await store.placeGrid(g, now(g.instrument.id));
@@ -531,7 +537,7 @@ export function useTrading(o: {
     cancelGrid: (id) =>
       void (live
         ? exchange.run({ do: 'cancel_grid', grid: String(id) }, 'Grid cancelled')
-        : attempt(() => store.cancelGrid(Number(id)))),
+        : onPaper(() => store.cancelGrid(Number(id)))),
     setMargin: (market, m) => {
       const { leverage, cross } = m;
       if (leverage === null || cross === null) return Promise.resolve(false);
@@ -546,12 +552,12 @@ export function useTrading(o: {
             },
             'Leverage changed',
           )
-        : attempt(() => store.setMargin(market, m));
+        : onPaper(() => store.setMargin(market, m));
     },
     protect,
     setDraft,
     colors: o.colors,
-    reset: () => void attempt(() => store.reset(quote)),
+    reset: () => void onPaper(() => store.reset(quote)),
     chartTick: onPrice,
   };
 }

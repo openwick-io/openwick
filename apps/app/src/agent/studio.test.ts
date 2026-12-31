@@ -66,6 +66,7 @@ describe('Studio projects for agents', () => {
     const read = readProject({ id: 'studio:u1' }) as { updated_at: number };
     let reloads = 0;
     const off = setLiveStudio({
+      busy: () => false,
       flush: () => {
         const s = loadStudio();
         const typed = { ...user('u1', 9), files: { 'main.star': 'typed' } };

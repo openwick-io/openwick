@@ -685,6 +685,11 @@ export class Chart {
   }
 
   /** Replace all drawings (e.g. loaded for a symbol, undo/redo). Does not emit `drawings`. */
+  /** The user is placing or dragging something right now. */
+  get busy(): boolean {
+    return this.creating !== null || this.drag !== null;
+  }
+
   setDrawings(list: Drawing[]): void {
     this.drawings = list.map((d) => ({ ...d, points: d.points.map((p) => ({ ...p })) }));
     if (this.selectedId && !this.drawings.some((d) => d.id === this.selectedId)) this.select(null);
@@ -727,6 +732,12 @@ export class Chart {
 
   getSelected(): string | null {
     return this.selectedId;
+  }
+
+  /** Like `setDrawings`, but as a change by the user: it is saved and can be undone. */
+  replaceDrawings(list: Drawing[]): void {
+    this.setDrawings(list);
+    this.commitDrawings();
   }
 
   private commitDrawings(): void {

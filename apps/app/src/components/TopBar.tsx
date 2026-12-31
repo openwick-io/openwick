@@ -1,3 +1,6 @@
+import type { PlanInfo } from '../cloud/plan';
+import type { CloudStatus } from '../cloud/status';
+import { CloudButton, PlanBadge } from './Cloud';
 import { useRef, useState, type ReactNode } from 'react';
 import type { ChartType } from '@openwick/chart';
 import {
@@ -191,7 +194,7 @@ function ChartTypeMenu({
   );
 }
 
-function initials(name: string): string {
+export function initials(name: string): string {
   return (
     name
       .split(/\s+/)
@@ -206,10 +209,12 @@ export function Account({
   market,
   mode,
   siteUrl,
+  plan,
   onConnect,
   onDisconnect,
 }: {
   market: MarketState;
+  plan: PlanInfo | null;
   mode: 'web' | 'token' | 'mock' | null;
   siteUrl: string;
   onConnect: () => void;
@@ -230,6 +235,7 @@ export function Account({
         >
           <span className="avatar">{initials(u.display_name)}</span>
           <span className="account-name">{u.display_name}</span>
+          <PlanBadge plan={plan} />
           <Icon name="chevronDown" size={14} />
         </button>
         {open && (
@@ -281,16 +287,19 @@ export function Account({
       type="button"
       className="btn small"
       onClick={onConnect}
-      data-tip="Connect the Openwick marketplace (optional)"
+      data-tip="Sign in to Openwick (optional)"
       data-testid="auth-connect"
     >
       <Icon name="user" size={16} />
-      Connect
+      Sign in
     </button>
   );
 }
 
 export interface TopBarProps {
+  cloud: CloudStatus | null;
+  plan: PlanInfo | null;
+  onCloud(): void;
   /** Extra buttons after undo/redo (layout picker, replay). */
   tools?: ReactNode;
   symbol: string;
@@ -395,6 +404,7 @@ export function TopBar(p: TopBarProps) {
         {p.tools}
       </span>
       <span className="spacer" />
+      <CloudButton status={p.cloud} onClick={p.onCloud} />
       <span className={`live-pill ${p.live}`} data-tip={`Stream: ${p.live}`}>
         <span className="live-dot" />
         {p.live === 'live'
@@ -424,6 +434,7 @@ export function TopBar(p: TopBarProps) {
       <IconButton icon="settings" label="Settings" onClick={p.onSettings} />
       <span className="sep" />
       <Account
+        plan={p.plan}
         market={p.market}
         mode={p.marketMode}
         siteUrl={p.siteUrl}

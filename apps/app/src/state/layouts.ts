@@ -135,10 +135,10 @@ export function setSync(ws: Workspace, patch: Partial<LayoutSync>): Workspace {
   return align({ ...ws, sync: { ...ws.sync, ...patch } }, patch);
 }
 
-let presetCounter = 0;
+/** Also different on two devices at the same moment (account sync). */
 export function newPresetId(): string {
-  presetCounter = (presetCounter + 1) % 1e6;
-  return `lp-${Date.now().toString(36)}${presetCounter.toString(36)}`;
+  const r = crypto.getRandomValues(new Uint32Array(2));
+  return `lp-${Date.now().toString(36)}${r[0]!.toString(36)}${r[1]!.toString(36)}`;
 }
 
 const cleanName = (n: string) => n.trim().slice(0, 60);

@@ -26,10 +26,13 @@ import { MAX_CELLS } from './layoutTree';
 import { timeSync } from './timeSync';
 import { useMarketData } from './useMarketData';
 import { useScripts, type ScriptRun } from './useScripts';
-import { drawingsKey, type CellConfig, type ThemeName } from './workspace';
+import { withOthers } from '../sync/merge';
+import { notes } from '../sync/notes';
+import { drawingsKey, drawingsName, type CellConfig, type ThemeName } from './workspace';
 
-export function loadDrawings(symbol: string): Drawing[] {
-  const raw = readJson<unknown>(drawingsKey(symbol));
+export const loadDrawings = (symbol: string): Drawing[] => readDrawingList(drawingsKey(symbol));
+function readDrawingList(key: string): Drawing[] {
+  const raw = readJson<unknown>(key);
   if (!Array.isArray(raw)) return [];
   return raw.filter(
     (d): d is Drawing =>
@@ -43,7 +46,15 @@ export function loadDrawings(symbol: string): Drawing[] {
 }
 
 /** The charts on screen, to keep the drawings of a market the same on all of them. */
-const drawingPeers = new Set<{ key(): string; show(list: Drawing[]): void }>();
+const drawingPeers = new Set<{ key(): string; show(list: Drawing[]): void; reset(): void }>();
+/** The drawings of a market were changed from outside (account sync): show them, and forget the undo steps. */
+export function drawingsChanged(key: string): void {
+  for (const p of drawingPeers)
+    if (p.key() === key) {
+      p.show(readDrawingList(key));
+      p.reset();
+    }
+}
 
 export interface CellGlobals {
   theme: ThemeName;
@@ -249,10 +260,13 @@ export function useCell(o: UseCellOpts) {
   }, [chart]);
 
   // ---------------------------------------------------------------- drawings per symbol
+  /** What this chart showed last: only the difference to it is an edit made here. */
+  const shown = useRef<Drawing[]>([]);
   useEffect(() => {
     if (!chart) return;
     const list = loadDrawings(cfg.symbol);
     chart.setDrawings(list);
+    shown.current = list;
     setDrawings(list);
     cb.current.onDrawingsReset(index);
   }, [chart, cfg.symbol, index]);
@@ -263,11 +277,13 @@ export function useCell(o: UseCellOpts) {
     () => ({
       key: () => drawingsKey(symbolRef.current),
       show: (list: Drawing[]) => {
+        shown.current = list;
         chart?.setDrawings(list);
         setDrawings(list);
       },
+      reset: () => cb.current.onDrawingsReset(index),
     }),
-    [chart],
+    [chart, index],
   );
   useEffect(() => {
     if (!chart) return;
@@ -275,13 +291,21 @@ export function useCell(o: UseCellOpts) {
     return () => void drawingPeers.delete(peer);
   }, [chart, peer]);
   const persistDrawings = useCallback(
-    (list: Drawing[]) => {
+    (edited: Drawing[]) => {
+      let list = edited;
+      if (notes.get()) {
+        // Another window or account sync may have saved something this chart does not show yet.
+        list = withOthers(shown.current, edited, loadDrawings(symbolRef.current));
+        notes.drawings(drawingsName(symbolRef.current), shown.current, edited);
+        if (list !== edited) chart?.setDrawings(list);
+      }
+      shown.current = list;
       setDrawings(list);
       writeJson(peer.key(), list);
       // Another chart of this market would otherwise save its own, older list over this one.
       for (const p of drawingPeers) if (p !== peer && p.key() === peer.key()) p.show(list);
     },
-    [peer],
+    [chart, peer],
   );
 
   // ---------------------------------------------------------------- chart events

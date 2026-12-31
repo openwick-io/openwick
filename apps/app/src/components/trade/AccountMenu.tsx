@@ -145,6 +145,19 @@ export function AccountTools({ t }: { t: Trading }) {
   );
 }
 
+/** Another device runs the paper account. Any order here takes over as well. */
+export function RunsElsewhere({ t }: { t: Trading }) {
+  if (!t.away) return null;
+  return (
+    <div className="acc-note" role="status" data-testid="paper-away">
+      <span>Runs on {t.away}</span>
+      <button type="button" className="btn small" data-testid="paper-take" onClick={t.takeOver}>
+        Trade here
+      </button>
+    </div>
+  );
+}
+
 /** What the user has to know or do before trading goes on. */
 export function ExchangeNotes({ t }: { t: Trading }) {
   const { exchange } = t;

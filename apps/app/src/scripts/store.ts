@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { readJson, writeJson } from '../lib/storage';
+import { notes } from '../sync/notes';
 import { detectKind, parseHeader } from './header';
 import type { CatalogueEntry, InstalledScript, MyScript, ScriptKind } from './types';
 
@@ -13,12 +14,13 @@ export interface ScriptsState {
 
 export interface KeyValue {
   load(): unknown;
-  save(v: unknown): void;
+  /** `orNothing`: when it does not fit, what was stored stays and the answer is false. */
+  save(v: unknown, orNothing?: boolean): boolean | void;
 }
 
 export const localKeyValue: KeyValue = {
   load: () => readJson<unknown>(SCRIPTS_KEY),
-  save: (v) => writeJson(SCRIPTS_KEY, v),
+  save: (v, orNothing) => writeJson(SCRIPTS_KEY, v, orNothing),
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -82,10 +84,31 @@ export class ScriptStore {
     return () => this.listeners.delete(fn);
   };
 
-  private set(next: ScriptsState) {
+  private show(next: ScriptsState) {
     this.state = next;
-    this.kv.save(next);
     this.listeners.forEach((l) => l());
+  }
+  /** What is stored now: another window of the app may have changed it. */
+  fresh(): ScriptsState {
+    const next = sanitizeState(this.kv.load());
+    if (JSON.stringify(next) !== JSON.stringify(this.state)) this.show(next);
+    return this.state;
+  }
+  /** An edit of the user. */
+  private set(change: (s: ScriptsState) => ScriptsState) {
+    const before = this.fresh();
+    const next = change(before);
+    notes.workspace('script', before.mine, next.mine);
+    notes.workspace('installed', Object.values(before.installed), Object.values(next.installed));
+    this.kv.save(next);
+    this.show(next);
+  }
+  /** Sync changed something. False when there is no room; then nothing changes. */
+  apply(patch: Partial<ScriptsState>): boolean {
+    const next = { ...this.fresh(), ...patch };
+    if (this.kv.save(next, true) === false) return false;
+    this.show(next);
+    return true;
   }
 
   install(entry: CatalogueEntry, source: string): InstalledScript {
@@ -103,7 +126,7 @@ export class ScriptStore {
       params: entry.params,
       installedAt: this.state.installed[entry.id]?.installedAt ?? Date.now(),
     };
-    this.set({ ...this.state, installed: { ...this.state.installed, [entry.id]: rec } });
+    this.set((s) => ({ ...s, installed: { ...s.installed, [entry.id]: rec } }));
     return rec;
   }
 
@@ -113,15 +136,17 @@ export class ScriptStore {
       ...rec,
       installedAt: this.state.installed[rec.id]?.installedAt ?? Date.now(),
     };
-    this.set({ ...this.state, installed: { ...this.state.installed, [rec.id]: full } });
+    this.set((s) => ({ ...s, installed: { ...s.installed, [rec.id]: full } }));
     return full;
   }
 
   uninstall(id: string) {
     if (!this.state.installed[id]) return;
-    const installed = { ...this.state.installed };
-    delete installed[id];
-    this.set({ ...this.state, installed });
+    this.set((s) => {
+      const installed = { ...s.installed };
+      delete installed[id];
+      return { ...s, installed };
+    });
   }
 
   /** Create or update a "My scripts" entry. Name/kind fall back to the source header. */
@@ -135,18 +160,17 @@ export class ScriptStore {
       source: input.source.slice(0, MAX_SOURCE),
       updatedAt: Date.now(),
     };
-    const exists = this.state.mine.some((m) => m.id === id);
-    this.set({
-      ...this.state,
-      mine: exists
-        ? this.state.mine.map((m) => (m.id === id ? rec : m))
-        : [rec, ...this.state.mine],
-    });
+    this.set((s) => ({
+      ...s,
+      mine: s.mine.some((m) => m.id === id)
+        ? s.mine.map((m) => (m.id === id ? rec : m))
+        : [rec, ...s.mine],
+    }));
     return rec;
   }
 
   deleteMine(id: string) {
-    this.set({ ...this.state, mine: this.state.mine.filter((m) => m.id !== id) });
+    this.set((s) => ({ ...s, mine: s.mine.filter((m) => m.id !== id) }));
   }
 }
 

@@ -112,14 +112,122 @@ mod store {
     }
 }
 
-// Android and iOS have no keychain crate here: the tokens live in a file in the app's private data directory,
-// which other apps cannot read.
+// Phones: a file in the app's private data directory, which other apps cannot read. On Android each value is encrypted
+// with a key that never leaves the Android Keystore (SecureStore.kt), so a copy of the file is useless elsewhere.
 #[cfg(mobile)]
-mod store {
+pub(crate) mod store {
     use super::auth;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use std::sync::Mutex;
     use tauri::Manager;
+
+    /// One change of the file at a time.
+    static BUSY: Mutex<()> = Mutex::new(());
+
+    #[cfg(target_os = "android")]
+    pub struct Keystore(tauri::plugin::PluginHandle<tauri::Wry>);
+
+    pub fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+        tauri::plugin::Builder::new("secure-store")
+            .setup(|_app, _api| {
+                #[cfg(target_os = "android")]
+                _app.manage(Keystore(
+                    _api.register_android_plugin("io.openwick.app", "SecureStore")?,
+                ));
+                Ok(())
+            })
+            .build()
+    }
+
+    /// `command`: `seal` or `open`. The name of the value is bound to it, so two values cannot be swapped.
+    #[cfg(target_os = "android")]
+    fn keystore(
+        app: &tauri::AppHandle,
+        command: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<String, String> {
+        #[derive(serde::Deserialize)]
+        struct Out {
+            value: String,
+        }
+        app.state::<Keystore>()
+            .0
+            .run_mobile_plugin::<Out>(command, serde_json::json!({ "key": key, "value": value }))
+            .map(|o| o.value)
+            .map_err(|e| format!("keychain error: {e}"))
+    }
+
+    #[cfg(target_os = "android")]
+    fn seal(app: &tauri::AppHandle, key: &str, value: &str) -> Result<String, String> {
+        Ok(format!(
+            "{}{}",
+            auth::SEALED_PREFIX,
+            keystore(app, "seal", key, value)?
+        ))
+    }
+    #[cfg(not(target_os = "android"))]
+    fn seal(_app: &tauri::AppHandle, _key: &str, value: &str) -> Result<String, String> {
+        Ok(value.to_string())
+    }
+
+    fn get(app: &tauri::AppHandle, key: &str) -> Result<Option<String>, String> {
+        let _one = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = load(app)?;
+        let Some(stored) = m.get(key).cloned() else {
+            return Ok(None);
+        };
+        #[cfg(target_os = "android")]
+        if let Some(sealed) = stored.strip_prefix(auth::SEALED_PREFIX) {
+            return match keystore(app, "open", key, sealed) {
+                // Damaged, or its key is gone: it can never be read again, so the user is simply signed out.
+                Err(e) if e.contains("AEADBadTagException") => {
+                    m.remove(key);
+                    save(app, &m).map(|()| None)
+                }
+                other => other.map(Some),
+            };
+        }
+        // From an app version before the Keystore: encrypt it now. If that fails it is tried again next time.
+        if let Ok(v) = seal(app, key, &stored) {
+            if v != stored {
+                m.insert(key.to_string(), v);
+                let _ = save(app, &m);
+            }
+        }
+        Ok(Some(stored))
+    }
+
+    fn set(app: &tauri::AppHandle, key: &str, value: &str) -> Result<(), String> {
+        let _one = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = load(app)?;
+        // Without the Keystore nothing is written, and the old value goes: it would be out of date.
+        let sealed = seal(app, key, value);
+        match &sealed {
+            Ok(v) => m.insert(key.to_string(), v.clone()),
+            Err(_) => m.remove(key),
+        };
+        save(app, &m)?;
+        sealed.map(|_| ())
+    }
+
+    fn delete(app: &tauri::AppHandle, key: &str) -> Result<(), String> {
+        let _one = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = load(app)?;
+        if m.remove(key).is_some() {
+            save(app, &m)?;
+        }
+        Ok(())
+    }
+
+    async fn blocking<T: Send + 'static>(
+        f: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        tauri::async_runtime::spawn_blocking(f)
+            .await
+            .map_err(|e| e.to_string())?
+    }
 
     fn file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         let dir = app
@@ -154,7 +262,7 @@ mod store {
         key: String,
     ) -> Result<Option<String>, String> {
         auth::validate_keychain_key(&key)?;
-        Ok(load(&app)?.remove(&key))
+        blocking(move || get(&app, &key)).await
     }
 
     pub async fn keychain_set(
@@ -164,18 +272,12 @@ mod store {
     ) -> Result<(), String> {
         auth::validate_keychain_key(&key)?;
         auth::validate_keychain_value(&value)?;
-        let mut m = load(&app)?;
-        m.insert(key, value);
-        save(&app, &m)
+        blocking(move || set(&app, &key, &value)).await
     }
 
     pub async fn keychain_delete(app: tauri::AppHandle, key: String) -> Result<(), String> {
         auth::validate_keychain_key(&key)?;
-        let mut m = load(&app)?;
-        if m.remove(&key).is_some() {
-            save(&app, &m)?;
-        }
-        Ok(())
+        blocking(move || delete(&app, &key)).await
     }
 }
 

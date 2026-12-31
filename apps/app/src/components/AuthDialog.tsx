@@ -5,7 +5,7 @@ import { Icon } from './icons';
 import { Modal } from './ui';
 
 /**
- * The one Connect dialog: one button that opens Openwick's own sign-in page (it offers the providers), plus device code and API token. All state lives in the AuthSession;
+ * The one sign-in dialog: one button that opens Openwick's own sign-in page (it offers the providers), plus device code and API token. All state lives in the AuthSession;
  * this component only renders it. Closing it cancels a pending sign-in.
  */
 export function AuthDialog({
@@ -39,7 +39,7 @@ export function AuthDialog({
   const connect = () => void session.signIn({ kind: 'provider' }, { remember });
 
   return (
-    <Modal title="Connect to Openwick" onClose={close} width={400}>
+    <Modal title="Sign in to Openwick" onClose={close} width={400}>
       <div className="auth-dialog" data-testid="auth-dialog">
         {state.device && busy ? (
           <div className="auth-device" data-testid="auth-device-panel">
@@ -91,7 +91,7 @@ export function AuthDialog({
             <p className="fine">
               {isTauri()
                 ? 'Stored in your operating system keychain.'
-                : 'Warning: stored in this browser’s local storage, readable by any script on this page. Prefer the Connect to Openwick button.'}
+                : 'Warning: stored in this browser’s local storage, readable by any script on this page. Prefer the Sign in button.'}
             </p>
             <div className="row-end">
               <button type="button" className="btn" onClick={() => setView('choose')}>
@@ -103,15 +103,15 @@ export function AuthDialog({
                 disabled={busy || !token.trim()}
                 data-testid="auth-token-submit"
               >
-                {busy ? 'Checking…' : 'Connect'}
+                {busy ? 'Checking…' : 'Sign in'}
               </button>
             </div>
           </form>
         ) : (
           <>
             <p className="muted">
-              Sign in to buy and subscribe to marketplace scripts and to receive their signals.
-              Charting, drawing, scripts and backtests work without an account.
+              For account sync (paid) and the marketplace. Charts, scripts and backtests are free
+              and work without an account.
             </p>
             <div className="auth-actions">
               <button
@@ -121,7 +121,7 @@ export function AuthDialog({
                 disabled={busy}
                 data-testid="auth-connect-openwick"
               >
-                {busy ? 'Waiting for sign-in…' : 'Connect to Openwick'}
+                {busy ? 'Waiting for sign-in…' : 'Sign in'}
               </button>
             </div>
             {web && (

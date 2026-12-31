@@ -183,8 +183,8 @@ export function moveDrawing(d: Drawing, dt: number, dp: number): Drawing {
   return { ...d, points: d.points.map((p) => ({ time: p.time + dt, price: p.price + dp })) };
 }
 
-let idCounter = 0;
 export function newDrawingId(): string {
-  idCounter = (idCounter + 1) % 1e6;
-  return `d${Date.now().toString(36)}${idCounter.toString(36)}`;
+  // Also different on two devices at the same moment (account sync).
+  const r = crypto.getRandomValues(new Uint32Array(2));
+  return `d${Date.now().toString(36)}${r[0]!.toString(36)}${r[1]!.toString(36)}`;
 }

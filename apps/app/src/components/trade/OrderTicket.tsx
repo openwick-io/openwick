@@ -16,7 +16,7 @@ import { amount, priceText } from '../../trade/lines';
 import type { Grid, GridQuote, Intent, Kind, Margin, Quote, Side, Tif } from '../../trade/types';
 import type { Trading } from '../../trade/useTrading';
 import { useDismiss } from '../ui';
-import { AccountMenu, StartTrading, ViewOnly } from './AccountMenu';
+import { AccountMenu, RunsElsewhere, StartTrading, ViewOnly } from './AccountMenu';
 import {
   Choice,
   Labelled,
@@ -546,6 +546,7 @@ function Form({ t, symbol, onSymbol }: { t: Trading; symbol: string; onSymbol(id
   return (
     <div className="ticket" data-testid="ticket">
       <AccountMenu t={t} />
+      <RunsElsewhere t={t} />
       <ViewOnly t={t} />
       <div className="tk-market">
         <b title={displaySymbol(symbol)}>{displaySymbol(symbol)}</b>

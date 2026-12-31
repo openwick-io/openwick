@@ -1,6 +1,6 @@
 import { DEFAULT_SITE_URL } from './storage';
 
-/** Platform origin used for sign-in and the marketplace. Settings → Advanced; `?platform=` sets it too. */
+/** Platform origin used for sign-in and the marketplace. Settings → Advanced; `?platform=` sets it too, for a server on this computer. */
 const KEY = 'openwick.platformUrl';
 
 export function normalizePlatformUrl(raw: string): string | null {
@@ -13,10 +13,13 @@ export function normalizePlatformUrl(raw: string): string | null {
   }
 }
 
-export function loadPlatformUrl(search = ''): string {
+/** A link must not be able to send somebody's sign-in to another server. */
+const isLocal = (url: string) => ['localhost', '127.0.0.1'].includes(new URL(url).hostname);
+
+export function loadPlatformUrl(search = '', dev: boolean = import.meta.env.DEV): string {
   try {
     const fromQuery = normalizePlatformUrl(new URLSearchParams(search).get('platform') ?? '');
-    if (fromQuery) {
+    if (fromQuery && (dev || isLocal(fromQuery))) {
       localStorage.setItem(KEY, fromQuery); // survives the sign-in redirect round trip
       return fromQuery;
     }

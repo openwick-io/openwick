@@ -183,7 +183,7 @@ export function tradeLines(
   /** The exchange lets a position have a take profit and stop loss. */
   canProtect = true,
 ): Record<string, TradeLine[]> {
-  const out: Record<string, TradeLine[]> = {};
+  const out = Object.create(null) as Record<string, TradeLine[]>;
   for (const h of held(a)) {
     const color = h.side === 'buy' ? c.up : c.down;
     const price = prices[h.id];
