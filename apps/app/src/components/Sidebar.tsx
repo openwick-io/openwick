@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { type MutableRefObject, type ReactNode } from 'react';
 import {
   formatCompact,
   formatCrosshairTime,
@@ -8,21 +8,14 @@ import {
   type Candle,
   type Drawing,
 } from '@openwick/chart';
-import {
-  createStreamingProvider,
-  displaySymbol,
-  normalizeSymbolId,
-  sourceLabel,
-  symbolParts,
-  type Ticker,
-} from '../data';
+import { displaySymbol, normalizeSymbolId } from '../data';
 import { useCrosshairIndex } from '../state/crosshair';
 import type { SidebarTab } from '../state/workspace';
 import type { MarketState } from '../state/useMarketplace';
 import type { FeedItem, SignalEvent, SignalStreamStatus } from '../market';
 import type { ComputedStudy } from '../studies/build';
 import { ToolIcon } from './ToolIcon';
-import { SourceTag, SymbolSearch } from './DataSourceSearch';
+import { SourceTag } from './DataSourceSearch';
 import { Icon, type IconName } from './icons';
 import { fmt } from './Legend';
 import { IconButton, Switch } from './ui';
@@ -87,130 +80,6 @@ export function Panel({
       <div className="panel-body">{children}</div>
     </section>
   );
-}
-
-// ------------------------------------------------------------------ watchlist
-
-export function Watchlist(p: {
-  symbols: string[];
-  current: string;
-  demo: boolean;
-  onSelect(s: string): void;
-  /** Adds it, or removes it when it is on the list. */
-  onToggle(s: string): void;
-}) {
-  const [ticks, setTicks] = useState<Record<string, Ticker>>({});
-  const [flash, setFlash] = useState<Record<string, 'up' | 'down'>>({});
-  const prev = useRef<Record<string, number>>({});
-  const key = p.symbols.join(',');
-
-  useEffect(() => {
-    if (!key) return;
-    const stream = createStreamingProvider(p.demo);
-    let pending: Record<string, Ticker> = {};
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const flush = () => {
-      timer = null;
-      const batch = pending;
-      pending = {};
-      const fl: Record<string, 'up' | 'down'> = {};
-      for (const t of Object.values(batch)) {
-        const before = prev.current[t.symbol];
-        if (before !== undefined && t.last !== before)
-          fl[t.symbol] = t.last > before ? 'up' : 'down';
-        prev.current[t.symbol] = t.last;
-      }
-      setTicks((s) => ({ ...s, ...batch }));
-      if (Object.keys(fl).length) setFlash((f) => ({ ...f, ...fl }));
-    };
-    const stop = stream.subscribeTickers(key.split(','), (t) => {
-      pending[t.symbol] = t;
-      timer ??= setTimeout(flush, 300);
-    });
-    return () => {
-      stop();
-      if (timer) clearTimeout(timer);
-    };
-  }, [key, p.demo]);
-
-  useEffect(() => {
-    if (!Object.keys(flash).length) return;
-    const t = setTimeout(() => setFlash({}), 600);
-    return () => clearTimeout(t);
-  }, [flash]);
-
-  return (
-    <Panel
-      title="Watchlist"
-      actions={
-        <SymbolSearch
-          add
-          symbol={p.current}
-          onSelect={p.onSelect}
-          watchlist={p.symbols}
-          onToggleWatch={p.onToggle}
-        />
-      }
-    >
-      <table className="wl">
-        <thead>
-          <tr>
-            <th>Symbol</th>
-            <th>Last</th>
-            <th>Chg%</th>
-            <th aria-hidden="true" />
-          </tr>
-        </thead>
-        <tbody>
-          {p.symbols.map((s) => {
-            const t = ticks[s];
-            const dir = t ? (t.changePct >= 0 ? 'up' : 'down') : '';
-            return (
-              <tr
-                key={s}
-                className={`${s === p.current ? 'current' : ''} ${flash[s] ? `flash-${flash[s]}` : ''}`}
-                onClick={() => p.onSelect(s)}
-                data-testid={`watch-row-${s}`}
-              >
-                <td>
-                  <span className="coin-dot" style={{ background: `hsl(${hue(s)} 65% 55%)` }} />
-                  {symbolParts(s).base}
-                  {symbolParts(s).quote && <small>/{symbolParts(s).quote}</small>}
-                  <span className="wl-ex" data-testid="source-tag">
-                    {sourceLabel(s)}
-                  </span>
-                </td>
-                <td className="num">{t ? formatValue(t.last, pricePrecision(t.last)) : '—'}</td>
-                <td className={`num ${dir}`}>
-                  {t ? `${t.changePct >= 0 ? '+' : ''}${t.changePct.toFixed(2)}%` : '—'}
-                </td>
-                <td className="rm">
-                  <button
-                    type="button"
-                    className="row-remove"
-                    aria-label={`Remove ${s}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      p.onToggle(s);
-                    }}
-                  >
-                    <Icon name="close" size={13} />
-                  </button>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      {p.symbols.length === 0 && <p className="empty">Your watchlist is empty.</p>}
-    </Panel>
-  );
-}
-
-function hue(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
-  return h;
 }
 
 // ------------------------------------------------------------------ signals

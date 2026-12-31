@@ -27,6 +27,7 @@ import { checkInstalled } from '../sync/installed';
 import { notes, NOTES_KEY, placeOf } from '../sync/notes';
 import { getCatalogue } from '../scripts/session';
 import type { Setup } from '../sync/records';
+import { sanitizeEntries } from './watchFolders';
 import { marketsWithDrawings, SyncController, useSyncView, type SyncView } from '../sync/sync';
 import { mirror, newPresetId } from './layouts';
 import { leaves } from './layoutTree';
@@ -91,7 +92,9 @@ export function useSync(o: {
     const ws = () => now.current.ws.current as Workspace;
     // Another window of the app may have saved other layouts or markets, by the user or by sync.
     const adopt = () => {
-      const saved = readJson<{ presets?: unknown; watchlist?: unknown }>(WORKSPACE_KEY);
+      const saved = readJson<{ presets?: unknown; watchlist?: unknown; watchFolders?: unknown }>(
+        WORKSPACE_KEY,
+      );
       if (!saved) return;
       const presets = sanitizePresets(saved.presets);
       if (!same(presets, sanitizePresets(JSON.parse(JSON.stringify(ws().presets))))) {
@@ -102,6 +105,11 @@ export function useSync(o: {
       if (Array.isArray(watchlist) && !same(watchlist, ws().watchlist)) {
         notes.watchlistApplied(watchlist as string[]);
         flushSync(() => setWs((w) => ({ ...w, watchlist: watchlist as string[] })));
+      }
+      const watchFolders = sanitizeEntries(saved.watchFolders);
+      if (!same(watchFolders, ws().watchFolders)) {
+        notes.foldersApplied(watchFolders);
+        flushSync(() => setWs((w) => ({ ...w, watchFolders })));
       }
     };
     const readers: { [K in ItemKind]: () => Items[K][] } = {
@@ -160,6 +168,20 @@ export function useSync(o: {
         if (storageState().saving === 'ok') return true;
         notes.watchlistApplied(before);
         flushSync(() => setWs((w) => ({ ...w, watchlist: before })));
+        return false;
+      },
+      readFolders: () => {
+        flushSync(() => setWs((w) => w));
+        adopt();
+        return ws().watchFolders;
+      },
+      writeFolders: (watchFolders) => {
+        const before = ws().watchFolders;
+        notes.foldersApplied(watchFolders);
+        flushSync(() => setWs((w) => ({ ...w, watchFolders })));
+        if (storageState().saving === 'ok') return true;
+        notes.foldersApplied(before);
+        flushSync(() => setWs((w) => ({ ...w, watchFolders: before })));
         return false;
       },
       setup: () => ({ tree: ws().tree, cells: ws().cells, sync: ws().sync }),

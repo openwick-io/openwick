@@ -30,14 +30,9 @@ import { useDrawingPrefs } from './state/drawingPrefs';
 import { LayoutMenu } from './components/Layouts';
 import { ChartTools, LayoutGrid, canSplit } from './components/LayoutGrid';
 import { ReplayBar, ReplayButton } from './components/Replay';
-import {
-  DataWindow,
-  ObjectTree,
-  Panel,
-  SidebarTabs,
-  SignalsPanel,
-  Watchlist,
-} from './components/Sidebar';
+import { DataWindow, ObjectTree, Panel, SidebarTabs, SignalsPanel } from './components/Sidebar';
+import { Watchlist } from './components/Watchlist';
+import { placeSymbol, removeSymbol, type Watch } from './state/watchFolders';
 import { Toasts, useToasts } from './components/Toasts';
 import { TooltipLayer } from './components/Tooltip';
 import { TopBar } from './components/TopBar';
@@ -150,6 +145,7 @@ export function App() {
   useEffect(() => {
     notes.presets(ws.presets);
     notes.watchlist(ws.watchlist);
+    notes.folders(ws.watchFolders);
     writeJson(WORKSPACE_KEY, ws);
   }, [ws]);
 
@@ -648,14 +644,19 @@ export function App() {
     },
     [update],
   );
+  const changeWatch = useCallback(
+    (change: (w: Watch) => Watch) => {
+      const { watchlist, watchFolders } = wsRef.current;
+      update(change({ watchlist, watchFolders }));
+    },
+    [update],
+  );
   const toggleWatch = useCallback(
     (id: string) =>
-      update({
-        watchlist: wsRef.current.watchlist.includes(id)
-          ? wsRef.current.watchlist.filter((x) => x !== id)
-          : [...wsRef.current.watchlist, id],
-      }),
-    [update],
+      changeWatch((w) =>
+        w.watchlist.includes(id) ? removeSymbol(w, id) : placeSymbol(w, id, null),
+      ),
+    [changeWatch],
   );
   useShortcuts({ chart, undo, redo, setTool, setDialog });
 
@@ -674,10 +675,13 @@ export function App() {
         return (
           <Watchlist
             symbols={ws.watchlist}
+            folders={ws.watchFolders}
+            closed={ws.watchClosed}
             current={ws.symbol}
             demo={forceDemo}
             onSelect={setSymbol}
-            onToggle={toggleWatch}
+            onChange={changeWatch}
+            onClosed={(watchClosed) => update({ watchClosed })}
           />
         );
       case 'signals':

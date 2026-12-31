@@ -247,6 +247,24 @@
   padding-block: 12px;
   font-size: 14px;
 }
+.ph-page-body .wl-folder td {
+  padding-block: 0;
+}
+.ph-page-body .wl-folder-row {
+  height: 46px;
+}
+.ph-page-body .wl-folder-name span,
+.ph-page-body .wl-name {
+  font-size: 14px;
+}
+.ph-page-body .wl-name {
+  height: 34px;
+}
+.ph-page-body .wl-folder-tools .icon-btn {
+  width: 40px;
+  height: 44px;
+  opacity: 1;
+}
 .ph-page-body .alert-panel {
   padding: 16px;
 }

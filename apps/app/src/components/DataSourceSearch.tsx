@@ -67,6 +67,7 @@ export function SymbolSearch({
   watchlist = [],
   onToggleWatch,
   add = false,
+  into,
 }: {
   symbol: string;
   onSelect: (id: string) => void;
@@ -74,6 +75,8 @@ export function SymbolSearch({
   onToggleWatch?: (id: string) => void;
   /** The + of the watchlist: a click adds or removes, the search stays open and the chart stays as it is. */
   add?: boolean;
+  /** With `add`: the folder it adds to. `watchlist` is what that one contains. */
+  into?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -259,7 +262,9 @@ export function SymbolSearch({
         <Icon name="search" size={16} />
         <input
           autoFocus
-          placeholder={add ? 'Add symbol, e.g. SOL' : 'Search symbol, e.g. SOL'}
+          placeholder={
+            into ? `Add to ${into}` : add ? 'Add symbol, e.g. SOL' : 'Search symbol, e.g. SOL'
+          }
           value={q}
           spellCheck={false}
           onChange={(e) => {
@@ -421,12 +426,12 @@ export function SymbolSearch({
           <button
             type="button"
             className="icon-btn"
-            aria-label="Add symbol"
+            aria-label={into ? `Add symbol to ${into}` : 'Add symbol'}
             aria-haspopup="listbox"
             aria-expanded={open}
-            data-tip="Add symbol"
+            data-tip={into ? `Add to ${into}` : 'Add symbol'}
             data-tip-side="left"
-            data-testid="watch-add"
+            data-testid={into ? 'watch-folder-add' : 'watch-add'}
             onClick={toggle}
           >
             <Icon name="plus" size={16} />

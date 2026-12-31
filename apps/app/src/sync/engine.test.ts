@@ -1,6 +1,17 @@
 import { DRAWING_TYPES, newDrawingId, type Drawing } from '@openwick/chart';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_WATCHLIST, migrateSymbolList } from '../data';
+import {
+  addFolder,
+  group,
+  moveFolder,
+  placeSymbol,
+  removeFolder,
+  removeSymbol,
+  renameFolder,
+  type Watch,
+  type WatchEntry,
+} from '../state/watchFolders';
 import { savePreset } from '../state/layouts';
 import { defaultWorkspace, type LayoutPreset } from '../state/workspace';
 import { compress, decompress } from './codec';
@@ -29,6 +40,8 @@ import {
   packDrawings,
   packKept,
   packWatch,
+  packFolders,
+  readFolders,
   readDrawings,
   readKept,
   readWatch,
@@ -152,6 +165,7 @@ class Device implements Host, Store, Server {
     );
     this.notes.presets(this.readLayouts());
     this.notes.watchlist(this.readWatchlist());
+    this.notes.folders(this.readFolders());
     this.engine = new Engine(this, this, this, this.notes, () => this.clock() + this.time);
     return this.notes;
   }
@@ -213,6 +227,26 @@ class Device implements Host, Store, Server {
     this.notes.watchlist(l);
     this.disk.set('watch', JSON.stringify(l));
   }
+  readFolders = () => JSON.parse(this.disk.get('folders') ?? '[]') as WatchEntry[];
+  writeFolders = (l: WatchEntry[]) => {
+    if (this.diskFull) return false;
+    this.notes.foldersApplied(l);
+    this.disk.set('folders', JSON.stringify(l));
+    return true;
+  };
+  /** Changes the list and its folders, as the app does. */
+  sort(change: (w: Watch) => Watch) {
+    const w = change({ watchlist: this.readWatchlist(), watchFolders: this.readFolders() });
+    this.notes.watchlist(w.watchlist);
+    this.notes.folders(w.watchFolders);
+    this.disk.set('watch', JSON.stringify(w.watchlist));
+    this.disk.set('folders', JSON.stringify(w.watchFolders));
+  }
+  /** What the user sees. */
+  shown = () => {
+    const g = group(this.readWatchlist(), this.readFolders());
+    return [...g.folders.map((x) => [x.name, ...x.symbols]), g.loose];
+  };
   chart = 'BTCUSDT';
   setup = () => {
     const { tree, cells, sync } = defaultWorkspace();
@@ -904,6 +938,145 @@ describe('the watchlist', () => {
     expect(a.readWatchlist()).toEqual(mine);
   });
 
+  const [F, G] = ['f-aaaaaaaa', 'f-bbbbbbbb'] as const;
+  const eth = 'binance:ETHUSDT';
+  const folder = (id: string, name: string) => (w: Watch) => addFolder(w, id, name);
+  const put = (id: string, to: string | null) => (w: Watch) => placeSymbol(w, id, to);
+
+  it('folders: both devices can sort at the same time', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.watch(() => [...mine, eth]);
+    a.sort(folder(F, 'Majors'));
+    await settle(all);
+    expect(b.shown()).toEqual([['Majors'], [...mine, eth]]);
+    a.sort(put(sol, F));
+    b.sort(put(eth, F));
+    b.sort(folder(G, 'Alts'));
+    await settle(all);
+    for (const d of all)
+      expect(d.shown().map((x) => [...x].sort())).toEqual([
+        ['Majors', eth, sol].sort(),
+        ['Alts'],
+        ['kraken:BTCUSD'],
+      ]);
+    a.sort((w) => renameFolder(w, F, 'Big'));
+    a.sort((w) => moveFolder(w, G, { id: F, after: false }));
+    b.sort((w) => removeSymbol(w, sol));
+    await settle(all);
+    for (const d of all) expect(d.shown()).toEqual([['Alts'], ['Big', eth], ['kraken:BTCUSD']]);
+    const { pushes } = cloud;
+    await settle(all);
+    expect(cloud.pushes).toBe(pushes);
+  });
+
+  it('folders: deleted on one device while something is put into it on the other', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.watch(() => mine);
+    a.sort(folder(F, 'Majors'));
+    await settle(all);
+    a.sort((w) => removeFolder(w, F));
+    b.sort(put(sol, F));
+    await settle(all);
+    for (const d of all) expect(d.shown()).toEqual([mine]); // nothing is lost
+    const { pushes } = cloud;
+    await settle(all);
+    expect(cloud.pushes).toBe(pushes);
+  });
+
+  it('folders: the default list, sorted into folders, is an own one', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    // Sorted before sync was turned on, so there are no notes about it.
+    a.writeFolders([
+      { id: F, name: 'Majors' },
+      { id: DEFAULTS[0]!, in: F },
+    ]);
+    b.writeWatchlist(['kraken:BTCUSD']);
+    await settle(all);
+    for (const d of all) {
+      expect(new Set(d.readWatchlist())).toEqual(new Set(['kraken:BTCUSD', ...DEFAULTS]));
+      expect(d.shown()[0]).toEqual(['Majors', DEFAULTS[0]]);
+    }
+    // A new device with the default list takes over what is there, whichever record comes first.
+    for (const first of ['main', 'folders'] as const) {
+      const entry = cloud.items.get(`watchlist/${first === 'main' ? 'folders' : 'main'}`)!;
+      entry.seq = ++cloud.seq;
+      a.watch((l) => l.filter((x) => x !== DEFAULTS[1]));
+      await a.sync();
+      entry.seq = ++cloud.seq;
+      cloud.pageSize = 1;
+      const c = new Device(`new-${first}`, cloud, () => 5_000_000);
+      await c.sync();
+      expect(c.shown()).toEqual(a.shown());
+      expect(c.readWatchlist()).not.toContain(DEFAULTS[1]);
+    }
+  });
+
+  it('folders: an app that does not know them leaves them as they are', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.watch(() => mine);
+    a.sort(folder(F, 'Majors'));
+    a.sort(put(sol, F));
+    await settle(all);
+    // What 0.8 writes: only the plain list.
+    const main = cloud.items.get('watchlist/main')!;
+    const doc = { items: [...mine, eth].map((id) => ({ id })), t: { [eth]: 9e9 }, removed: {} };
+    const data = await compress(packWatch(doc));
+    cloud.items.set('watchlist/main', { ...main, rev: main.rev + 1, seq: ++cloud.seq, data });
+    await settle(all);
+    for (const d of all)
+      expect(d.shown()).toEqual([
+        ['Majors', sol],
+        ['kraken:BTCUSD', eth],
+      ]);
+    void b;
+  });
+
+  it('folders: imported files stay here; the backup has them; another account does not', async () => {
+    const { all, cloud } = devices('pc', 'phone');
+    const [a, b] = all as [Device, Device];
+    a.watch(() => [...mine, 'csv:mine']);
+    a.sort(folder(F, 'Majors'));
+    a.sort(put('csv:mine', F));
+    a.sort(put(sol, F));
+    await settle(all);
+    b.sort((w) => renameFolder(w, F, 'Big'));
+    await settle(all);
+    expect(a.shown()).toEqual([['Big', 'csv:mine', sol], ['kraken:BTCUSD']]);
+    expect(b.shown()).toEqual([['Big', sol], ['kraken:BTCUSD']]);
+    for (const i of cloud.items.values())
+      if (i.kind === 'watchlist')
+        expect(JSON.stringify(await decompress(i.data))).not.toContain('csv:');
+    await backUp(b, b, 'account', 'one@example.com');
+    await clearDevice(b, b.notes, true);
+    expect(b.shown()).toEqual([DEFAULTS]);
+    const [saved] = await backups(b);
+    await restoreBackup(b, b, b.notes, saved!.id);
+    expect(b.shown()).toEqual([['Big', sol], ['kraken:BTCUSD']]);
+  });
+
+  it('folders with something unknown are held', () => {
+    const items = [
+      { id: F, name: 'Majors' },
+      { id: sol, in: F },
+    ];
+    const doc = { items, t: { [F]: 3 }, removed: { [G]: 1 } };
+    const wire = JSON.parse(JSON.stringify(packFolders(doc))) as Record<string, unknown>;
+    expect(readFolders(wire)).toEqual(doc);
+    for (const bad of [
+      { ...wire, v: 2 },
+      { ...wire, items: [{ id: F, name: 'Majors', color: 'red' }] },
+      { ...wire, items: [{ id: 'csv:mine', in: F }] },
+      { ...wire, items: [items[0], items[0]] },
+      { ...wire, items: 'x' },
+      { ...wire, t: { [F]: -1 } },
+    ])
+      expect(readFolders(bad)).toBeNull();
+  });
+
   it('records with something unknown are held', () => {
     const doc = { items: [{ id: sol }], t: { [sol]: 3 }, removed: { 'binance:X': 1 } };
     const wire = JSON.parse(JSON.stringify(packWatch(doc))) as Record<string, unknown>;
@@ -1145,6 +1318,18 @@ describe('by chance', () => {
           return gone ? l.filter((y) => y !== x) : [...l, x];
         });
       }
+      if (r.int(6) === 0) {
+        const f = `f-${'abcd'[r.int(4)]}`.padEnd(10, '0');
+        d.sort((w) => {
+          const has = w.watchFolders.some((e) => e.id === f);
+          const what = r.int(6);
+          if (!has) return addFolder(w, f, `N${i}`);
+          if (what === 0) return removeFolder(w, f);
+          if (what === 1) return renameFolder(w, f, `N${i}`);
+          if (what === 2) return moveFolder(w, f, { id: r.of(w.watchFolders).id, after: false });
+          return placeSymbol(w, r.of(w.watchlist), what === 3 ? null : f);
+        });
+      }
       const work = r.int(6);
       if (work < 3) {
         const kind = r.of(['script', 'project'] as const);
@@ -1227,6 +1412,8 @@ describe('by chance', () => {
     }
     for (const o of others)
       expect(o.readWatchlist(), `seed ${seed} watchlist`).toEqual(a.readWatchlist());
+    for (const o of others)
+      expect(o.readFolders(), `seed ${seed} folders`).toEqual(a.readFolders());
     if (unseen.size + seen.size > DEFAULTS.length)
       for (const x of seen)
         if (!unseen.has(x)) expect(a.readWatchlist(), `seed ${seed}`).toContain(x);
@@ -1668,6 +1855,7 @@ describe('records that are not in order', () => {
       ['project', 'p1', `{"v":1,"t":1,"project":{"id":"p1","x":${deep}}}`],
       ['paper', 'main', `{"v":1,"device":"other","account":{"cash":${deep}}}`],
       ['watchlist', 'main', `{"v":1,"items":${deep}}`],
+      ['watchlist', 'folders', `{"v":1,"items":${deep}}`],
       ['kept', 'k1', `{"v":1,"kind":"paper","account":${deep}}`],
     ] as const)
       put(cloud, kind, name, await gzip(text));

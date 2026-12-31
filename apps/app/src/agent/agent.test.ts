@@ -284,6 +284,62 @@ describe('tools', () => {
     });
   });
 
+  describe('update_watchlist', () => {
+    const [btc, eth, sol] = ['binance:BTCUSDT', 'binance:ETHUSDT', 'binance:SOLUSDT'];
+    const setup = () => {
+      let ws: Workspace = { ...defaultWorkspace(), watchlist: [btc!, eth!] };
+      const run = createRunner({
+        ws: () => ws,
+        patch: (p: Partial<Workspace>) => void (ws = applyPatch(ws, p)),
+      } as unknown as AgentHost);
+      return {
+        ws: () => ws,
+        call: (a: Record<string, unknown>) => run('update_watchlist', a),
+      };
+    };
+
+    it('sorts markets into folders', async () => {
+      const t = setup();
+      expect(await t.call({ add: [eth, sol], folder: 'Alts' })).toEqual({
+        watchlist: [btc, eth, sol],
+        watchlist_folders: [{ name: 'Alts', markets: [eth, sol] }],
+      });
+      // Without a folder everything stays where it is; the name does not depend on upper case.
+      await t.call({ add: [eth, 'kraken:BTCUSD'] });
+      expect(await t.call({ add: [btc], folder: 'alts' })).toMatchObject({
+        watchlist_folders: [{ name: 'Alts', markets: [eth, sol, btc] }],
+      });
+      expect(
+        await t.call({ rename_folder: { from: 'Alts', to: 'Main' }, add: [sol], folder: '' }),
+      ).toEqual({
+        watchlist: [eth, 'kraken:BTCUSD', btc, sol],
+        watchlist_folders: [{ name: 'Main', markets: [eth, btc] }],
+      });
+      expect(await t.call({ remove: [eth], remove_folders: ['Main'] })).toEqual({
+        watchlist: ['kraken:BTCUSD', btc, sol],
+        watchlist_folders: [],
+      });
+    });
+
+    it('changes nothing when the call is not valid', async () => {
+      const t = setup();
+      await t.call({ folder: 'A' });
+      await t.call({ folder: 'B' });
+      const before = t.ws();
+      for (const bad of [
+        { remove: [btc], remove_folders: ['nope'] },
+        { remove: [btc], rename_folder: { from: 'A', to: 'b' } },
+        { rename_folder: { from: 'A' } },
+        { rename_folder: null },
+        { add: [sol], folder: '  ' },
+        { add: [sol], folder: 3 },
+        { add: ['bad symbol!'], folder: 'C' },
+      ])
+        await expect(t.call(bad), JSON.stringify(bad)).rejects.toThrow();
+      expect(t.ws()).toBe(before);
+    });
+  });
+
   it('makes every drawing from the number of points it asks for', () => {
     for (const t of TOOLS) {
       const n = typeof t.anchors === 'number' ? (t.place ?? t.anchors) : 3;

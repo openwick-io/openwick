@@ -210,6 +210,40 @@ test.describe('phone layout', () => {
     await expect(page.getByTestId('ph-page-alerts')).toHaveCount(0);
   });
 
+  test('watchlist folders: a long press opens the menu, and does not open the chart', async ({
+    page,
+  }) => {
+    await openPhone(page);
+    await page.getByTestId('ph-tab-watchlist').tap();
+    const hold = async (id: string) => {
+      const b = (await page.getByTestId(id).boundingBox())!;
+      const cdp = await page.context().newCDPSession(page);
+      const touchPoints = [{ x: b.x + 60, y: b.y + b.height / 2, id: 1 }];
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints });
+      await page.waitForTimeout(700);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+      await expect(page.getByTestId('watch-menu')).toBeVisible();
+    };
+    await hold('watch-row-binance:ETHUSDT');
+    await page.getByTestId('watch-menu').getByRole('button', { name: 'New folder' }).tap();
+    await page.getByLabel('Folder name').fill('Majors');
+    await page.keyboard.press('Enter');
+    const folder = page.getByTestId('watch-folder-Majors');
+    await expect(folder).toContainText('1');
+    await hold('watch-row-binance:SOLUSDT');
+    await page.getByTestId('watch-menu').getByRole('button', { name: 'Majors' }).tap();
+    await expect(folder).toContainText('2');
+    await expect(page.getByTestId('ph-page-watchlist')).toBeVisible();
+    await folder.tap();
+    await expect(page.getByTestId('watch-row-binance:ETHUSDT')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Options for Majors' }).tap();
+    await page.getByTestId('watch-menu').getByRole('button', { name: 'Delete folder' }).tap();
+    await expect(page.getByTestId('watch-row-binance:ETHUSDT')).toBeVisible();
+    await page.getByTestId('watch-row-binance:ETHUSDT').tap(); // a tap still opens the chart
+    await expect(page.getByTestId('ph-page-watchlist')).toHaveCount(0);
+  });
+
   test('the back button closes a dialog, like a sheet', async ({ page }) => {
     await openPhone(page);
     // From the chart: the create-alert dialog closes, the chart stays.

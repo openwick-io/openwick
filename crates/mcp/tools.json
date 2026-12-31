@@ -2,7 +2,7 @@
   {
     "name": "get_workspace",
     "title": "Read the workspace",
-    "description": "What the user sees now: layout, focused chart (symbol, timeframe, last price, visible time range), indicators and scripts on it with their ids, settings and latest values, number of drawings and alerts, watchlist, replay state. Call this first.",
+    "description": "What the user sees now: layout, focused chart (symbol, timeframe, last price, visible time range), indicators and scripts on it with their ids, settings and latest values, number of drawings and alerts, watchlist and its folders, replay state. Call this first.",
     "where": "app",
     "readOnly": true,
     "destructive": false,
@@ -743,7 +743,7 @@
   {
     "name": "update_watchlist",
     "title": "Change the watchlist",
-    "description": "Add or remove markets in the watchlist.",
+    "description": "Add or remove markets in the watchlist, and sort them into folders. Every market is in one folder or in none. Steps run in this order: remove, rename_folder, add (into folder), remove_folders.",
     "where": "app",
     "readOnly": false,
     "destructive": false,
@@ -756,7 +756,29 @@
           "items": {
             "type": "string"
           },
-          "description": "Markets to add"
+          "description": "Markets to add, or to move into folder if they are on the list already"
+        },
+        "folder": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Name of the folder for the markets in add. Created if there is none with this name, also without add. Empty text: in no folder. Left out: markets that are on the list already stay where they are"
+        },
+        "rename_folder": {
+          "type": "object",
+          "properties": {
+            "from": { "type": "string" },
+            "to": { "type": "string", "maxLength": 40 }
+          },
+          "required": ["from", "to"],
+          "additionalProperties": false
+        },
+        "remove_folders": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string"
+          },
+          "description": "Names of folders to remove. Their markets stay in the watchlist"
         },
         "remove": {
           "type": "array",

@@ -16,28 +16,33 @@ import {
   sameList,
   type Doc,
   type DrawingsDoc,
+  type FoldersDoc,
   type WatchDoc,
 } from './merge';
 import { drawingsRec, NO_NOTES, placeOf, type LocalNotes, type Notes } from './notes';
 import {
+  canSync,
+  canSyncEntry,
+  isUnusedPaper,
   packDrawings,
+  packFolders,
   packKept,
   packPaper,
   packSetup,
-  canSync,
   packWatch,
+  parsePaper,
   readDrawings,
+  readFolders,
   readKept,
   readPaper,
   readSetup,
   readWatch,
-  isUnusedPaper,
-  parsePaper,
   type Kept,
   type PaperAccount,
   type PaperDoc,
   type Setup,
 } from './records';
+import { MAX_ENTRIES, ordered, type WatchEntry } from '../state/watchFolders';
 
 /**
  * Account sync, one round: finish what was being sent, fetch news, merge, send. It may be interrupted between any two steps:
@@ -64,6 +69,9 @@ export interface Host {
   ): 'done' | 'full' | 'busy';
   readWatchlist(): string[];
   writeWatchlist(list: string[]): boolean;
+  /** Folders of the watchlist, and what is in them. */
+  readFolders(): WatchEntry[];
+  writeFolders(list: WatchEntry[]): boolean;
   /** The paper trading account as it is stored, or null. */
   readPaper(): string | null;
   /** Replaces it, unless it is not `before` any more. Null removes it. No order is filled in between. */
@@ -178,7 +186,7 @@ export class Busy extends Error {}
 export class StorageFull extends Error {}
 
 /** A newer app may understand more: it reads everything once again. */
-const HANDLED = `drawings,installed,kept,layout,paper,project,script,setup,watchlist:${APP_VERSION}`;
+const HANDLED = `drawings,folders,installed,kept,layout,paper,project,script,setup,watchlist:${APP_VERSION}`;
 /** As many as the app keeps (sanitizeWorkspace). */
 export const MAX_WATCHED = 500;
 const MAX_RECORD = 1024 * 1024;
@@ -356,6 +364,7 @@ export class Engine {
       this.saveNotes({ ...this.myNotes(), mark: this.main.mark });
     }
     if (this.main.handled !== HANDLED) this.setMain({ since: 0, handled: HANDLED });
+    this.ownWatchlist();
     await this.recheck();
     if (this.main.sending) await this.send();
     for (let round = 0; round < 20; round++) {
@@ -386,8 +395,11 @@ export class Engine {
     this.out.later = [...this.stuck.values()].includes('busy');
     for (const [k, v] of this.data)
       if (/^r\/(?!setup)/.test(k) && (v as Entry).held?.lost) this.out.lost++;
-    const [w, p] = [this.entry('watchlist', 'main')?.held, this.entry('paper', 'main')?.held];
-    if (w && !w.lost) this.out.held++;
+    for (const name of ['main', 'folders']) {
+      const w = this.entry('watchlist', name)?.held;
+      if (w && !w.lost) this.out.held++;
+    }
+    const p = this.entry('paper', 'main')?.held;
     if (p && !p.lost && this.paperOdd) {
       this.out.held++;
       this.out.paperNewer = true;
@@ -432,6 +444,8 @@ export class Engine {
           items.set(i.kind, (items.get(i.kind) ?? new Map()).set(i.name, news));
         } else if (i.kind === 'watchlist' && i.name === 'main')
           this.mergeWatchlist({ raw, rev: i.rev, at: i.at });
+        else if (i.kind === 'watchlist' && i.name === 'folders')
+          this.mergeFolders({ raw, rev: i.rev, at: i.at });
         else if (i.kind === 'paper' && i.name === 'main')
           await this.mergePaper({ raw, rev: i.rev, at: i.at });
         else if (i.kind === 'setup') {
@@ -515,6 +529,7 @@ export class Engine {
       for (const kind of ITEM_KINDS) await this.mergeItems(kind, new Map());
     };
     this.mergeWatchlist(null);
+    this.mergeFolders(null);
     await this.mergePaper(null);
     this.deletions = 'collect';
     await merge();
@@ -731,6 +746,67 @@ export class Engine {
       });
       const files = this.host.readWatchlist().filter((x) => !canSync(x));
       if (!this.host.writeWatchlist([...doc.items.map((x) => x.id), ...files])) {
+        this.notes.set(n);
+        throw new StorageFull();
+      }
+    }
+    if (from || e?.unsure) this.put(key, { rev: from?.rev ?? e!.rev, doc: theirs } satisfies Entry);
+  }
+
+  /**
+   * Before the first sync: who sorted the markets of the default list into folders made it their own, so it must not give way.
+   * Later the notes say so. Folders that came from another device say nothing about the list here.
+   */
+  private ownWatchlist(): void {
+    if (this.entry('watchlist', 'main') || this.entry('watchlist', 'folders')) return;
+    const n = this.myNotes();
+    const list = new Set(this.host.readWatchlist());
+    const mine = this.host
+      .readFolders()
+      .filter((e) => canSyncEntry(e) && list.has(e.id) && n.t.watchlist?.[e.id] === undefined);
+    if (!mine.length) return;
+    const t = { ...Object.fromEntries(mine.map((e) => [e.id, 1])), ...n.t.watchlist };
+    this.saveNotes({ ...n, t: { ...n.t, watchlist: t } });
+  }
+
+  private localFolders(): FoldersDoc {
+    const n = this.myNotes();
+    const items = ordered(this.host.readFolders().filter(canSyncEntry));
+    const here = new Set(items.map((e) => e.id));
+    const only = (o: Record<string, number> | undefined, present: boolean) =>
+      Object.fromEntries(
+        Object.entries(o ?? {}).filter(
+          ([id]) => !id.startsWith('csv:') && here.has(id) === present,
+        ),
+      );
+    return { items, t: only(n.t.folders, true), removed: only(n.gone.folders, false) };
+  }
+
+  private mergeFolders(news: { raw: unknown; rev: number; at: number } | null): void {
+    const key = entryKey('watchlist', 'folders');
+    const e = this.entry('watchlist', 'folders');
+    const from = news ?? e?.held;
+    const known = (e?.doc ?? null) as FoldersDoc | null;
+    const theirs = from ? attempt(() => readFolders(from.raw)) : known;
+    if (from && !theirs)
+      return this.put(key, { rev: 0, doc: null, ...e, held: { ...from, raw: undefined } });
+    const mine = this.localFolders();
+    const { doc } = mergeList(e?.unsure ? null : known, mine, theirs);
+    doc.items = ordered(doc.items);
+    for (const { id } of doc.items.splice(MAX_ENTRIES)) {
+      delete doc.t[id];
+      doc.removed[id] = this.now();
+    }
+    if (!sameList(mine, doc)) {
+      const n = this.myNotes();
+      this.saveNotes({
+        ...n,
+        mark: this.nextMark(),
+        t: { ...n.t, folders: doc.t },
+        gone: { ...n.gone, folders: doc.removed },
+      });
+      const files = this.host.readFolders().filter((x) => !canSyncEntry(x));
+      if (!this.host.writeFolders(ordered([...doc.items, ...files]))) {
         this.notes.set(n);
         throw new StorageFull();
       }
@@ -1045,6 +1121,15 @@ export class Engine {
       const doc = this.localWatchlist(!base);
       if (!sameList(doc, base) && (base || doc.items.length || Object.keys(doc.removed).length))
         list.push({ kind: 'watchlist', name: 'main', rev: w?.rev ?? 0, doc, body: packWatch(doc) });
+    }
+    const f = this.entry('watchlist', 'folders');
+    if (!f?.held) {
+      const base = (f?.doc ?? null) as FoldersDoc | null;
+      const doc = this.localFolders();
+      if (!sameList(doc, base) && (base || doc.items.length || Object.keys(doc.removed).length)) {
+        const body = packFolders(doc);
+        list.push({ kind: 'watchlist', name: 'folders', rev: f?.rev ?? 0, doc, body });
+      }
     }
     const { device, setupAt } = this.main;
     if (setupNow || now - setupAt >= SETUP_EVERY || now < setupAt) {

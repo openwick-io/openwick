@@ -73,7 +73,8 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   Bitunix and Kraken perpetuals do not let web pages read them: they work in the installed app, which asks through
   Rust (`crates/core/src/public.rs`, fixed addresses only). The search asks every exchange once something is typed and
   names the exchange on each row; so do the chart, watchlist, order ticket, positions and alerts. The + of the
-  watchlist opens the same search. Symbol lists are cached for 3 hours. Stocks, funds, indexes and metals are
+  watchlist opens the same search. The watchlist can have folders: drag markets and folders with the
+  mouse, or right-click (on a phone: long press) for the menu. With account sync they are the same on all devices. Symbol lists are cached for 3 hours. Stocks, funds, indexes and metals are
   found by name (`Tesla`, `Nasdaq`), and only where the exchange says that a market is not a coin (`data/market-names.ts`). Not done: OKX.
 - **Imported data (CSV / JSON):** file picker or drag and drop into the symbol search under "Imported". Auto-detects
   delimiter, header, decimal mark (comma or dot), epoch seconds / ms / us / ns, ISO and dd.mm.yyyy dates, with

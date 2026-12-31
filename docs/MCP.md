@@ -53,6 +53,11 @@ it is enough that Openwick is in the system tray.
 | Studio   | `studio_list`, `studio_read`, `studio_write`, `studio_open`                                               |
 | Tests    | `backtest`, `optimize_strategy`, `luck_check`                                                             |
 
+### Watchlist
+
+`get_workspace` lists the folders of the watchlist with their markets. `update_watchlist` adds and removes markets, moves them
+into a folder (a new one is created by its name), and renames or removes folders.
+
 ### Studio
 
 Agents work in the same Studio projects as you, also with several files. You see a change at once when the project is open,
