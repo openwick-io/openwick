@@ -103,7 +103,7 @@ export function Segments<T extends string>(p: {
 /** A value with its name above it. */
 export function Labelled(p: { label: ReactNode; right?: ReactNode; children: ReactNode }) {
   return (
-    <div className="tk-f">
+    <div className="tk-fgroup">
       <div className="tk-label">
         <span>{p.label}</span>
         {p.right}

@@ -213,6 +213,7 @@ test.describe('Marketplace in the app', () => {
       await expect(page.getByTestId('market-detail')).toContainText("Author's test");
       await page.getByRole('tab', { name: 'lib/a.star' }).click();
       await expect(page.getByTestId('market-detail')).toContainText('def f(x)');
+      await expect(page.locator('.mk-files .tk-f').first()).toHaveCSS('display', 'inline'); // not a style of the trade panel
       await page.getByTestId('market-open-studio').click();
       await expect(page.getByTestId('studio-view')).toBeVisible();
       await expect(page.getByTestId('studio-project-select')).toContainText('Two file cross');
