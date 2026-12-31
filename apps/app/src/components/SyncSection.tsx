@@ -59,8 +59,8 @@ export function AccountSettings({
             <span className="set-text">
               <b>Not signed in</b>
               <small>
-                Sign in to sync your drawings, layouts, watchlist and paper trading. Sync is a paid
-                cloud service. The app itself is free and works without an account.
+                With an account you can use the marketplace. Syncing your charts between devices is
+                a paid cloud service. The app itself is free and works without an account.
               </small>
             </span>
             <button type="button" className="btn primary" onClick={onSignIn}>
