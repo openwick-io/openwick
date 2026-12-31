@@ -395,8 +395,9 @@ test('legacy workspaces with plain Binance symbols migrate silently', async ({ p
   const ws = await page.evaluate(() => JSON.parse(localStorage.getItem('openwick.workspace.v1')!));
   expect(ws.symbol).toBe('binance:SOLUSDT');
   expect(ws.watchlist).toEqual(['binance:BTCUSDT', 'binance:ETHUSDT']);
-  // drawings saved under the old key are still there
-  expect(await page.evaluate(() => localStorage.getItem('openwick.drawings.SOLUSDT'))).toContain(
-    '"d1"',
-  );
+  // Drawings saved under the old name are still there, now with the exchange.
+  expect(await page.evaluate(() => localStorage.getItem('openwick.drawings.SOLUSDT'))).toBeNull();
+  expect(
+    await page.evaluate(() => localStorage.getItem('openwick.drawings.binance:SOLUSDT')),
+  ).toContain('"d1"');
 });

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { INDICATORS, type IndicatorDef, type IndicatorId } from '@openwick/indicators';
-import type { FeedItem } from '../market';
+import type { DraftInput, FeedItem } from '../market';
+import { draftParams } from '../market/draft';
 import type { MarketState } from '../state/useMarketplace';
 import {
   LIBRARY_README_URL,
@@ -63,6 +64,8 @@ export interface LibraryProps {
   onAddScript(spec: AddScriptSpec): void;
   onToggleMarket(id: string, on: boolean): void;
   onOpenInEditor(script: MyScript): void;
+  /** Saves the script as a draft on openwick.io, where it is published. */
+  onPublish(draft: DraftInput): Promise<void>;
   /** An installed script was updated: refresh copies already on the chart. */
   onScriptUpdated(spec: AddScriptSpec): void;
   onClose(): void;
@@ -426,16 +429,23 @@ function Detail(p: {
             </button>
           )}
           {row.mine && (
-            <a
+            <button
+              type="button"
               className="btn"
-              href={`${p.props.siteUrl}/creator/listings/new`}
-              target="_blank"
-              rel="noreferrer"
-              data-testid="lib-publish-web"
-              title="Listings are published on openwick.io, not in the app."
+              disabled={!!busy}
+              data-testid="lib-publish"
+              title="Saves a draft on openwick.io. You publish it there."
+              onClick={() => {
+                const { name, kind, source: code } = row.mine!;
+                const files = { 'main.star': code };
+                setBusy('publish');
+                void p.props
+                  .onPublish({ title: name, kind, files, params: draftParams(files) })
+                  .finally(() => setBusy(null));
+              }}
             >
-              Publish on openwick.io <Icon name="external" size={13} />
-            </a>
+              {busy === 'publish' ? 'Saving…' : 'Publish'}
+            </button>
           )}
           {row.mine && (
             <button

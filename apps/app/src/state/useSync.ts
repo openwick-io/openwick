@@ -35,6 +35,7 @@ import { drawingsChanged, type Cell } from './useCell';
 import { same } from '../sync/json';
 import {
   defaultWorkspace,
+  DRAWINGS_PREFIX,
   drawingsName,
   sanitizePresets,
   WORKSPACE_KEY,
@@ -53,7 +54,7 @@ export function howMany(l: Losses): string {
   ];
   return [all.slice(0, -1).join(', '), ...all.slice(-1)].filter(Boolean).join(' and ');
 }
-const keyOf = (market: string) => `openwick.drawings.${market}`;
+const keyOf = (market: string) => DRAWINGS_PREFIX + market;
 
 export interface SyncUi {
   view: SyncView;
@@ -262,10 +263,7 @@ export function useSync(o: {
       if (!notes.get() || !e.newValue) return;
       if (e.key === NOTES_KEY) void paper.reload();
       else if (e.key === WORKSPACE_KEY) made.adopt();
-      else if (
-        e.key?.startsWith('openwick.drawings.') &&
-        !now.current.cells.some((c) => c.chart?.busy)
-      )
+      else if (e.key?.startsWith(DRAWINGS_PREFIX) && !now.current.cells.some((c) => c.chart?.busy))
         drawingsChanged(e.key);
     };
     window.addEventListener('storage', other);

@@ -55,6 +55,7 @@ import {
 } from './market';
 import { AppDialogs, type AppDialog } from './components/AppDialogs';
 import { useAuth } from './state/useAuth';
+import { usePublish } from './market/usePublish';
 import { useSync } from './state/useSync';
 import { mostImportant } from './cloud/status';
 import { syncStatus } from './sync/status';
@@ -445,6 +446,15 @@ export function App() {
   const siteUrl = client?.siteUrl ?? (init.embedded ? '' : platformUrl);
   const loginUrl = client && client.mode === 'web' ? client.loginUrl('/app/') : null;
   const browseUrl = client ? client.browseUrl() : `${siteUrl}/strategies`;
+
+  const publish = usePublish({
+    client,
+    signIn: useCallback(() => {
+      if (loginUrl) window.location.href = loginUrl;
+      else setDialog({ kind: 'auth' });
+    }, [loginUrl]),
+    toast,
+  });
 
   // ---------------------------------------------------------------- actions
   const undo = useCallback(() => {
@@ -1072,6 +1082,7 @@ export function App() {
       )}
 
       <AppDialogs
+        onPublish={publish}
         dialog={dialog}
         setDialog={setDialog}
         ws={ws}
@@ -1131,7 +1142,7 @@ export function App() {
             hasMarkers={studioMarkers.length > 0}
             onMarkers={setStudioMarkers}
             onClose={() => setStudioOpen(false)}
-            siteUrl={siteUrl || platformUrl}
+            onPublish={publish}
           />
         </Suspense>
       )}

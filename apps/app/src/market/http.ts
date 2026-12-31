@@ -2,7 +2,7 @@ import { nextBackoff } from '../data/stream';
 import type { MarketMode, MarketplaceClient, SignalQuery, SignalStreamStatus } from './client';
 import { MarketError } from './errors';
 import { readSse } from './sse';
-import type { FeedItem, RunResult, SignalEvent, User } from './types';
+import type { DraftInput, FeedItem, RunResult, SignalEvent, User } from './types';
 
 export interface HttpMarketplaceOptions {
   /** Website origin, e.g. `https://openwick.io`; '' = same origin (embedded web app). */
@@ -110,10 +110,14 @@ export class HttpMarketplaceClient implements MarketplaceClient {
     return res;
   }
 
-  private async request<T>(path: string, signal?: AbortSignal): Promise<T> {
+  private async request<T>(
+    path: string,
+    signal?: AbortSignal,
+    write?: { method: string; body?: unknown },
+  ): Promise<T> {
     let res: Response;
     try {
-      res = await this.fetchAuthed(path, 'application/json', signal);
+      res = await this.fetchAuthed(path, 'application/json', signal, write);
     } catch (e) {
       if (signal?.aborted) throw e;
       throw new MarketError('Could not reach the Openwick marketplace', { cause: e });
@@ -136,6 +140,14 @@ export class HttpMarketplaceClient implements MarketplaceClient {
       if (e instanceof MarketError && e.status === 401) return null;
       throw e;
     }
+  }
+
+  async saveDraft(draft: DraftInput): Promise<string> {
+    const r = await this.request<{ id: string }>('/drafts', undefined, {
+      method: 'POST',
+      body: draft,
+    });
+    return `${this.siteUrl}/creator/listings/${encodeURIComponent(r.id)}`;
   }
 
   async feed(signal?: AbortSignal): Promise<FeedItem[]> {

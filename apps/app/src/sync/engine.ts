@@ -1,10 +1,5 @@
 import type { Drawing } from '@openwick/chart';
-import {
-  DEFAULT_WATCHLIST,
-  legacyStorageSymbol,
-  migrateSymbolList,
-  normalizeSymbolId,
-} from '../data';
+import { DEFAULT_WATCHLIST, migrateSymbolList, normalizeSymbolId } from '../data';
 import { version as APP_VERSION } from '../../package.json';
 import { compress, decompress } from './codec';
 import { ITEM_KINDS, ITEMS, packItem, readItem, type ItemKind, type Items } from './items';
@@ -19,6 +14,7 @@ import {
   type FoldersDoc,
   type WatchDoc,
 } from './merge';
+import { newMarketName } from '../state/oldNames';
 import { drawingsRec, NO_NOTES, placeOf, type LocalNotes, type Notes } from './notes';
 import {
   canSync,
@@ -220,7 +216,7 @@ const entryKey = (kind: string, name: string) => `r/${kind}/${name}`;
 /** Names of markets are part of a storage key, so only real ones. Imported files exist only on this device. */
 export function isSyncedMarket(name: string): boolean {
   const id = normalizeSymbolId(name);
-  return !!id && !id.startsWith('csv:') && legacyStorageSymbol(id) === name;
+  return id === name && !id.startsWith('csv:');
 }
 
 /** Nobody touched it yet: such a list is not uploaded, and gives way to the one of the account. */
@@ -436,7 +432,12 @@ export class Engine {
         }
         if ((known?.rev ?? 0) >= i.rev) continue; // sent by this device
         const raw = i.deleted ? null : await decompress(i.data).catch(() => undefined);
-        if (i.kind === 'drawings') await this.mergeDrawings(i.name, { raw, rev: i.rev, at: i.at });
+        if (i.kind === 'drawings' && newMarketName(i.name)) {
+          // From an app before 0.9. After everything else (mergeAll), so that newer changes count more.
+          const held = { raw, rev: i.rev, at: i.at };
+          this.put(entryKey('drawings', i.name), { rev: 0, doc: null, ...known, held });
+        } else if (i.kind === 'drawings')
+          await this.mergeDrawings(i.name, { raw, rev: i.rev, at: i.at });
         else if (isItem(i.kind)) {
           const news: Held = { raw, rev: i.rev, at: i.at };
           if (raw && !(await this.genuine(i.kind, raw, i.name)))
@@ -477,6 +478,7 @@ export class Engine {
   /** The server lost the content. Only a device that has exactly this version sends it again; an older one would undo changes. */
   private damaged(i: Item, e: Entry | undefined): void {
     if (i.kind === 'kept' || (e && e.rev > i.rev)) return;
+    if (i.kind === 'drawings' && newMarketName(i.name)) return; // nobody saves it again
     if (e && e.rev === i.rev && !e.held) return this.repair(i.kind, i.name, i.rev);
     const lost = e?.held?.lost ?? this.now();
     const held = { rev: i.rev, raw: undefined, at: i.at, lost };
@@ -526,6 +528,10 @@ export class Engine {
     const merge = async () => {
       this.waiting.clear();
       for (const m of markets) if (isSyncedMarket(m)) await this.mergeDrawings(m, null);
+      for (const old of this.names('drawings')) {
+        const m = newMarketName(old);
+        if (m && this.entry('drawings', old)?.held) await this.mergeDrawings(m, null, old);
+      }
       for (const kind of ITEM_KINDS) await this.mergeItems(kind, new Map());
     };
     this.mergeWatchlist(null);
@@ -625,13 +631,15 @@ export class Engine {
     };
   }
 
+  /** `record`: its name in the account, if that is an older one. Such a record is only read. */
   private async mergeDrawings(
     market: string,
     news: { raw: unknown; rev: number; at: number } | null,
+    record = market,
   ): Promise<void> {
-    const key = entryKey('drawings', market);
+    const key = entryKey('drawings', record);
     for (;;) {
-      const e = this.entry('drawings', market);
+      const e = this.entry('drawings', record);
       const from = news ?? e?.held;
       let theirs = (e?.doc ?? null) as DrawingsDoc | null;
       let rev = e?.rev ?? 0;
@@ -665,7 +673,9 @@ export class Engine {
         doc.t[d.id] = after(this.now(), doc.removed[d.id] ?? 0);
         delete doc.removed[d.id];
       }
-      const fresh = this.unkept(lost.map((drawing) => ({ kind: 'drawing', market, drawing })));
+      // An old record that is read for the first time: what is here came after it, so nothing was replaced.
+      const replaced = record === market || base ? lost : [];
+      const fresh = this.unkept(replaced.map((drawing) => ({ kind: 'drawing', market, drawing })));
       if (fresh.length) {
         await this.keep(fresh);
         continue; // the user may have changed something meanwhile

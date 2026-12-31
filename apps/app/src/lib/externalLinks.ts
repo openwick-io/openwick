@@ -38,3 +38,14 @@ export function routeExternalLinks(
   doc.addEventListener('click', onClick);
   return () => doc.removeEventListener('click', onClick);
 }
+
+/** Opens a page in the browser, like a click on a link. */
+export function openLink(url: string): void {
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noreferrer';
+  document.body.append(a);
+  a.click();
+  a.remove();
+}

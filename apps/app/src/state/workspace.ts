@@ -18,11 +18,12 @@ import {
   DEFAULT_WATCHLIST,
   coerceTimeframe,
   isTimeframe,
-  legacyStorageSymbol,
   migrateSymbolList,
   normalizeSymbolId,
   sanitizeFavourites,
   type Timeframe,
+  parseSymbolId,
+  makeSymbolId,
 } from '../data';
 
 /** Phone-sized screen (the sidebar would cover the chart). */
@@ -431,6 +432,10 @@ export function applyUrlParams(ws: Workspace, search: string): Workspace {
   return out;
 }
 
-/** Binance keeps the pre-sources name, so drawings made before data sources still load. */
-export const drawingsName = (symbol: string): string => legacyStorageSymbol(symbol);
-export const drawingsKey = (symbol: string): string => `openwick.drawings.${drawingsName(symbol)}`;
+/** Drawings are saved per market, always with its exchange (`binance:BTCUSDT`). Older names: `oldNames.ts`. */
+export const DRAWINGS_PREFIX = 'openwick.drawings.';
+export const drawingsName = (symbol: string): string => {
+  const p = parseSymbolId(symbol);
+  return makeSymbolId(p.source, p.symbol);
+};
+export const drawingsKey = (symbol: string): string => DRAWINGS_PREFIX + drawingsName(symbol);

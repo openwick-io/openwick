@@ -1,5 +1,6 @@
 import type { Drawing } from '@openwick/chart';
 import { DEFAULT_WATCHLIST, migrateSymbolList } from '../data';
+import { marketName } from '../state/oldNames';
 import { sanitizeEntries, type WatchEntry } from '../state/watchFolders';
 import { canSync, isUnusedPaper, parsePaper, type Kept, type PaperAccount } from './records';
 import { compress, decompress } from './codec';
@@ -137,7 +138,8 @@ export async function restoreBackup(
     const here = new Set(now.map((x) => x.id));
     return [...now.map((x) => back.get(x.id) ?? x), ...old.filter((x) => !here.has(x.id))];
   };
-  for (const [market, old] of Object.entries(drawings)) {
+  for (const [name, old] of Object.entries(drawings)) {
+    const market = marketName(name);
     const now = host.readDrawings(market);
     const next = add(now, old);
     if (same(now, next)) continue;

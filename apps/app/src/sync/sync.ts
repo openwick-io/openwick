@@ -22,6 +22,8 @@ import {
   type SetupEntry,
 } from './engine';
 import { nameFrom, same } from './json';
+import { marketName } from '../state/oldNames';
+import { DRAWINGS_PREFIX } from '../state/workspace';
 import { FLAG_KEY, NO_NOTES, notes } from './notes';
 import {
   isUnusedPaper,
@@ -36,7 +38,6 @@ import { idbStore } from './store';
 
 /** Account sync in this window: when it runs, and what the user sees of it. */
 const WANTED_KEY = 'openwick.sync.wanted';
-const DRAWINGS_PREFIX = 'openwick.drawings.';
 const AFTER_EDIT = 3_000;
 /** Scripts and projects are larger, and people type in them for a long time. */
 const AFTER_TYPING = 10_000;
@@ -523,7 +524,7 @@ export class SyncController {
     const kept = [...data]
       .filter(([k]) => k.startsWith('k/'))
       .map(([k, v]) => ({ id: k, ...(v as KeptEntry) }))
-      .filter((k) => !('market' in k.kept) || k.kept.market === market);
+      .filter((k) => !('market' in k.kept) || marketName(k.kept.market) === market);
     return [
       ...items.map((i) => ({
         id: `v${i.rev}`,

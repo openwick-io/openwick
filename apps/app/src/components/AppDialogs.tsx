@@ -1,4 +1,5 @@
 import { Suspense, lazy, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import type { usePublish } from '../market/usePublish';
 import type { Candle, Chart, Drawing } from '@openwick/chart';
 import type { IndicatorId } from '@openwick/indicators';
 import { alertStore } from '../alerts/store';
@@ -49,6 +50,7 @@ interface Props {
   onAddScript: (spec: AddScriptSpec) => void;
   onScriptUpdated: (spec: AddScriptSpec) => void;
   onOpenInEditor: (m: MyScript) => void;
+  onPublish: ReturnType<typeof usePublish>;
   /** A listing became a Studio project. Left out where there is no Studio. */
   onProjectAdded?: () => void;
   market: ReturnType<typeof useMarketplace>;
@@ -84,6 +86,7 @@ export function AppDialogs({
   onAddScript,
   onScriptUpdated,
   onOpenInEditor,
+  onPublish,
   onProjectAdded,
   market,
   browseUrl,
@@ -131,6 +134,7 @@ export function AppDialogs({
                 onProjectAdded();
               })
             }
+            onPublish={onPublish}
             onAddBuiltin={onAddStudy}
             onAddScript={onAddScript}
             onToggleMarket={(id, on) =>

@@ -80,7 +80,8 @@ in. Data access goes through the `DataProvider` interface (`getKlines`):
 | `CsvProvider`         | `csv:` symbols       | imported datasets (IndexedDB, local)    |
 
 Every symbol is an id `source:SYMBOL` (`data/sources.ts`; a bare `BTCUSDT` is a legacy Binance symbol and is
-migrated when a workspace loads). `createPrimaryProvider()` / `createStreamingProvider()` (`data/registry.ts`)
+migrated when a workspace loads). Drawings are saved and synced under the same id; names from before are changed
+once at the start (`state/oldNames.ts`). `createPrimaryProvider()` / `createStreamingProvider()` (`data/registry.ts`)
 are routers: they read the prefix and hand the raw symbol to that source's provider and WebSocket stream, so
 the chart code never branches on the source. `.P` at the end of the symbol selects the perpetual futures; the router
 removes it and picks the provider made with `perp: true`. Each source declares the timeframes it can serve (`SOURCES` in
@@ -170,9 +171,9 @@ mounted underneath so markers survive closing it). No network, no account.
   active; `App` remounts the Studio (`studioKey`). `useLocalStudio` only saves state it changed itself, so the
   unmount of the old Studio cannot overwrite the imported project. Add to chart (single-file listings only) goes
   through the normal `addScript` with id `market:<slug>`.
-- No publishing in the app, on purpose: listings are created and updated on openwick.io only (creator hub, with
-  two-step verification). The app has no write calls to the marketplace; the Studio and My scripts only show a
-  "Publish on openwick.io" link (`/creator/listings/new`). The app never asks for the `publish` scope.
+- Publish (Studio and My scripts, `market/usePublish.ts`) saves a private draft with `POST /api/v1/drafts` and opens its page on
+  openwick.io. The script is published there, with two-step verification, so a stolen app token cannot publish. The app never
+  asks for the `publish` scope.
 
 ## Trading
 

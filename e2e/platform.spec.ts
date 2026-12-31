@@ -5,7 +5,6 @@ import { expect, test, type Page } from '@playwright/test';
  * email code can be read from the login page). Skipped unless PLATFORM_URL is set:
  *   PLATFORM_URL=http://localhost:8788 pnpm e2e e2e/platform.spec.ts
  * Covers: sign in from the app, account shown, the Marketplace section is available, sign out revokes the session.
- * Publishing is not done in the app.
  */
 const PLATFORM = process.env.PLATFORM_URL ?? '';
 test.skip(!PLATFORM, 'set PLATFORM_URL to a running platform (wrangler dev)');
@@ -35,12 +34,11 @@ test('sign in with an email code, see the account and the public listings, sign 
   await expect(page).not.toHaveURL(/code=|state=/);
   await expect(page.getByTestId('auth-user-menu')).toContainText(EMAIL.split('@')[0]!.slice(0, 6));
 
-  // The marketplace connection is live: signed in, the Marketplace section answers and My scripts only link to the website.
+  // The marketplace connection is live: signed in, the Marketplace section answers.
   await page.keyboard.press('/');
   await expect(page.getByTestId('library-dialog')).toBeVisible();
   await page.getByTestId('library-tab-market').click();
   await expect(page.getByTestId('market-connect')).toHaveCount(0); // signed in: no connect hint
-  await expect(page.getByTestId('lib-publish')).toHaveCount(0); // publishing is done on openwick.io, never in the app
 
   await page.keyboard.press('Escape');
   await page.getByTestId('auth-user-menu').click();
