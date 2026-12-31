@@ -233,16 +233,19 @@ export class SyncController {
     // Signed out: the paper account of this device is its own again.
     if (this.user && !now && status === 'signed-out') this.ownPaper();
     this.user = now;
+    this.setUp = false;
     this.info = null;
     this.decision = undefined;
     this.choosing = false;
     this.ask(null);
     if (!now || !canCompress()) return this.show(HIDDEN);
     await this.look();
-    const wanted = Number(readJson(WANTED_KEY) ?? 0);
+    if (this.user?.id !== now.id) return;
+    const wanted = readJson(WANTED_KEY) as { at?: number; user?: string } | null;
     removeKey(WANTED_KEY);
     // The sign-in restarted the app (phones) or this page. Without the permission it was cancelled: do not ask again.
-    if (Date.now() - wanted < 10 * 60_000 && this.allowed) await this.turnOn();
+    const mine = wanted?.user === now.id && Date.now() - (wanted.at ?? 0) < 10 * 60_000;
+    if (mine && this.allowed) await this.turnOn();
     else if (this.on) this.plan(0);
   }
 
@@ -256,8 +259,9 @@ export class SyncController {
       return this.plan(0);
     }
     if (!this.setUp || this.view.state !== 'plan' || this.view.working) return;
+    const me = this.user?.id;
     await this.look();
-    if (this.info && this.info.level !== 'none') await this.turnOn();
+    if (this.info && this.info.level !== 'none') await this.turnOn(undefined, me);
   }
   /** The user does not want to wait for the next round. */
   now(): void {
@@ -315,8 +319,8 @@ export class SyncController {
 
   // ---- on and off
   /** `other`: the data here was synced with another account. Add it to this one, or use this account's instead (a backup stays)? */
-  async turnOn(choice?: 'add' | 'replace'): Promise<void> {
-    if (!this.user) return;
+  async turnOn(choice?: 'add' | 'replace', who = this.user?.id): Promise<void> {
+    if (!this.user || this.user.id !== who) return;
     const me = this.user.id;
     // Somebody else may sign in while this waits. It is not their decision.
     const still = () => {
@@ -328,7 +332,7 @@ export class SyncController {
         this.info = await this.mine.info();
       } catch (e) {
         if (!(e instanceof Refused) || e.code !== 'insufficient_scope') throw e;
-        writeJson(WANTED_KEY, Date.now());
+        writeJson(WANTED_KEY, { at: Date.now(), user: me });
         this.show({ browser: true });
         try {
           // Without an answer the page is leaving, and then reads the wish again.
@@ -451,13 +455,16 @@ export class SyncController {
     void this.present();
   }
   async startTrial(): Promise<void> {
+    const me = this.user?.id;
     this.show({ working: true, note: null });
     try {
       await this.mine.trial();
-      await this.turnOn();
+      await this.turnOn(undefined, me);
     } catch (e) {
-      this.show({ working: false, note: message(e) });
+      if (this.user?.id === me) this.show({ note: message(e) });
       void this.look();
+    } finally {
+      this.show({ working: false });
     }
   }
   /** Throws if it did not work. */
@@ -658,9 +665,11 @@ export class SyncController {
               ? `Some drawings cannot be synced: ${out.odd.slice(0, 3).join(', ')}.`
               : out.held
                 ? 'Something was made with a newer version. Please update Openwick.'
-                : out.many.length
-                  ? `There is no room on this device for all your ${out.many.map((k) => ROOM[k]).join(' and ')}.`
-                  : null;
+                : out.lost
+                  ? 'A part of the cloud copy is damaged. Open Openwick on your other devices to repair it.'
+                  : out.many.length
+                    ? `There is no room on this device for all your ${out.many.map((k) => ROOM[k]).join(' and ')}.`
+                    : null;
     this.show({ note: note ?? (out.ask ? 'Waiting for your answer.' : null), last: Date.now() });
     await this.present();
   }

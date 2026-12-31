@@ -13,9 +13,20 @@ function startFresh(): void {
   for (const key of OPEN) {
     const text = ls.getItem(key);
     if (text === null) continue;
-    // In this order, and each time under its own name: nothing is lost, also if it happens twice or there is no room.
-    ls.setItem(`openwick.broken.${Date.now()}.${key}`, text);
-    ls.removeItem(key);
+    // Each time under its own name, so that nothing is lost if it happens twice.
+    const aside = `openwick.broken.${Date.now()}.${key}`;
+    try {
+      ls.setItem(aside, text);
+      ls.removeItem(key);
+    } catch {
+      // No room for both at once.
+      ls.removeItem(key);
+      try {
+        ls.setItem(aside, text);
+      } catch {
+        ls.setItem(key, text);
+      }
+    }
   }
 }
 

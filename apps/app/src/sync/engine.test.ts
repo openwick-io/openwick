@@ -1696,7 +1696,7 @@ describe('records that are not in order', () => {
     await settle([a, b]);
     for (const k of ['drawings/BTCUSDT', 'script/s', 'paper/main']) lose(cloud, k);
     old.draw('BTCUSDT', add('new'));
-    await old.sync();
+    expect(await old.sync()).toMatchObject({ held: 0, lost: 2 });
     await new Device('empty', cloud, () => time.now++).sync();
     expect(cloud.items.get('drawings/BTCUSDT')!.damaged).toBe(true);
     await b.sync();
@@ -1875,19 +1875,27 @@ describe('what another device replaced', () => {
         .sort(),
     ).toEqual(['layout', 'project', 'script']);
     expect(JSON.stringify(older(a))).toContain('precious');
-    // Only the first version of a day.
-    b.write('script', () => [script('s', 'y')]);
-    await settle(all);
-    expect(older(a)).toHaveLength(3);
+    // Of each day the first and the last: what was worked on all day here is there as well.
+    const sources = () => older(a).flatMap((k) => (k.kind === 'script' ? [k.script.source] : []));
+    for (const [by, source] of [
+      [a, 'morning'],
+      [b, 'noise'],
+      [a, 'all day'],
+      [b, 'y'],
+    ] as const) {
+      by.write('script', () => [script('s', source)]);
+      await settle(all);
+    }
+    expect(sources()).toEqual(['precious', 'all day']);
     expect([...cloud.items.keys()].filter((k) => k.startsWith('kept/'))).toEqual([]);
     time.now += 2 * 86_400_000;
     b.write('script', () => [script('s', 'z')]);
     await settle(all);
-    expect(older(a)).toHaveLength(4);
+    expect(sources()).toEqual(['precious', 'all day', 'y']);
     time.now += 29 * 86_400_000;
     b.write('script', () => [script('s', 'last')]);
     await settle(all);
-    expect(older(a)).toHaveLength(2);
+    expect(sources()).toEqual(['y', 'z']);
   });
 
   it('a paper account that was used, too', async () => {

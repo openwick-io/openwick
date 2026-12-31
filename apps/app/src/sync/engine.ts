@@ -226,6 +226,8 @@ export interface Outcome {
   full: boolean;
   /** Records another version of the app has to show. */
   held: number;
+  /** Records the server lost, and only another device can send again. */
+  lost: number;
   /** Markets with drawings on this device that cannot be synced. */
   odd: string[];
   /** This device has no room for more of these. */
@@ -268,6 +270,7 @@ const nothing = (): Outcome => ({
   tooBig: [],
   full: false,
   held: 0,
+  lost: 0,
   odd: [],
   many: [],
   later: false,
@@ -365,7 +368,7 @@ export class Engine {
     for (const m of this.names('drawings')) {
       if (this.waiting.has(entryKey('drawings', m))) continue;
       const h = this.entry('drawings', m)?.held;
-      if (!h) continue;
+      if (!h || h.lost) continue;
       if (h.raw !== null && !readDrawings(h.raw)) this.out.held++;
       else if (!this.out.odd.includes(m)) this.out.odd.push(m);
     }
@@ -373,7 +376,7 @@ export class Engine {
       for (const id of this.names(kind)) {
         if (this.waiting.has(entryKey(kind, id))) continue;
         const h = this.entry(kind, id)?.held;
-        if (!h || h.doubt || this.stuck.get(kind) === 'busy') continue;
+        if (!h || h.doubt || h.lost || this.stuck.get(kind) === 'busy') continue;
         if (h.raw !== null && !readItem(kind, h.raw, id)) this.out.held++;
         else if (!this.out.many.includes(kind)) this.out.many.push(kind);
       }
@@ -381,8 +384,11 @@ export class Engine {
         this.out.many.push(kind);
     }
     this.out.later = [...this.stuck.values()].includes('busy');
-    if (this.entry('watchlist', 'main')?.held) this.out.held++;
-    if (this.entry('paper', 'main')?.held && this.paperOdd) {
+    for (const [k, v] of this.data)
+      if (/^r\/(?!setup)/.test(k) && (v as Entry).held?.lost) this.out.lost++;
+    const [w, p] = [this.entry('watchlist', 'main')?.held, this.entry('paper', 'main')?.held];
+    if (w && !w.lost) this.out.held++;
+    if (p && !p.lost && this.paperOdd) {
       this.out.held++;
       this.out.paperNewer = true;
     }
@@ -555,12 +561,18 @@ export class Engine {
     if (older.length) this.tidyOlder();
     await this.commit();
   }
-  /** Versions of this device that another one replaces: the first of each day. They never leave this device. */
+  /** Versions of this device that another one replaces: the first and the last of each day. They never leave this device. */
   private older(list: { id: string; kept: Kept }[]): [string, Kept][] {
     const day = Math.floor(this.now() / DAY);
     return list
-      .map(({ id, kept }): [string, Kept] => [`o/${kept.kind}/${id}/${day}`, kept])
-      .filter(([k]) => !this.data.has(k) && !this.tooOld.has(k));
+      .map(({ id, kept }): [string, Kept] | null => {
+        const k = `o/${kept.kind}/${id}/${day}`;
+        const has = (key: string) =>
+          same((this.data.get(key) as OlderEntry | undefined)?.kept, kept);
+        if (has(k) || has(`${k}/last`)) return null;
+        return [this.data.has(k) || this.tooOld.has(k) ? `${k}/last` : k, kept];
+      })
+      .filter((x): x is [string, Kept] => !!x && !this.tooOld.has(x[0]));
   }
   /** Did not fit any more in this run: not tried again. */
   private readonly tooOld = new Set<string>();

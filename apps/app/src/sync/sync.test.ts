@@ -210,3 +210,43 @@ it('turning sync on is the decision of the person who did it', async () => {
   c.stop();
   vi.unstubAllGlobals();
 });
+
+it.each(['trial', 'plan'])(
+  'nor is a %s that somebody else started a reason to sync',
+  async (how) => {
+    vi.stubGlobal('localStorage', localStorage);
+    vi.stubGlobal('window', { localStorage, ...events });
+    vi.stubGlobal('document', { hidden: false, ...events });
+    const { session, be } = person();
+    disk.delete('openwick.sync.v1');
+    db.clear();
+    const sent: string[] = [];
+    let level = 'none';
+    let free = () => {};
+    const wait = new Promise<void>((r) => (free = r));
+    vi.stubGlobal('fetch', async (url: string, o: RequestInit) => {
+      const path = url.replace(BASE, '').split('?')[0]!;
+      sent.push(`${o.method} ${path}`);
+      if (/trial/.test(path)) await wait;
+      return Response.json({ on: false, level, kinds: ['drawings'], plan: 'free', trial: 14 });
+    });
+    const c = new SyncController(session, BASE, host);
+    c.start();
+    await pause();
+    if (how === 'trial') void c.startTrial();
+    else await c.turnOn(); // no plan yet: A goes to the website to choose one
+    await pause();
+    be(null);
+    await pause();
+    be('B');
+    await pause();
+    level = 'chart'; // B has one
+    free();
+    await (c as unknown as { back(): Promise<void> }).back();
+    await pause(50);
+    if (how === 'trial') expect(sent.some((x) => /POST.*trial/.test(x))).toBe(true);
+    expect(sent.filter((x) => /sync\/(join|push)/.test(x))).toEqual([]);
+    expect([disk.has('openwick.sync.v1'), db.size]).toEqual([false, 0]);
+    c.stop();
+  },
+);
