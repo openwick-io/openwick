@@ -126,6 +126,8 @@ export class SyncController {
   /** Something waits until the user stops typing. */
   private later = false;
   private failures = 0;
+  /** The server wants a break. Nothing is asked before. */
+  private pausedUntil = 0;
   private stopped = false;
   private readonly api: SyncApi;
   private readonly offs: (() => void)[] = [];
@@ -234,6 +236,7 @@ export class SyncController {
     if (this.user && !now && status === 'signed-out') this.ownPaper();
     this.user = now;
     this.setUp = false;
+    this.pausedUntil = 0;
     this.info = null;
     this.decision = undefined;
     this.choosing = false;
@@ -265,6 +268,7 @@ export class SyncController {
   }
   /** The user does not want to wait for the next round. */
   now(): void {
+    if (this.pausedUntil > Date.now()) return;
     this.show({ pending: true, note: null });
     this.infoAt = 0;
     this.failures = 0;
@@ -560,6 +564,9 @@ export class SyncController {
   /** Runs in `ms`, or earlier if something else is planned before. */
   plan(ms: number): void {
     if (this.stopped || !this.on) return;
+    // Some seconds after the break, not all devices at once.
+    if (this.pausedUntil > Date.now())
+      ms = Math.max(ms, this.pausedUntil - Date.now() + 5_000 + Math.random() * 60_000);
     const at = Date.now() + ms;
     if (this.timer && this.due <= at) return;
     if (this.timer) clearTimeout(this.timer);
@@ -576,7 +583,7 @@ export class SyncController {
       this.again = true;
       return;
     }
-    if (!this.on || this.stopped) return;
+    if (!this.on || this.stopped || this.pausedUntil > Date.now()) return;
     this.running = true;
     let next = EVERY;
     const edits = this.edits;
@@ -761,6 +768,11 @@ export class SyncController {
     if (e instanceof Busy) return 1_500;
     if (e instanceof Switched) return EVERY;
     if (e instanceof Refused) {
+      if (e.until) {
+        this.pausedUntil = e.until;
+        this.fail(e);
+        return EVERY;
+      }
       if (e.code === 'sync_replaced') {
         this.turnOff();
         this.info = null;
@@ -788,7 +800,7 @@ export class SyncController {
         this.show({ state: 'allow' });
         return EVERY;
       }
-      if (e.code === 'sync_day_limit' || e.status === 404) {
+      if (e.status === 404) {
         this.fail(e);
         return 60 * 60_000;
       }
@@ -822,6 +834,10 @@ function message(e: unknown): string {
   if (e instanceof StorageFull || (e instanceof DOMException && e.name === 'QuotaExceededError'))
     return 'There is no room left on this device.';
   if (e instanceof Switched) return 'Another account is signed in now. Please try again.';
+  if (e instanceof Refused && e.until) {
+    const at = new Date(e.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return `Sync takes a break and goes on at ${at}. Your changes are saved on this device.`;
+  }
   if (e instanceof Refused && e.code === 'plan_needed')
     return 'Sync needs Cloud Plus or Cloud Pro.';
   if (e instanceof Refused && e.status === 401) return 'Sign in to continue syncing.';

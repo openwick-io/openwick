@@ -34,6 +34,9 @@ export function claim(token: string | null, name: 'sub' | 'sid'): string {
     return '';
   }
 }
+/** Never longer than a day, also if a clock is wrong. */
+const until = (at: unknown): number =>
+  typeof at === 'number' && at > Date.now() ? Math.min(at, Date.now() + 25 * 3_600_000) : 0;
 /** Somebody else signed in meanwhile, or sync was turned off. */
 export class Switched extends Error {}
 
@@ -79,8 +82,12 @@ export class SyncApi implements Server {
     let res = await send();
     if (res.status === 401 && (await this.session.refresh())) res = await send();
     if (res.ok) return res;
-    const e = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-    throw new Refused(res.status, e.error ?? `http_${res.status}`, e.message);
+    const e = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      message?: string;
+      retry_at?: unknown;
+    };
+    throw new Refused(res.status, e.error ?? `http_${res.status}`, e.message, until(e.retry_at));
   }
   private async json<T>(method: string, path: string, body?: object): Promise<T> {
     return (await this.call(method, path, body && JSON.stringify(body))).json() as Promise<T>;
@@ -101,7 +108,11 @@ export class SyncApi implements Server {
       credentials: 'omit',
     });
     if (res.ok) return res;
-    const e = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    const e = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      message?: string;
+      retry_at?: unknown;
+    };
     throw new Refused(res.status, e.error ?? '', e.message ?? 'That did not work.');
   }
   rename = (device: string, name: string) => this.json('POST', '/device', { device, name });

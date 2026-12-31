@@ -1142,6 +1142,8 @@ export class Refused extends Error {
     readonly status: number,
     readonly code: string,
     message = code,
+    /** Too much use: the server does nothing for this account before (ms). */
+    readonly until = 0,
   ) {
     super(message);
   }

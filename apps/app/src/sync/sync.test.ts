@@ -174,6 +174,53 @@ it('backups of somebody else are not shown', async () => {
   c.stop();
 });
 
+it('waits as long as the server says, and then goes on by itself', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { session } = person();
+    const sent: string[] = [];
+    const end = Date.now() + 40 * 60_000;
+    vi.stubGlobal('fetch', async (url: string, o: RequestInit) => {
+      const path = url.replace(`${BASE}/api/v1/sync`, '').split('?')[0]!;
+      sent.push(`${o.method} ${path}`);
+      if (path === '')
+        return Response.json({
+          ...{
+            on: true,
+            joined: true,
+            level: 'chart',
+            kinds: ['drawings'],
+            plan: 'plus',
+            devices: [],
+          },
+        });
+      if (path === '/pull')
+        return new Response(pack({ seq: 0, more: false, items: [] }, []) as BodyInit);
+      if (Date.now() < end)
+        return Response.json({ error: 'sync_day_limit', retry_at: end }, { status: 429 });
+      return Response.json({ results: [{ status: 'saved', rev: 1 }] });
+    });
+    const c = new SyncController(session, BASE, host);
+    c.start();
+    const note = /^Sync takes a break and goes on at .*saved on this device/;
+    await vi.waitFor(() => expect(c.get().note ?? '').toMatch(note));
+    const before = sent.length;
+    // Neither edits nor the button ask again before that.
+    for (let i = 0; i < 30; i++) {
+      c.plan(0);
+      c.now();
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    expect(sent).toHaveLength(before);
+    await vi.advanceTimersByTimeAsync(12 * 60_000);
+    await vi.waitFor(() => expect(c.get().note).toBeNull());
+    expect(sent.slice(before)).toContain('POST /push');
+    c.stop();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('turning sync on is the decision of the person who did it', async () => {
   const { session, be } = person();
   disk.delete('openwick.sync.v1');
