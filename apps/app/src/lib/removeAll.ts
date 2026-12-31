@@ -9,10 +9,14 @@ function freeze(): void {
 }
 const again = () => window.location.replace(window.location.pathname);
 
+/** This tab does it. It hears its own messages as well. */
+let mine = false;
+
 /** In every tab. */
 export function listenForRemoval(): void {
   if (typeof BroadcastChannel === 'undefined') return;
   new BroadcastChannel(CHANNEL).onmessage = (e) => {
+    if (mine) return;
     if (e.data !== 'stop') return again();
     freeze();
     // The other tab was closed before it was done. This one must not go on without saving.
@@ -29,6 +33,7 @@ const removeDatabase = (name: string): Promise<void> =>
 
 export async function removeAll(signOut: () => Promise<unknown>): Promise<void> {
   const others = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(CHANNEL);
+  mine = true;
   others?.postMessage('stop');
   // The session also ends at Openwick, if it can be reached.
   await Promise.race([signOut().catch(() => undefined), new Promise((r) => setTimeout(r, 4_000))]);
