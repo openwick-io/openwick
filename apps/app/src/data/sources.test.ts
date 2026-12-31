@@ -19,7 +19,6 @@ import {
   coerceTimeframe,
   completeSymbolInput,
   displaySymbol,
-  legacyStorageSymbol,
   migrateSymbolList,
   normalizeSymbolId,
   parseSymbolId,
@@ -147,10 +146,11 @@ describe('workspace migration', () => {
       '6h',
     );
   });
-  it('keeps old Binance drawings reachable', () => {
-    expect(drawingsKey('binance:BTCUSDT')).toBe('openwick.drawings.BTCUSDT');
+  it('saves drawings per exchange and market', () => {
+    expect(drawingsKey('binance:BTCUSDT')).toBe('openwick.drawings.binance:BTCUSDT');
+    expect(drawingsKey('BTCUSDT')).toBe('openwick.drawings.binance:BTCUSDT');
     expect(drawingsKey('bybit:BTCUSDT')).toBe('openwick.drawings.bybit:BTCUSDT');
-    expect(legacyStorageSymbol('csv:x')).toBe('csv:x');
+    expect(drawingsKey('csv:x')).toBe('openwick.drawings.csv:x');
   });
   it('migrateSymbolList caps and dedupes', () => {
     expect(migrateSymbolList(Array.from({ length: 300 }, (_, i) => `A${i}USDT`))).toHaveLength(100);

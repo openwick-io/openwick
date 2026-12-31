@@ -3,6 +3,7 @@ import type { LayoutPreset } from '../state/workspace';
 import { packCharts, unpackCharts } from './codec';
 import { isTime, same } from './json';
 import { MAX_REMOVED, type DrawingsDoc, type FoldersDoc, type WatchDoc } from './merge';
+import { marketName } from '../state/oldNames';
 import { cleanEntry, isFolder, MAX_ENTRIES, ordered, type WatchEntry } from '../state/watchFolders';
 import { cleanPreset, ITEMS, okCharts, type Items } from './items';
 import { DEFAULT_WATCHLIST, migrateSymbolList, normalizeSymbolId } from '../data';
@@ -172,14 +173,14 @@ export function readKept(raw: unknown): Kept | null {
     return isObj(raw.account) ? { kind: 'paper', account: raw.account } : null;
   if (raw.kind === 'drawing')
     return typeof raw.market === 'string' && isDrawing(raw.drawing)
-      ? { kind: 'drawing', market: raw.market, drawing: raw.drawing }
+      ? { kind: 'drawing', market: marketName(raw.market), drawing: raw.drawing }
       : null;
   if (raw.kind === 'drawings')
     return typeof raw.market === 'string' &&
       Array.isArray(raw.items) &&
       raw.items.length <= MAX_DRAWINGS &&
       raw.items.every(isDrawing)
-      ? { kind: 'drawings', market: raw.market, items: raw.items }
+      ? { kind: 'drawings', market: marketName(raw.market), items: raw.items }
       : null;
   if (raw.kind === 'script') {
     const script = ITEMS.script.clean(raw.script);

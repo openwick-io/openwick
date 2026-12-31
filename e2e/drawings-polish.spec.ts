@@ -15,7 +15,9 @@ type D = {
 };
 
 const stored = (page: Page) =>
-  page.evaluate(() => JSON.parse(localStorage.getItem('openwick.drawings.BTCUSDT') ?? '[]') as D[]);
+  page.evaluate(
+    () => JSON.parse(localStorage.getItem('openwick.drawings.binance:BTCUSDT') ?? '[]') as D[],
+  );
 
 async function box(page: Page) {
   const b = await page.locator('canvas').first().boundingBox();

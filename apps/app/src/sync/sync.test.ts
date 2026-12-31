@@ -45,7 +45,7 @@ const secret = {
 };
 const host = {
   busy: () => false,
-  markets: () => ['BTCUSDT'],
+  markets: () => ['binance:BTCUSDT'],
   readDrawings: () => [secret],
   writeDrawings: () => true,
   readItems: () => [],

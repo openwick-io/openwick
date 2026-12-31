@@ -41,12 +41,12 @@ describe('storage', () => {
   });
 
   it('keeps a copy of data it cannot read before new data is saved', () => {
-    ls.map.set('openwick.drawings.BTCUSDT', '[{"id":"d1"');
-    expect(readJson('openwick.drawings.BTCUSDT')).toBeNull();
-    expect(storageState().broken).toEqual(['openwick.drawings.BTCUSDT']);
-    writeJson('openwick.drawings.BTCUSDT', []);
-    expect(ls.map.get('openwick.broken.openwick.drawings.BTCUSDT')).toBe('[{"id":"d1"');
-    expect(readJson('openwick.drawings.BTCUSDT')).toEqual([]);
+    ls.map.set('openwick.drawings.binance:BTCUSDT', '[{"id":"d1"');
+    expect(readJson('openwick.drawings.binance:BTCUSDT')).toBeNull();
+    expect(storageState().broken).toEqual(['openwick.drawings.binance:BTCUSDT']);
+    writeJson('openwick.drawings.binance:BTCUSDT', []);
+    expect(ls.map.get('openwick.broken.openwick.drawings.binance:BTCUSDT')).toBe('[{"id":"d1"');
+    expect(readJson('openwick.drawings.binance:BTCUSDT')).toEqual([]);
   });
 
   it('does not save over unreadable data when there is no room for the copy', () => {
@@ -110,7 +110,9 @@ describe('storage', () => {
 });
 
 it('names what could not be read', () => {
-  expect(describeKeys(['openwick.drawings.BTCUSDT', 'openwick.drawings.ETHUSDT'])).toBe('drawings');
+  expect(
+    describeKeys(['openwick.drawings.binance:BTCUSDT', 'openwick.drawings.binance:ETHUSDT']),
+  ).toBe('drawings');
   expect(describeKeys(['openwick.scripts.v1', 'openwick.alerts.v1', 'x'])).toBe(
     'scripts, alerts and settings',
   );

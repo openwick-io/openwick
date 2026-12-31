@@ -186,12 +186,6 @@ export function sourceOf(id: string): SourceId {
   return parseSymbolId(id).source;
 }
 
-/** Storage key suffix for per-symbol data. Binance keeps the pre-sources key (existing drawings). */
-export function legacyStorageSymbol(id: string): string {
-  const p = parseSymbolId(id);
-  return p.source === 'binance' ? p.symbol : makeSymbolId(p.source, p.symbol);
-}
-
 /**
  * Turn what a person typed into an id: `bybit:eth` (explicit), or `SOL` (completed with the quote
  * of `fallback`'s source, e.g. `SOLUSDT`, `SOL-USD`).
