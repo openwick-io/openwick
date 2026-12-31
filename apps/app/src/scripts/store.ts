@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { readJson, writeJson } from '../lib/storage';
 import { notes } from '../sync/notes';
+import { MAX_SOURCE } from './files';
 import { detectKind, parseHeader } from './header';
 import type { CatalogueEntry, InstalledScript, MyScript, ScriptKind } from './types';
 
 export const SCRIPTS_KEY = 'openwick.scripts.v1';
-export const MAX_SOURCE = 100_000;
 
 export interface ScriptsState {
   installed: Record<string, InstalledScript>;

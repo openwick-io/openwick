@@ -1,6 +1,7 @@
 import type { ChartType, ScaleMode } from '@openwick/chart';
 import { CHART_TYPES } from '@openwick/chart';
 import { getIndicator, sanitizeParams, type IndicatorId, type Params } from '@openwick/indicators';
+import { MAX_SOURCE } from '../scripts/files';
 import { coerceParams } from '../scripts/params';
 import type { ParamDef, ParamValue, ScriptKind } from '../scripts/types';
 import { THEME_ID } from '../theme/format';
@@ -163,7 +164,7 @@ export function sanitizeScriptStudies(raw: unknown): ScriptStudyConfig[] {
   const out: ScriptStudyConfig[] = [];
   for (const s of raw.slice(0, 30)) {
     if (!isObj(s) || typeof s.id !== 'string' || typeof s.source !== 'string') continue;
-    if (s.source.length > 100_000 || typeof s.scriptId !== 'string') continue;
+    if (s.source.length > MAX_SOURCE || typeof s.scriptId !== 'string') continue;
     const schema: ParamDef[] = [];
     if (Array.isArray(s.schema))
       for (const p of s.schema) {

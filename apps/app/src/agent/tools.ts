@@ -33,6 +33,7 @@ import {
 } from '../data';
 import { getCsvMeta } from '../data/csv-store';
 import type { EditorDraft } from '../scripts/draft';
+import { isPacked, unpackFiles } from '../scripts/files';
 import { detectKind, extractParams } from '../scripts/header';
 import { coerceParams } from '../scripts/params';
 import { scriptStore } from '../scripts/store';
@@ -853,7 +854,7 @@ function getScript(a: Args) {
     id: s.id,
     name: s.name,
     kind: s.kind,
-    source: s.source,
+    ...(isPacked(s.source) ? { files: unpackFiles(s.source) } : { source: s.source }),
     ...(s.own ? syncedNote() : { note: FOREIGN_TEXT }),
   };
 }

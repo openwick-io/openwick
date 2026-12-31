@@ -1,3 +1,4 @@
+import { problemText } from '../scripts/files';
 import { useState } from 'react';
 import { formatValue, pricePrecision } from '@openwick/chart';
 import type { Signal, Trade } from '@openwick/studio';
@@ -131,10 +132,7 @@ export function StrategyPanel({
         </span>
         {e.run?.status === 'running' && <span className="muted">Running…</span>}
         {e.run?.status === 'error' && (
-          <span className="error-text">
-            {e.run.error?.line ? `Line ${e.run.error.line}: ` : ''}
-            {e.run.error?.message}
-          </span>
+          <span className="error-text">{problemText(e.run.error)}</span>
         )}
       </div>
       {stats && (

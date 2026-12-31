@@ -35,8 +35,9 @@ const DETAIL: Record<string, unknown> = {
   'cross-1': {
     ...LIST[1],
     files: {
-      'main.star': 'load("lib/a.star", "f")\nsignal("buy", close)\n',
-      'lib/a.star': 'def f():\n  return 1\n',
+      'main.star':
+        'load("lib/a.star", "f")\nfast = f(close)\nslow = ema(close, param("slow", 26))\nplot("Fast", fast)\nup = crossover(fast, slow)\ndown = crossunder(fast, slow)\nfor i in range(len(close)):\n  if up[i]:\n    signal(i, "buy")\n  elif down[i]:\n    signal(i, "close")\n',
+      'lib/a.star': 'def f(x):\n  return ema(x, param("fast", 9))\n',
     },
     sample: {
       symbol: 'BTCUSDT',
@@ -210,13 +211,79 @@ test.describe('Marketplace in the app', () => {
     }) => {
       await item(page, 'cross-1').click();
       await expect(page.getByTestId('market-detail')).toContainText("Author's test");
-      await expect(page.getByTestId('market-add-chart')).toHaveCount(0);
       await page.getByRole('tab', { name: 'lib/a.star' }).click();
-      await expect(page.getByTestId('market-detail')).toContainText('def f()');
+      await expect(page.getByTestId('market-detail')).toContainText('def f(x)');
       await page.getByTestId('market-open-studio').click();
       await expect(page.getByTestId('studio-view')).toBeVisible();
       await expect(page.getByTestId('studio-project-select')).toContainText('Two file cross');
-      await expect(page.getByLabel('Source of main.star')).toHaveValue(/signal\("buy"/);
+      await expect(page.getByLabel('Source of main.star')).toHaveValue(/signal\(i, "buy"/);
+    });
+
+    test('a multi-file listing goes on the chart, stays there after a reload, and has the settings of all files', async ({
+      page,
+    }) => {
+      await item(page, 'cross-1').click();
+      await page.getByTestId('market-add-chart').click();
+      await expect(page.getByText('Two file cross added')).toBeVisible();
+      const row = page.locator('.legend-row', { hasText: 'Two file cross' });
+      const works = async () => {
+        await expect(page.locator('.st-stats').first()).toContainText('Trades');
+        await expect(row.first()).toContainText(/\d/);
+        await expect(row.first()).not.toContainText('error');
+      };
+      await works();
+      await page.reload();
+      await works();
+      await row.first().hover();
+      await row
+        .first()
+        .getByRole('button', { name: /settings/i })
+        .click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByLabel('Slow')).toHaveValue('26');
+      await expect(dialog.getByLabel('Fast')).toHaveValue('9'); // from lib/a.star
+    });
+
+    test('a multi-file listing can be installed: its files, the chart and the Studio', async ({
+      page,
+    }) => {
+      await item(page, 'cross-1').click();
+      await page.getByTestId('market-install').click();
+      await page.reload();
+      await openMarket(page);
+      await page.getByTestId('library-tab-installed').click();
+      await page.getByTestId('library-item-lib:market:cross-1').click();
+      await page.getByRole('button', { name: 'View source' }).click();
+      await page.getByRole('tab', { name: 'lib/a.star' }).click();
+      await expect(page.getByLabel('Source of lib/a.star (read-only)')).toContainText('def f(x)');
+      await expect(page.getByRole('button', { name: 'Open in editor' })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Open in Studio' }).click();
+      await expect(page.getByLabel('Source of main.star')).toHaveValue(/load\("lib\/a.star"/);
+      await page.reload();
+      await openMarket(page);
+      await page.getByTestId('library-tab-installed').click();
+      await page.getByTestId('library-item-lib:market:cross-1').click();
+      await page.getByTestId('library-add').click();
+      await expect(page.locator('.st-stats').first()).toContainText('Trades');
+    });
+
+    test('a multi-file listing works on a phone, where there is no Studio', async ({ browser }) => {
+      const ctx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+      });
+      const phone = await ctx.newPage();
+      await mockSite(phone);
+      await phone.goto('/?demo=1&symbol=BTCUSDT&tf=1h');
+      await phone.getByTestId('ph-tab-market').tap();
+      await item(phone, 'cross-1').getByRole('button').first().tap();
+      await expect(phone.getByTestId('market-open-studio')).toHaveCount(0);
+      await phone.getByTestId('market-add-chart').tap();
+      await phone.getByTestId('ph-tab-chart').tap();
+      const row = phone.locator('.legend-row', { hasText: 'Two file cross' });
+      await expect(row.first()).toContainText(/\d/);
+      await ctx.close();
     });
 
     test('a paid listing shows its price and only opens openwick.io in the browser', async ({

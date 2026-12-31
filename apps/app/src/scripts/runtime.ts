@@ -1,6 +1,7 @@
 import type { Candle } from '@openwick/chart';
 import type { RunInput, RunResult } from '@openwick/engine';
 import { isTauri } from '../data/tauri';
+import { isPacked } from './files';
 import type { ParamValue, ScriptKind } from './types';
 
 export type { RunInput, RunResult };
@@ -116,8 +117,11 @@ export class WorkerRuntime implements ScriptRuntime {
 /** Desktop implementation: the Rust `run_script` command (openwick-script, native speed). */
 export class NativeRuntime implements ScriptRuntime {
   readonly kind = 'native' as const;
+  /** The native command takes one source: scripts of several files run in the worker, like in the Studio. */
+  private several: WorkerRuntime | null = null;
   async run(source: string, input: RunInput, signal?: AbortSignal): Promise<RunResult> {
     if (signal?.aborted) throw abortError();
+    if (isPacked(source)) return (this.several ??= new WorkerRuntime()).run(source, input, signal);
     const { invoke } = await import('@tauri-apps/api/core');
     const result = await invoke<RunResult>('run_script', { source, input });
     if (signal?.aborted) throw abortError();

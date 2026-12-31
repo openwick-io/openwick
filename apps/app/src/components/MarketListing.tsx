@@ -10,7 +10,7 @@ import {
   type ListingSort,
   type ListingSummary,
 } from '../market/listings';
-import { extractParams } from '../scripts/header';
+import { filesParams, packFiles } from '../scripts/files';
 import { useScriptStore } from '../scripts/store';
 import type { AddScriptSpec } from './Library';
 import { Icon } from './icons';
@@ -100,7 +100,7 @@ export function useMarketBrowse(
 }
 
 /** Read-only code with the Studio's highlighting; a tab per file when the listing has several. */
-function Files({ files }: { files: Record<string, string> }) {
+export function Files({ files }: { files: Record<string, string> }) {
   const paths = useMemo(
     () =>
       Object.keys(files).sort((a, b) =>
@@ -185,7 +185,8 @@ export function ListingView(p: {
     );
 
   const files = p.paid ? null : listingFiles(l);
-  const single = files && Object.keys(files).length === 1 ? files['main.star'] : undefined;
+  const source = files && packFiles(files);
+  const params = files ? filesParams(files) : [];
   const eq = normalise((l.sample?.equity ?? []).map((x) => x[1]));
   const st = l.sample?.stats;
   const link = `${p.siteUrl}/s/${encodeURIComponent(l.slug)}`;
@@ -212,7 +213,7 @@ export function ListingView(p: {
             Open on openwick.io <Icon name="external" size={13} />
           </a>
         )}
-        {single !== undefined && (
+        {source !== null && (
           <button
             type="button"
             className="btn primary"
@@ -223,8 +224,8 @@ export function ListingView(p: {
                 name: l.title,
                 kind: l.kind,
                 version: String(l.version),
-                source: single,
-                schema: extractParams(single),
+                source,
+                schema: params,
               })
             }
           >
@@ -234,14 +235,14 @@ export function ListingView(p: {
         {files && p.onOpenInStudio && (
           <button
             type="button"
-            className={single === undefined ? 'btn primary' : 'btn'}
+            className={source === null ? 'btn primary' : 'btn'}
             data-testid="market-open-studio"
             onClick={() => p.onOpenInStudio?.({ title: l.title, files })}
           >
             Open in Studio
           </button>
         )}
-        {single !== undefined &&
+        {source !== null &&
           (inst && !hasUpdate(inst.version, l.version) ? (
             <button type="button" className="btn installed" disabled>
               Installed ✓
@@ -262,8 +263,8 @@ export function ListingView(p: {
                   license: l.license ?? '',
                   description: l.summary,
                   sha256: '',
-                  source: single,
-                  params: extractParams(single),
+                  source,
+                  params,
                 })
               }
             >
@@ -281,10 +282,9 @@ export function ListingView(p: {
           </a>
         )}
       </div>
-      {files && !single && (
+      {files && source === null && (
         <p className="mk-note">
-          This listing has several files, so it opens in the Studio. Press Run there and use “Show
-          on chart” to see its signals.
+          This script is too large for the chart.{p.onOpenInStudio ? '' : ' Open it on a computer.'}
         </p>
       )}
       {st && (

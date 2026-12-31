@@ -8,6 +8,7 @@ import {
   type RunResult,
   type ScriptRuntime,
 } from '../scripts/runtime';
+import type { ScriptProblem } from '../scripts/files';
 import { buildScriptStudies, scriptMarkers, type ComputedStudy } from '../studies/build';
 import type { ScriptStudyConfig } from './workspace';
 
@@ -21,7 +22,7 @@ export interface ScriptRun {
   result?: RunResult;
   /** The test of a strategy on these bars, with stops and targets. */
   test?: Backtest;
-  error?: { message: string; line: number | null };
+  error?: ScriptProblem;
 }
 
 export const RERUN_DEBOUNCE_MS = 200;
