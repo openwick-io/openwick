@@ -30,12 +30,14 @@ import { isValidToken } from './storage';
 import type { User } from './types';
 
 export const CLIENT_ID = 'openwick-app';
-export const DEFAULT_SCOPE = 'read:profile read:library read:feed run:scripts publish';
+export const DEFAULT_SCOPE = 'read:profile read:library read:feed run:scripts';
 const REFRESH_KEY = 'openwick.auth.refresh';
 const MANUAL_KEY = 'openwick.market.connection'; // same key/shape as the legacy connection record
 const PENDING_KEY = 'openwick.auth.pending';
 /** Refresh when fewer than this many ms of lifetime are left. */
 const SKEW_MS = 60_000;
+/** Without an answer after this time the refresh is tried again later. */
+const REFRESH_TIMEOUT_MS = 30_000;
 const LOOPBACK_TIMEOUT_SECS = 180;
 /** Phones: where the browser hands the code back to the app (registered by the deep-link plugin). */
 export const APP_REDIRECT_URI = 'openwick://auth/callback';
@@ -786,6 +788,20 @@ export abstract class BaseAuth implements AuthSession {
     this.set({ ...SIGNED_OUT, status: 'signed-in', user, via: grant.via });
   }
 
+  private async storedRefresh(): Promise<string | null> {
+    try {
+      const v = JSON.parse((await this.store.get(REFRESH_KEY)) ?? 'null') as {
+        siteUrl?: string;
+        refresh_token?: string;
+      } | null;
+      return v?.siteUrl === this.ctx.base && typeof v.refresh_token === 'string'
+        ? v.refresh_token
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   private applyTokens(t: TokenResponse): void {
     this.#access = t.access_token;
     this.#expiresAt =
@@ -832,7 +848,22 @@ export abstract class BaseAuth implements AuthSession {
     return this.#inflight;
   }
 
+  /**
+   * One window at a time: they share the stored token, and each token works only once. A window that was late goes on with the
+   * one the other window has stored by now.
+   */
   private async doRefresh(): Promise<boolean> {
+    const { locks } = (typeof navigator === 'undefined' ? {} : navigator) as {
+      locks?: LockManager;
+    };
+    if (!locks || !this.#persisted) return this.renew();
+    return (await locks.request('openwick-auth', async () => {
+      const stored = await this.storedRefresh();
+      if (stored && this.#refreshToken) this.#refreshToken = stored;
+      return this.renew();
+    })) as boolean;
+  }
+  private async renew(): Promise<boolean> {
     const rt = this.#refreshToken;
     if (!rt) {
       // API tokens / cookies cannot be refreshed: a 401 means the credential is gone.
@@ -843,11 +874,12 @@ export abstract class BaseAuth implements AuthSession {
     const prev = this.#state;
     this.set({ status: 'refreshing' });
     try {
-      const json = await postForm(this.ctx, '/oauth/token', {
-        grant_type: 'refresh_token',
-        client_id: CLIENT_ID,
-        refresh_token: rt,
-      });
+      const json = await postForm(
+        this.ctx,
+        '/oauth/token',
+        { grant_type: 'refresh_token', client_id: CLIENT_ID, refresh_token: rt },
+        AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+      );
       const t = asTokens(json);
       if (!t.refresh_token) throw new MarketError('Unexpected response from the platform');
       this.applyTokens(t);

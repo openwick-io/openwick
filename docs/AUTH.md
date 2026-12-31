@@ -39,7 +39,7 @@ The platform repo is separate from this one, so §5 is the contract it must impl
 ```
 App                              System browser                    Platform                     IdP
  │ generate code_verifier (43–128 random chars), state, port
- │ start loopback server on 127.0.0.1:<random port> (one request, 3 min timeout)
+ │ start loopback server on 127.0.0.1:<random port> (3 min timeout)
  │ open ──────────────────────►  GET /oauth/authorize
  │   ?client_id=openwick-app            ?response_type=code&code_challenge=S256(verifier)
  │   &redirect_uri=http://127.0.0.1:PORT/callback&state=…&device_name=…
@@ -56,7 +56,8 @@ App                              System browser                    Platform     
 - Loopback uses the exact redirect `http://127.0.0.1:<port>/callback` (RFC 8252). The platform accepts any port on
   `127.0.0.1` for `client_id=openwick-app` but nothing else (no wildcards, no `localhost` hostname, no other hosts).
 - Fallback if a port can't be bound: custom scheme `openwick://auth/callback` (registered by Tauri's deep-link plugin).
-- The loopback server answers one request, then closes. It validates `state`, ignores everything else.
+- The loopback server closes after the request with the right `state`. It ignores everything else, so another program on
+  the computer cannot end the sign-in.
 
 ### 3.2 Web build: redirect (cookie session)
 
@@ -142,7 +143,7 @@ the platform URL pointing nowhere.
 
 `pnpm dev:platform` (port 4390) starts a tiny mock platform (Node, in `e2e/mock-platform/`) implementing §5 with a
 fake IdP page ("Sign in as test-user"), no secrets, no network. The Playwright suite and the agent loop use it.
-Open the app with `?platform=http://localhost:4390` (remembered in local storage; also Settings → Advanced → Platform URL).
+Open the app with `?platform=http://localhost:4390` (only servers on this computer, except in developer builds; remembered in local storage; also Settings → Advanced → Platform URL).
 Tests: `node --test e2e/mock-platform/tokens.test.mjs` (token logic, part of `pnpm test`) and `e2e/auth.spec.ts`.
 The mock adds `/__test/*` hooks (reset, expire-access, config, approve-device, state) that the real platform never has.
 The existing `?mockmarket=1` mode stays for UI-only work. Real-network tests are not allowed (.github/CONTRIBUTING.md).
@@ -151,7 +152,7 @@ The existing `?mockmarket=1` mode stays for UI-only work. Real-network tests are
 
 | Threat                                                   | Mitigation                                                                                                             |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Another local app steals the code from the loopback port | PKCE (code is useless without the verifier), `state`, single-request listener, 60 s code lifetime                      |
+| Another local app steals the code from the loopback port | PKCE (code is useless without the verifier), `state`, listener that ignores other requests, 60 s code lifetime         |
 | Phishing page imitating the Connect flow                 | The app only opens the configured platform origin; consent screen shows device name; sessions list lets users revoke   |
 | Stolen refresh token                                     | Single-use rotation with reuse detection revokes the family; keychain storage                                          |
 | Patched client skips entitlement checks                  | Entitlements are only server-side; paid scripts run on the server (`run:scripts`) and signals are authorised per token |

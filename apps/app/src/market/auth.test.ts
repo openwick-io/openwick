@@ -316,6 +316,40 @@ describe('refresh', () => {
     expect(s.store.map.get('openwick.auth.refresh')).toContain('owkr_refresh2');
   });
 
+  it('two windows with one stored session never use a token twice', async () => {
+    let queue: Promise<unknown> = Promise.resolve();
+    const locks = {
+      request: (_: string, work: () => Promise<unknown>) => (queue = queue.then(work)),
+    };
+    vi.stubGlobal('navigator', { ...navigator, userAgent: navigator.userAgent, locks });
+    try {
+      const store = new MemoryStore();
+      await store.set(
+        'openwick.auth.refresh',
+        JSON.stringify({ v: 1, siteUrl: BASE, refresh_token: 'owkr_refresh1' }),
+      );
+      const used: string[] = [];
+      let n = 1;
+      const s = setup(
+        (_, body) => {
+          used.push(body.get('refresh_token')!);
+          return json(tok(++n));
+        },
+        { store },
+      );
+      const [one, two] = [new PlatformAuth(s.opts), new PlatformAuth(s.opts)];
+      await one.restore();
+      await two.restore();
+      await Promise.all([one.refresh(), two.refresh()]);
+      await one.refresh();
+      expect(new Set(used).size).toBe(used.length);
+      expect(used).toHaveLength(5);
+      expect([one, two].map((x) => x.current().status)).toEqual(['signed-in', 'signed-in']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('goes signed-out and wipes storage when the refresh token is rejected (reuse/revoked)', async () => {
     const { s, auth } = await signedIn(deviceHandler(() => json({ error: 'invalid_grant' }, 400)));
     expect(await auth.refresh()).toBe(false);
