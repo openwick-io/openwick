@@ -123,3 +123,37 @@ export function formatDuration(ms: number): string {
   if (m && d === 0) parts.push(`${m}m`);
   return sign + (parts.length ? parts.join(' ') : '0m');
 }
+
+/**
+ * The part of the line a→b inside a rectangle, and how far from `a` it starts (so that dashes stay where they are).
+ * `null`: all of it is outside.
+ */
+export function clipLine(
+  a: Pt,
+  b: Pt,
+  r: { x: number; y: number; w: number; h: number },
+): { a: Pt; b: Pt; skipped: number } | null {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  let t0 = 0;
+  let t1 = 1;
+  // For each side: how fast the line moves out over it, and how far away the side is.
+  for (const [out, room] of [
+    [-dx, a.x - r.x],
+    [dx, r.x + r.w - a.x],
+    [-dy, a.y - r.y],
+    [dy, r.y + r.h - a.y],
+  ] as const) {
+    if (out === 0) {
+      if (room < 0) return null;
+    } else if (out < 0) t0 = Math.max(t0, room / out);
+    else t1 = Math.min(t1, room / out);
+  }
+  if (!(t0 <= t1)) return null;
+  const at = (t: number): Pt => ({ x: a.x + dx * t, y: a.y + dy * t });
+  return {
+    a: t0 === 0 ? a : at(t0),
+    b: t1 === 1 ? b : at(t1),
+    skipped: t0 * Math.hypot(dx, dy),
+  };
+}

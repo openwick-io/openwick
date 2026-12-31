@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clipLine,
   distToRay,
   distToRectBorder,
   distToSegment,
@@ -56,5 +57,24 @@ describe('measure', () => {
     expect(formatDuration(2.5 * 3_600_000)).toBe('2h 30m');
     expect(formatDuration(3 * 86_400_000 + 4 * 3_600_000)).toBe('3d 4h');
     expect(formatDuration(-60_000)).toBe('-1m');
+  });
+});
+
+describe('clipLine', () => {
+  const r = { x: 0, y: 0, w: 100, h: 50 };
+  it('keeps what is inside', () => {
+    expect(clipLine({ x: 10, y: 10 }, { x: 90, y: 40 }, r)).toEqual({
+      a: { x: 10, y: 10 },
+      b: { x: 90, y: 40 },
+      skipped: 0,
+    });
+  });
+  it('cuts a very long line to what can be seen', () => {
+    const c = clipLine({ x: -1e6, y: 25 }, { x: 1e6, y: 25 }, r)!;
+    expect([c.a.x, c.b.x, c.skipped]).toEqual([0, 100, 1e6]);
+  });
+  it('knows lines that pass by', () => {
+    expect(clipLine({ x: -10, y: 60 }, { x: 110, y: 60 }, r)).toBeNull();
+    expect(clipLine({ x: -100, y: 0 }, { x: 0, y: 100 }, r)).toBeNull();
   });
 });

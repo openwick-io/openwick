@@ -1841,8 +1841,8 @@ export class Chart {
       this.updateHover(p);
     }
     this.emitCrosshair();
-    // Plain hovering only moves the crosshair; every other gesture changes the base layer.
-    if (this.drag && pressed) this.invalidate();
+    // Hovering and the crosshair under a finger only move the crosshair; every other gesture changes the base layer.
+    if (this.drag && this.drag.kind !== 'crosshair' && pressed) this.invalidate();
     else if (this.creating) this.invalidate();
     else this.invalidateOverlay();
   }

@@ -4,6 +4,7 @@ import type { AxisTag, MarkerGeom, PaneScene, Renderer, Scene } from './renderer
 import type { Candle, PlotSpec, StudySpec } from './types';
 import type { DrawingGeom } from './drawings';
 import { formatValue } from './math/format';
+import { clipLine, type Pt } from './math/geometry';
 
 /**
  * Canvas2D backend. Works in device pixels for crisp output: 1px lines are snapped to the
@@ -74,6 +75,15 @@ export class Canvas2DRenderer implements Renderer {
   }
 
   render(s: Scene): void {
+    this.paint(s);
+    // The copy for the crosshair is made when the pointer moves (renderOverlay): zooming and panning do not need it.
+    this.baseValid = false;
+    this.prepare(s);
+    this.drawOverlay(s);
+  }
+
+  /** Everything but the crosshair. */
+  private paint(s: Scene): void {
     const { ctx, dpr } = this;
     const t = s.theme;
     const font = `${t.fontSize}px ${t.fontFamily}`;
@@ -97,8 +107,10 @@ export class Canvas2DRenderer implements Renderer {
 
     this.drawPriceAxes(s);
     this.drawTimeAxis(s);
+  }
 
-    // Keep the crosshair-free frame so pointer moves can skip all of the above.
+  /** Keep the frame without the crosshair, so that pointer moves can skip painting it. */
+  private keepBase(): void {
     const { base } = this;
     if (base.width !== this.canvas.width || base.height !== this.canvas.height) {
       base.width = this.canvas.width;
@@ -107,16 +119,17 @@ export class Canvas2DRenderer implements Renderer {
     this.baseCtx.setTransform(1, 0, 0, 1, 0, 0);
     this.baseCtx.drawImage(this.canvas, 0, 0);
     this.baseValid = true;
-
-    this.prepare(s);
-    this.drawOverlay(s);
   }
 
   renderOverlay(s: Scene): void {
-    if (!this.baseValid) return this.render(s);
     const { ctx } = this;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.base, 0, 0);
+    if (this.baseValid) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(this.base, 0, 0);
+    } else {
+      this.paint(s);
+      this.keepBase();
+    }
     this.prepare(s);
     this.drawOverlay(s);
   }
@@ -222,7 +235,7 @@ export class Canvas2DRenderer implements Renderer {
         }
         ctx.setLineDash([]);
       }
-      for (const g of s.drawings) this.drawDrawing(s, g);
+      for (const g of s.drawings) this.drawDrawing(s, g, r);
       for (const m of s.markers) this.drawMarker(s, m);
       for (const p of s.trades ?? []) this.drawTradeLine(r, p);
       for (const p of s.trades ?? []) this.drawTradeLabel(s, p);
@@ -828,12 +841,39 @@ export class Canvas2DRenderer implements Renderer {
 
   // ------------------------------------------------------------------ drawings & markers
 
-  private drawDrawing(s: Scene, g: DrawingGeom): void {
+  /**
+   * A line of a drawing, only as far as it can be seen. Zoomed in, a drawing can be a million pixels long, and the browser
+   * works out every single dash of it, also the ones outside.
+   */
+  private strokeVisible(pts: readonly Pt[], view: Rect): void {
+    const { ctx } = this;
+    let done = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1] as Pt;
+      const b = pts[i] as Pt;
+      const c = clipLine(a, b, view);
+      if (c) {
+        ctx.lineDashOffset = done + c.skipped;
+        ctx.beginPath();
+        ctx.moveTo(c.a.x, c.a.y);
+        ctx.lineTo(c.b.x, c.b.y);
+        ctx.stroke();
+      }
+      done += Math.hypot(b.x - a.x, b.y - a.y);
+    }
+    ctx.lineDashOffset = 0;
+  }
+
+  private drawDrawing(s: Scene, g: DrawingGeom, pane: Rect): void {
     const { ctx } = this;
     const t = s.theme;
     const d = g.drawing;
     const active = g.selected || g.hovered;
     const dash = d.dash === 'dashed' ? [6, 4] : d.dash === 'dotted' ? [1.5, 4] : [];
+    // A bit larger than what can be seen, so that the ends are not visible.
+    const view = { x: pane.x - 32, y: pane.y - 32, w: pane.w + 64, h: pane.h + 64 };
+    const inside = (p: Pt) =>
+      p.x >= view.x && p.x <= view.x + view.w && p.y >= view.y && p.y <= view.y + view.h;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -844,13 +884,11 @@ export class Canvas2DRenderer implements Renderer {
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
       ctx.lineWidth = (sh.width ?? d.width ?? 1.5) + (active && sh.k !== 'label' ? 0.5 : 0);
-      ctx.setLineDash(sh.dash ?? dash);
+      const dashes = sh.dash ?? dash;
+      ctx.setLineDash(dashes);
       if (sh.k === 'line') {
         ctx.globalAlpha = alpha;
-        ctx.beginPath();
-        ctx.moveTo(sh.a.x, sh.a.y);
-        ctx.lineTo(sh.b.x, sh.b.y);
-        ctx.stroke();
+        this.strokeVisible([sh.a, sh.b], view);
       } else if (sh.k === 'poly') {
         if (sh.pts.length === 0) continue;
         ctx.beginPath();
@@ -862,7 +900,9 @@ export class Canvas2DRenderer implements Renderer {
         }
         if (!sh.noStroke) {
           ctx.globalAlpha = alpha;
-          ctx.stroke();
+          if (dashes.length && !sh.pts.every(inside))
+            this.strokeVisible(sh.closed ? [...sh.pts, sh.pts[0] as Pt] : sh.pts, view);
+          else ctx.stroke();
         }
       } else {
         const box = sh.box;
