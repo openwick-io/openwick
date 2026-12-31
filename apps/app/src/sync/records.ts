@@ -1,8 +1,9 @@
 import { anchorCount, isDrawingType, type Drawing } from '@openwick/chart';
 import type { LayoutPreset } from '../state/workspace';
 import { packCharts, unpackCharts } from './codec';
-import { isTime } from './json';
-import { MAX_REMOVED, type DrawingsDoc, type WatchDoc } from './merge';
+import { isTime, same } from './json';
+import { MAX_REMOVED, type DrawingsDoc, type FoldersDoc, type WatchDoc } from './merge';
+import { cleanEntry, isFolder, MAX_ENTRIES, ordered, type WatchEntry } from '../state/watchFolders';
 import { cleanPreset, ITEMS, okCharts, type Items } from './items';
 import { DEFAULT_WATCHLIST, migrateSymbolList, normalizeSymbolId } from '../data';
 
@@ -88,6 +89,25 @@ export function readWatch(raw: unknown): WatchDoc | null {
   );
   if (!t || !removed || !ok || new Set(raw.items).size !== raw.items.length) return null;
   return { items: (raw.items as string[]).map((id) => ({ id })), t, removed };
+}
+
+/** The same for the folders: the place of an imported file stays here. */
+export const canSyncEntry = (e: WatchEntry): boolean => isFolder(e) || canSync(e.id);
+/** An own record, because apps before 0.9 write the watchlist without anything they do not know. */
+export const packFolders = (d: FoldersDoc): object => ({ v: VERSION, ...d });
+export function readFolders(raw: unknown): FoldersDoc | null {
+  if (!isObj(raw) || raw.v !== VERSION || !Array.isArray(raw.items)) return null;
+  const [t, removed] = [times(raw.t), times(raw.removed)];
+  if (!t || !removed || raw.items.length > MAX_ENTRIES) return null;
+  const items: WatchEntry[] = [];
+  for (const v of raw.items as unknown[]) {
+    const e = cleanEntry(v);
+    // Something it does not know would be lost, so it is left alone.
+    if (!e || !canSyncEntry(e) || !same(e, v)) return null;
+    items.push(e);
+  }
+  if (new Set(items.map((e) => e.id)).size !== items.length) return null;
+  return { items: ordered(items), t, removed };
 }
 
 /** The paper trading account and the device that runs it: only that one fills its orders. */

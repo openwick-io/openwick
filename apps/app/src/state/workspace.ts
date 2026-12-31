@@ -4,6 +4,7 @@ import { getIndicator, sanitizeParams, type IndicatorId, type Params } from '@op
 import { coerceParams } from '../scripts/params';
 import type { ParamDef, ParamValue, ScriptKind } from '../scripts/types';
 import { THEME_ID } from '../theme/format';
+import { sanitizeEntries, type WatchEntry } from './watchFolders';
 import {
   MAX_CELLS,
   isLayoutId,
@@ -115,6 +116,10 @@ export interface Workspace {
   scripts: ScriptStudyConfig[];
   paneWeights: Record<string, number>;
   watchlist: string[];
+  /** Folders of the watchlist, and what is in them (watchFolders.ts). */
+  watchFolders: WatchEntry[];
+  /** Folders that are closed on this device. */
+  watchClosed: string[];
   sidebarTab: SidebarTab | null;
   bottomOpen: boolean;
   bottomTab: BottomTab;
@@ -244,6 +249,8 @@ export function defaultWorkspace(): Workspace {
     sync: { ...DEFAULT_SYNC },
     presets: [],
     watchlist: migrateSymbolList(DEFAULT_WATCHLIST),
+    watchFolders: [],
+    watchClosed: [],
     // phones start with the chart alone; the sidebar and bottom panel are one tap away
     sidebarTab: narrowScreen() ? null : 'watchlist',
     bottomOpen: !narrowScreen(),
@@ -361,6 +368,8 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
   const watchlist = Array.isArray(raw.watchlist)
     ? migrateSymbolList(raw.watchlist, 500)
     : d.watchlist;
+  const watchFolders = sanitizeEntries(raw.watchFolders);
+  const closed: unknown[] = Array.isArray(raw.watchClosed) ? raw.watchClosed : [];
   // Layout state. A workspace saved before layouts existed has none: its single chart becomes cell 0 of layout '1'.
   const rawCells = Array.isArray(raw.cells) ? raw.cells : null;
   const c0 = rawCells ? sanitizeCell(rawCells[0], cellFields) : cellFields;
@@ -382,6 +391,8 @@ export function sanitizeWorkspace(raw: unknown): Workspace {
     theme: typeof raw.theme === 'string' && THEME_ID.test(raw.theme) ? raw.theme : 'dark',
     showVolume: bool('showVolume'),
     watchlist,
+    watchFolders,
+    watchClosed: watchFolders.map((e) => e.id).filter((id) => closed.includes(id)),
     sidebarTab:
       tab === null
         ? null

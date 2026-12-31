@@ -1015,6 +1015,153 @@ table {
   visibility: visible;
 }
 
+/* folders of the watchlist */
+.wl tbody tr {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.wl .wl-folder td {
+  padding: 0 6px 0 8px;
+  background: var(--surface);
+}
+.wl .wl-folder:hover td,
+.wl .wl-folder.active td {
+  background: var(--surface-2);
+}
+.wl-folder-row {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  color: var(--muted);
+}
+.wl-folder-row > svg {
+  flex: none;
+}
+.wl-folder-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wl-folder-name svg {
+  flex: none;
+}
+.wl-folder-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.wl-folder-tools {
+  display: flex;
+  cursor: default;
+}
+.wl-folder-tools .icon-btn {
+  width: 26px;
+  height: 26px;
+  opacity: 0;
+}
+.wl-folder:hover .icon-btn,
+.wl-folder.active .icon-btn,
+.wl-folder-tools .icon-btn:focus-visible,
+.wl-folder-tools .icon-btn[aria-expanded='true'] {
+  opacity: 1;
+}
+.wl-name {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  margin: 0 6px 0 2px;
+  padding: 0 4px;
+  border: 1px solid var(--accent-text);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  outline: 0;
+}
+.wl .in-folder td:first-child {
+  padding-left: 28px;
+}
+.wl .wl-hint {
+  cursor: default;
+}
+.wl .wl-hint td {
+  padding: 7px 12px 7px 28px;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 400;
+}
+.wl .wl-gap td {
+  height: 8px;
+  padding: 0;
+  background: none;
+}
+.wl.dragging,
+.wl.dragging * {
+  cursor: grabbing;
+}
+.wl.dragging tr .row-remove {
+  visibility: hidden;
+}
+.wl .dragged td {
+  opacity: 0.4;
+}
+.wl .drop-before td {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.wl .drop-after td {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.wl .drop-into td {
+  background: var(--accent-soft);
+}
+.wl-ghost {
+  position: fixed;
+  z-index: 70;
+  padding: 4px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--surface-2);
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.wl-menu {
+  position: fixed;
+  z-index: 60;
+  max-width: 260px;
+}
+.wl-menu .menu-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wl-menu-list {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.wl-menu-sep {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--line);
+}
+
 /* signals panel */
 .promo {
   padding: 22px 18px;

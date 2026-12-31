@@ -1,4 +1,5 @@
 import type { Drawing } from '@openwick/chart';
+import type { WatchEntry } from '../state/watchFolders';
 import { canonical, same } from './json';
 
 /**
@@ -18,6 +19,8 @@ export interface ListDoc<T extends { id: string }> {
 export type DrawingsDoc = ListDoc<Drawing>;
 /** The markets of the watchlist, in order. */
 export type WatchDoc = ListDoc<{ id: string }>;
+/** Its folders, and which market is in which. */
+export type FoldersDoc = ListDoc<WatchEntry>;
 /** Enough for years, and small enough for one record. */
 export const MAX_REMOVED = 5000;
 

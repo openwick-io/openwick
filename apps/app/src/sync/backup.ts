@@ -1,5 +1,6 @@
 import type { Drawing } from '@openwick/chart';
 import { DEFAULT_WATCHLIST, migrateSymbolList } from '../data';
+import { sanitizeEntries, type WatchEntry } from '../state/watchFolders';
 import { canSync, isUnusedPaper, parsePaper, type Kept, type PaperAccount } from './records';
 import { compress, decompress } from './codec';
 import {
@@ -37,6 +38,8 @@ interface Content {
   drawings: Record<string, Drawing[]>;
   items: { [K in ItemKind]: Items[K][] };
   watchlist: string[];
+  /** Folders of the watchlist. Not in backups of older versions. */
+  folders?: WatchEntry[];
   paper?: PaperAccount | null;
 }
 type Saved = Omit<Backup, 'id'> & { data: Uint8Array };
@@ -77,12 +80,21 @@ export async function backUp(
     items.layout.push({ ...open, id: `lp-${nameFrom(open)}`, name: 'Open charts' });
   }
   const all = host.readWatchlist();
-  const watchlist = isDefaultWatchlist(all) ? [] : all;
+  const folders = host.readFolders();
+  // The default list, sorted into folders, is one of their own.
+  const watchlist = isDefaultWatchlist(all) && !folders.length ? [] : all;
   const used = parsePaper(host.readPaper());
   const paper = used && !isUnusedPaper(used) ? used : null;
-  const content: Content = { drawings, items, watchlist, paper };
+  const content: Content = { drawings, items, watchlist, folders, paper };
   const count = Object.values(drawings).reduce((n, l) => n + l.length, 0);
-  if (!count && !ITEM_KINDS.some((k) => items[k].length) && !watchlist.length && !paper) return;
+  if (
+    !count &&
+    !ITEM_KINDS.some((k) => items[k].length) &&
+    !watchlist.length &&
+    !folders.length &&
+    !paper
+  )
+    return;
   const data = await compress(content);
   const old = await backups(store);
   if (old[0] && same([...old[0].data], [...data])) return; // nothing changed since
@@ -117,7 +129,8 @@ export async function restoreBackup(
 ): Promise<void> {
   const saved = (await backups(store)).find((b) => b.id === id);
   if (!saved) throw new Error('This backup is not there any more.');
-  const { drawings, items, watchlist, paper } = (await decompress(saved.data, MAX_SIZE)) as Content;
+  const content = (await decompress(saved.data, MAX_SIZE)) as Content;
+  const { drawings, items, watchlist, folders = [], paper } = content;
   await backUp(store, host, 'restore', owner);
   const add = <T extends { id: string }>(now: T[], old: T[]): T[] => {
     const back = new Map(old.map((x) => [x.id, x]));
@@ -133,12 +146,19 @@ export async function restoreBackup(
   }
   if (paper) await restorePaper(store, host, notes, paper);
   const all = host.readWatchlist();
-  const watched = isDefaultWatchlist(all) ? all.filter((x) => !canSync(x)) : all;
+  const sorted = host.readFolders();
+  const watched = isDefaultWatchlist(all) && !sorted.length ? all.filter((x) => !canSync(x)) : all;
   const more = [...new Set([...watched, ...watchlist])].slice(0, MAX_WATCHED);
   if (more.length > watched.length) {
     notes.watchlistApplied(watched); // only the additions are an edit
     notes.watchlist(more);
     if (!host.writeWatchlist(more)) throw new StorageFull();
+  }
+  const nextFolders = sanitizeEntries(add(sorted, folders));
+  if (!same(sorted, nextFolders)) {
+    notes.foldersApplied(sorted);
+    notes.folders(nextFolders);
+    if (!host.writeFolders(nextFolders)) throw new StorageFull();
   }
   const bring = <K extends ItemKind>(kind: K) => {
     const now = host.readItems(kind);
@@ -198,5 +218,6 @@ export async function clearDevice(
   const files = host.readWatchlist().filter((x) => !canSync(x));
   if (!host.writeWatchlist([...migrateSymbolList(DEFAULT_WATCHLIST), ...files]))
     throw new StorageFull();
+  if (!host.writeFolders([])) throw new StorageFull();
   if (!host.resetSetup()) throw new StorageFull();
 }

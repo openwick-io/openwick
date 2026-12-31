@@ -1,5 +1,6 @@
 import type { Drawing } from '@openwick/chart';
 import { readJson, writeJson } from '../lib/storage';
+import type { WatchEntry } from '../state/watchFolders';
 import type { LayoutPreset } from '../state/workspace';
 import { MAX_TIME, same, sameItem } from './json';
 
@@ -10,7 +11,7 @@ import { MAX_TIME, same, sameItem } from './json';
 export interface Notes {
   /** Goes up with everything that is sent. If it is behind the sync state, the latest local changes were never saved to disk. */
   mark: number;
-  /** `drawings/<market>`, `watchlist`, or a kind of `Items` (layouts, scripts, projects) → id → time of the last edit. */
+  /** `drawings/<market>`, `watchlist`, `folders` (of the watchlist), or a kind of `Items` (layouts, scripts, projects) → id → time of the last edit. */
   t: Record<string, Record<string, number>>;
   /** The same for deletions. Contains those of the other devices as well. */
   gone: Record<string, Record<string, number>>;
@@ -40,6 +41,7 @@ export type Changed = 'content' | 'setup' | 'workspace';
 export class LocalNotes {
   private layouts: readonly LayoutPreset[] | null = null;
   private watched: readonly string[] | null = null;
+  private folded: readonly WatchEntry[] | null = null;
   private readonly listeners = new Set<(what: Changed) => void>();
 
   constructor(
@@ -165,6 +167,21 @@ export class LocalNotes {
   }
   watchlistApplied(list: readonly string[]): void {
     this.watched = list;
+  }
+  /** The folders of the watchlist as they are now. Compares with the last call. */
+  folders(list: readonly WatchEntry[]): void {
+    const before = this.folded;
+    this.folded = list;
+    if (!before || before === list || same(before, list)) return;
+    const old = new Map(before.map((e) => [e.id, e]));
+    const now = new Set(list.map((e) => e.id));
+    const edited = list.filter((e) => !same(old.get(e.id), e)).map((e) => e.id);
+    const gone = before.filter((e) => !now.has(e.id)).map((e) => e.id);
+    this.edit('folders', edited, gone);
+    if (!edited.length && !gone.length) this.changed('content'); // only the order
+  }
+  foldersApplied(list: readonly WatchEntry[]): void {
+    this.folded = list;
   }
   /** Sync itself changed the layouts: not an edit of this device. */
   presetsApplied(list: readonly LayoutPreset[]): void {
