@@ -12,7 +12,12 @@ const again = () => window.location.replace(window.location.pathname);
 /** In every tab. */
 export function listenForRemoval(): void {
   if (typeof BroadcastChannel === 'undefined') return;
-  new BroadcastChannel(CHANNEL).onmessage = (e) => (e.data === 'stop' ? freeze() : again());
+  new BroadcastChannel(CHANNEL).onmessage = (e) => {
+    if (e.data !== 'stop') return again();
+    freeze();
+    // The other tab was closed before it was done. This one must not go on without saving.
+    setTimeout(again, 20_000);
+  };
 }
 
 const removeDatabase = (name: string): Promise<void> =>

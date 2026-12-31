@@ -317,13 +317,17 @@ export class SyncController {
   /** `other`: the data here was synced with another account. Add it to this one, or use this account's instead (a backup stays)? */
   async turnOn(choice?: 'add' | 'replace'): Promise<void> {
     if (!this.user) return;
+    const me = this.user.id;
+    // Somebody else may sign in while this waits. It is not their decision.
+    const still = () => {
+      if (this.user?.id !== me) throw new Switched();
+    };
     this.show({ working: true, note: null });
     try {
       try {
         this.info = await this.mine.info();
       } catch (e) {
         if (!(e instanceof Refused) || e.code !== 'insufficient_scope') throw e;
-        const { id } = this.user;
         writeJson(WANTED_KEY, Date.now());
         this.show({ browser: true });
         try {
@@ -337,23 +341,29 @@ export class SyncController {
         }
         removeKey(WANTED_KEY);
         this.user = this.session.current().user;
-        if (this.user?.id !== id) return void (await this.look());
+        if (this.user?.id !== me) return void (await this.look());
         this.info = await this.mine.info();
       }
+      still();
       this.infoAt = Date.now();
       const f = this.flag;
       this.setUp = this.info.level === 'none' && !this.info.on;
       if (this.setUp) return void (await this.present());
-      const other = !!f && (f.user !== this.user.id || f.base !== this.api.base);
+      const other = !!f && (f.user !== me || f.base !== this.api.base);
       this.choosing = other && !choice;
       if (this.choosing) return void (await this.present());
       // Not while a window of the app is syncing.
-      await this.locked(() => this.join(true, other, false, other && choice === 'replace'));
+      await this.locked(async () => {
+        still();
+        await this.join(true, other, false, other && choice === 'replace');
+      });
+      still();
       this.info = await this.mine.info(); // now with the devices
       await this.present();
       this.plan(0);
     } catch (e) {
-      this.show({ note: message(e) });
+      if (e instanceof Switched) void this.look();
+      else this.show({ note: message(e) });
     } finally {
       this.show({ working: false });
     }

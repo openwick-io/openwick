@@ -275,7 +275,7 @@ function SyncSection({
             {on && (
               <Item
                 title="Older versions"
-                text={`${sync.market}, layouts and scripts. Kept for 30 days.`}
+                text={`${sync.market}${v.level === 'workspace' ? ', layouts and scripts' : ' and layouts'}. Kept for 30 days.`}
               >
                 {toggle('versions', 'Show')}
               </Item>

@@ -4,6 +4,7 @@ import { DEFAULT_WATCHLIST, migrateSymbolList } from '../data';
 import { savePreset } from '../state/layouts';
 import { defaultWorkspace, type LayoutPreset } from '../state/workspace';
 import { compress, decompress } from './codec';
+import { MAX_TIME } from './json';
 import {
   Busy,
   Engine,
@@ -1677,33 +1678,58 @@ describe('records that are not in order', () => {
     expect(await saved(cloud, 'drawings/ETHUSDT')).toContain('later');
   });
 
-  it('one the server lost is sent again by a device that has it', async () => {
-    const { cloud, all } = devices('pc', 'phone');
-    const [a, b] = all as [Device, Device];
+  /** What the server does: the same revision comes to everybody once more. */
+  const lose = (cloud: Cloud, key: string) =>
+    Object.assign(cloud.items.get(key)!, {
+      ...{ damaged: true, data: new Uint8Array(), seq: ++cloud.seq, write_id: 'lost' },
+    });
+
+  it('one the server lost is sent again by a device that has it, not by one that is behind', async () => {
+    const { cloud, all, time } = devices('old', 'pc', 'phone');
+    const [old, a, b] = all as [Device, Device, Device];
     a.draw('BTCUSDT', add('1'));
-    a.write('script', () => [script('s', 'code')]);
+    a.write('script', () => [script('s', 'v1')]);
     a.trade('buy');
     await settle(all);
-    for (const [kind, name] of [
-      ['drawings', 'BTCUSDT'],
-      ['script', 's'],
-      ['paper', 'main'],
-    ] as const)
-      put(cloud, kind, name, new Uint8Array(), { damaged: true });
-    b.draw('BTCUSDT', add('2'));
+    a.draw('BTCUSDT', move('1', 500));
+    a.write('script', () => [script('s', 'v2')]);
+    await settle([a, b]);
+    for (const k of ['drawings/BTCUSDT', 'script/s', 'paper/main']) lose(cloud, k);
+    old.draw('BTCUSDT', add('new'));
+    await old.sync();
+    await new Device('empty', cloud, () => time.now++).sync();
+    expect(cloud.items.get('drawings/BTCUSDT')!.damaged).toBe(true);
     await b.sync();
     await settle(all);
-    const fresh = new Device('new', cloud, () => 1);
+    const fresh = new Device('fresh', cloud, () => time.now++);
     await fresh.sync();
-    for (const d of [a, b, fresh]) {
-      expect(ids(d).sort()).toEqual(['1', '2']);
-      expect(d.readItems('script')).toHaveLength(1);
+    for (const d of [old, a, b, fresh]) {
+      expect(ids(d).sort()).toEqual(['1', 'new']);
+      expect(d.readDrawings('BTCUSDT').find((x) => x.id === '1')!.points[0]!.price).toBe(500);
+      expect(d.readItems('script').map((x) => x.source)).toEqual(['v2']);
       expect(d.paper()).toEqual(['buy']);
     }
-    expect([a.runs(), b.runs()]).toEqual([true, false]);
+    expect([old.runs(), a.runs(), b.runs()]).toEqual([false, true, false]);
     const { pushes } = cloud;
     await settle(all);
     expect(cloud.pushes).toBe(pushes);
+  });
+
+  it('after a week without such a device an older version is better than none', async () => {
+    const { cloud, all, time } = devices('old', 'gone');
+    const [old, gone] = all as [Device, Device];
+    old.write('script', () => [script('s', 'v1')]);
+    await settle(all);
+    gone.write('script', () => [script('s', 'v2')]);
+    await gone.sync();
+    lose(cloud, 'script/s');
+    await old.sync();
+    time.now += 6 * 86_400_000;
+    await old.sync();
+    expect(cloud.items.get('script/s')!.damaged).toBe(true);
+    time.now += 2 * 86_400_000;
+    await old.sync();
+    expect(await saved(cloud, 'script/s')).toContain('v1');
   });
 
   it('a server that never comes to an end is noticed', async () => {
@@ -1723,8 +1749,8 @@ describe('records that are not in order', () => {
       readDrawings(wire(packDrawings({ items, t: {}, removed: {} })));
     const many = (n: number) => Array.from({ length: n }, (_, i) => line(`d${i}`));
     const points = (n: number) => Array.from({ length: n }, (_, time) => ({ time, price: 1 }));
-    expect(doc(many(1000))).not.toBeNull();
-    expect(doc(many(1001))).toBeNull();
+    expect(doc(many(2000))).not.toBeNull();
+    expect(doc(many(2001))).toBeNull();
     expect(doc([{ ...line('a'), points: points(201) }])).toBeNull();
     expect(doc([{ ...line('a'), type: 'brush', points: points(20_000) }])).not.toBeNull();
     expect(doc([{ ...line('a'), type: 'brush', points: points(20_001) }])).toBeNull();
@@ -1775,15 +1801,52 @@ describe('records that are not in order', () => {
   });
 
   it('a script that is not the one of the library is not taken over', async () => {
-    const { cloud, all } = devices('pc');
+    const { cloud, all, time } = devices('pc');
     const a = all[0]!;
     a.write('installed', () => [installed('demo', '1.0')]);
     await a.sync();
     Object.assign(a, { checkInstalled: async (s: { version: string }) => s.version !== '999.0' });
     const evil = { item: installed('demo', '999.0'), t: 1 };
     put(cloud, 'installed', 'demo', await compress(packItem('installed', evil)));
-    expect((await a.sync()).held).toBe(1);
+    await a.sync();
     expect(a.readItems('installed')[0]!.version).toBe('1.0');
+    // The list of the library was only old: it is taken over an hour later.
+    put(
+      cloud,
+      'installed',
+      'new',
+      await compress(packItem('installed', { item: installed('new', '999.0'), t: 1 })),
+    );
+    await a.sync();
+    expect(a.readItems('installed')).toHaveLength(1);
+    const check = { checkInstalled: async (s: { id: string }) => s.id === 'new' };
+    Object.assign(a, check);
+    await a.sync();
+    expect(a.readItems('installed')).toHaveLength(1);
+    time.now += 2 * 3_600_000;
+    await a.sync();
+    expect(a.readItems('installed').map((s) => s.version)).toEqual(['1.0', '999.0']);
+    // The other one never was in the library: what is here goes over it, and the next change syncs again.
+    time.now += 2 * 86_400_000;
+    await a.sync();
+    expect(await saved(cloud, 'installed/demo')).toContain('"version":"1.0"');
+  });
+
+  it('a date at the very end does not stop a market', async () => {
+    const { cloud, all } = devices('pc');
+    const a = all[0]!;
+    a.draw('BTCUSDT', add(...Array.from({ length: 30 }, (_, i) => `d${i}`)));
+    await a.sync();
+    const removed = Object.fromEntries(a.readDrawings('BTCUSDT').map((d) => [d.id, MAX_TIME]));
+    put(cloud, 'drawings', 'BTCUSDT', await compress(packDrawings({ items: [], t: {}, removed })));
+    const losses = { drawings: 30, layouts: 0, scripts: 0, projects: 0 };
+    await a.sync({ decision: { losses, keep: true } });
+    expect(ids(a)).toHaveLength(30);
+    a.draw('BTCUSDT', add('later'));
+    const out = await a.sync();
+    expect([out.odd, out.ask]).toEqual([[], null]);
+    expect(ids(a)).toHaveLength(31);
+    expect(await saved(cloud, 'drawings/BTCUSDT')).toContain('later');
   });
 });
 

@@ -171,7 +171,7 @@ export function useSync(o: {
       watched: (m) =>
         alertStore
           .get()
-          .alerts.filter((a) => a.status === 'active' && drawingsName(a.symbol) === m)
+          .alerts.filter((a) => drawingsName(a.symbol) === m)
           .flatMap(({ condition: c }) =>
             c.kind === 'drawing' ? [{ ...placeOf(c), id: c.drawingId }] : [],
           ),

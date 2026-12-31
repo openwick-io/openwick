@@ -8,7 +8,7 @@ import {
 import { version as APP_VERSION } from '../../package.json';
 import { compress, decompress } from './codec';
 import { ITEM_KINDS, ITEMS, packItem, readItem, type ItemKind, type Items } from './items';
-import { nameFrom, same } from './json';
+import { MAX_TIME, nameFrom, same } from './json';
 import {
   mergeDoc,
   mergeList,
@@ -146,7 +146,16 @@ interface Entry {
   unsure?: boolean;
   /** Not shown on this device (newer app, no room), and never written over. `raw`: null is a deletion, undefined was not readable
    *  (its content is not stored: an update of the app fetches everything again). */
-  held?: { rev: number; raw: unknown; at: number };
+  held?: Held;
+}
+interface Held {
+  rev: number;
+  raw: unknown;
+  at: number;
+  /** The server lost the content, and a newer one than here: a device that has it sends it again. `lost`: when that was noticed. */
+  lost?: number;
+  /** Says it is from the library, and could not be found there: since when, and when that was checked last. */
+  doubt?: { since: number; last: number };
 }
 export interface KeptEntry {
   kept: Kept;
@@ -191,7 +200,13 @@ function attempt<T>(read: () => T | null): T | null {
   }
 }
 
-type News = Map<string, { raw: unknown; rev: number; at: number }>;
+type News = Map<string, Held>;
+const HOUR = 3_600_000;
+/** So long a device that has the lost content can send it. Then an older one is better than none. */
+const WAIT_FOR_LOST = 7 * DAY;
+/** The list of the library can be a few hours old. After that such a record gives way to what is here. */
+const DOUBT_FOR = DAY;
+const after = (now: number, t: number) => Math.min(MAX_TIME, Math.max(now, t + 1));
 const isItem = (kind: string): kind is ItemKind => (ITEM_KINDS as readonly string[]).includes(kind);
 const entryKey = (kind: string, name: string) => `r/${kind}/${name}`;
 /** Names of markets are part of a storage key, so only real ones. Imported files exist only on this device. */
@@ -338,6 +353,7 @@ export class Engine {
       this.saveNotes({ ...this.myNotes(), mark: this.main.mark });
     }
     if (this.main.handled !== HANDLED) this.setMain({ since: 0, handled: HANDLED });
+    await this.recheck();
     if (this.main.sending) await this.send();
     for (let round = 0; round < 20; round++) {
       await this.pull();
@@ -357,7 +373,7 @@ export class Engine {
       for (const id of this.names(kind)) {
         if (this.waiting.has(entryKey(kind, id))) continue;
         const h = this.entry(kind, id)?.held;
-        if (!h || this.stuck.get(kind) === 'busy') continue;
+        if (!h || h.doubt || this.stuck.get(kind) === 'busy') continue;
         if (h.raw !== null && !readItem(kind, h.raw, id)) this.out.held++;
         else if (!this.out.many.includes(kind)) this.out.many.push(kind);
       }
@@ -395,19 +411,19 @@ export class Engine {
       }
       const items = new Map<ItemKind, News>();
       for (const i of page.items) {
-        if ((this.entry(i.kind, i.name)?.rev ?? 0) >= i.rev) continue; // sent by this device
-        if (i.damaged) {
-          this.repair(i);
+        const known = this.entry(i.kind, i.name);
+        if (i.damaged && !i.deleted) {
+          this.damaged(i, known);
           continue;
         }
-        let raw = i.deleted ? null : await decompress(i.data).catch(() => undefined);
+        if ((known?.rev ?? 0) >= i.rev) continue; // sent by this device
+        const raw = i.deleted ? null : await decompress(i.data).catch(() => undefined);
         if (i.kind === 'drawings') await this.mergeDrawings(i.name, { raw, rev: i.rev, at: i.at });
         else if (isItem(i.kind)) {
-          if (raw && !(await this.usable(i.kind, raw, i.name))) raw = undefined;
-          items.set(
-            i.kind,
-            (items.get(i.kind) ?? new Map()).set(i.name, { raw, rev: i.rev, at: i.at }),
-          );
+          const news: Held = { raw, rev: i.rev, at: i.at };
+          if (raw && !(await this.genuine(i.kind, raw, i.name)))
+            news.doubt = { since: this.now(), last: this.now() };
+          items.set(i.kind, (items.get(i.kind) ?? new Map()).set(i.name, news));
         } else if (i.kind === 'watchlist' && i.name === 'main')
           this.mergeWatchlist({ raw, rev: i.rev, at: i.at });
         else if (i.kind === 'paper' && i.name === 'main')
@@ -432,21 +448,44 @@ export class Engine {
     }
   }
 
-  private async usable(kind: ItemKind, raw: unknown, name: string): Promise<boolean> {
-    const doc = attempt(() => readItem(kind, raw, name));
-    if (!doc || kind !== 'installed' || !this.host.checkInstalled) return !!doc;
-    return this.host.checkInstalled(doc.item as Items['installed']);
+  /** False: it says it is from the library, and is not. */
+  private async genuine(kind: ItemKind, raw: unknown, name: string): Promise<boolean> {
+    if (kind !== 'installed' || !this.host.checkInstalled) return true;
+    const doc = attempt(() => readItem('installed', raw, name));
+    return !doc || !('item' in doc) || this.host.checkInstalled(doc.item);
   }
-  /** The server lost the content. What is here counts as not sent yet, on top of the lost revision. */
-  private repair(i: Item): void {
-    const key = entryKey(i.kind, i.name);
-    if (i.kind === 'kept') return;
+  /** The server lost the content. Only a device that has exactly this version sends it again; an older one would undo changes. */
+  private damaged(i: Item, e: Entry | undefined): void {
+    if (i.kind === 'kept' || (e && e.rev > i.rev)) return;
+    if (e && e.rev === i.rev && !e.held) return this.repair(i.kind, i.name, i.rev);
+    const lost = e?.held?.lost ?? this.now();
+    const held = { rev: i.rev, raw: undefined, at: i.at, lost };
+    this.put(entryKey(i.kind, i.name), { rev: 0, doc: null, ...e, held } satisfies Entry);
+  }
+  /** What is here counts as not sent yet, on top of the revision the server has. */
+  private repair(kind: string, name: string, rev: number): void {
+    const e = { rev, doc: null, ...this.entry(kind, name), held: undefined };
     // Only the device that runs the paper account sends it again.
-    const other = i.kind === 'paper' && this.myNotes().paper.away !== null;
-    this.put(
-      key,
-      other ? { doc: null, ...this.entry(i.kind, i.name), rev: i.rev } : { rev: i.rev, doc: null },
-    );
+    const other = kind === 'paper' && this.myNotes().paper.away !== null;
+    this.put(entryKey(kind, name), { ...e, rev, doc: other ? e.doc : null } satisfies Entry);
+  }
+  /** Records that had to wait: is it settled by now? */
+  private async recheck(): Promise<void> {
+    const now = this.now();
+    for (const k of [...this.data.keys()]) {
+      if (!k.startsWith('r/')) continue;
+      const e = this.data.get(k) as Entry;
+      if (!e.held) continue;
+      const { lost, doubt, raw, rev } = e.held;
+      const [, kind, ...rest] = k.split('/') as [string, string, ...string[]];
+      const name = rest.join('/');
+      if (lost !== undefined && now - lost > WAIT_FOR_LOST) this.repair(kind, name, rev);
+      if (!doubt || (now - doubt.last < HOUR && now >= doubt.last)) continue;
+      if (await this.genuine('installed', raw, name)) {
+        this.put(k, { ...e, held: { ...e.held, doubt: undefined } } satisfies Entry);
+      } else if (now - doubt.since > DOUBT_FOR) this.repair(kind, name, rev);
+      else this.put(k, { ...e, held: { ...e.held, doubt: { ...doubt, last: now } } });
+    }
   }
 
   forgetServer(): void {
@@ -596,7 +635,7 @@ export class Engine {
       const back = this.deletions === 'keep' ? dropped : [];
       for (const d of back) {
         doc.items.push(d);
-        doc.t[d.id] = Math.max(this.now(), (doc.removed[d.id] ?? 0) + 1);
+        doc.t[d.id] = after(this.now(), doc.removed[d.id] ?? 0);
         delete doc.removed[d.id];
       }
       const fresh = this.unkept(lost.map((drawing) => ({ kind: 'drawing', market, drawing })));
@@ -814,7 +853,7 @@ export class Engine {
         if (from) {
           const doc =
             from.raw === null ? { gone: from.at } : attempt(() => readItem(kind, from.raw, id));
-          if (!doc || ('item' in doc && at < 0 && list.length >= max)) {
+          if (!doc || from.doubt || ('item' in doc && at < 0 && list.length >= max)) {
             hold(id, doc ? from : { ...from, raw: undefined });
             continue;
           }
@@ -836,7 +875,7 @@ export class Engine {
             continue;
           }
           if ('gone' in m.doc && at >= 0 && this.deletions === 'keep') {
-            t[id] = Math.max(this.now(), m.doc.gone + 1);
+            t[id] = after(this.now(), m.doc.gone);
             delete gone[id];
           } else if ('gone' in m.doc) {
             if (item && m.lost !== item)
@@ -880,7 +919,7 @@ export class Engine {
         byName.add(name.toLowerCase());
         if (name !== p.name) {
           list = list.map((x) => (x.id === p.id ? { ...x, name } : x));
-          t[p.id] = Math.max(this.now(), (t[p.id] ?? 0) + 1);
+          t[p.id] = after(this.now(), t[p.id] ?? 0);
         }
       }
       const fresh = this.unkept(lost.map((x) => ({ kind, [kind]: x }) as unknown as Kept));

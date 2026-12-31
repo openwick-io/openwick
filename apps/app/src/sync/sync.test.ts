@@ -173,3 +173,40 @@ it('backups of somebody else are not shown', async () => {
   await expect(c.restoreBackup('b/1')).rejects.toThrow('not there');
   c.stop();
 });
+
+it('turning sync on is the decision of the person who did it', async () => {
+  const { session, be } = person();
+  disk.delete('openwick.sync.v1');
+  db.clear();
+  const sent: string[] = [];
+  vi.stubGlobal('fetch', async (url: string, o: RequestInit) => {
+    sent.push(`${o.method} ${url.replace(`${BASE}/api/v1/sync`, '').split('?')[0]}`);
+    return Response.json({ on: false, level: 'chart', kinds: ['drawings'], plan: 'plus' });
+  });
+  // Another window is syncing.
+  let free = () => {};
+  const wait = new Promise<void>((r) => (free = r));
+  let waiting = false;
+  const request = async (_: string, work: () => unknown) => {
+    waiting = true;
+    await wait;
+    return work();
+  };
+  vi.stubGlobal('navigator', { locks: { request } });
+  const c = new SyncController(session, BASE, host);
+  c.start();
+  await pause();
+  void c.turnOn();
+  await vi.waitFor(() => expect(waiting).toBe(true));
+  be(null);
+  await pause();
+  be('B');
+  await pause();
+  free();
+  await pause(50);
+  expect(sent.filter((x) => !x.startsWith('GET'))).toEqual([]);
+  expect([disk.has('openwick.sync.v1'), db.size]).toEqual([false, 0]);
+  expect(c.get()).toMatchObject({ state: 'off', email: 'B@x.io', note: null, working: false });
+  c.stop();
+  vi.unstubAllGlobals();
+});

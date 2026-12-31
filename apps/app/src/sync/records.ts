@@ -20,7 +20,7 @@ const isId = (v: unknown): v is string =>
   typeof v === 'string' && !!v && v.length <= 64 && !(v in {});
 const between = (min: number, max: number) => (v: unknown) => isNum(v) && v >= min && v <= max;
 const isText = (max: number) => (v: unknown) => typeof v === 'string' && v.length <= max;
-export const MAX_DRAWINGS = 1000;
+export const MAX_DRAWINGS = 2000;
 /** Only what is drawn freely or point by point has more. */
 const MAX_POINTS = 200;
 const MAX_FREE_POINTS = 20_000;
