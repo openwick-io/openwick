@@ -5,22 +5,24 @@ import { keysWith, readJson, removeKey, writeJson } from '../lib/storage';
 import type { AuthSession, AuthState } from '../market/auth';
 import type { Drawing } from '@openwick/chart';
 import { backups, backUp, clearDevice, keepPaper, restoreBackup, type Backup } from './backup';
-import { SyncApi, type SyncDevice, type SyncInfo } from './api';
+import { claim, Switched, SyncApi, type SyncDevice, type SyncInfo } from './api';
 import { canCompress, decompress } from './codec';
 import {
   Busy,
   Engine,
   Refused,
   StorageFull,
+  KEPT_FOR,
   type Decision,
   type Host,
   type KeptEntry,
   type Losses,
   type Main,
+  type OlderEntry,
   type SetupEntry,
 } from './engine';
 import { nameFrom, same } from './json';
-import { NO_NOTES, notes } from './notes';
+import { FLAG_KEY, NO_NOTES, notes } from './notes';
 import {
   isUnusedPaper,
   parsePaper,
@@ -33,7 +35,6 @@ import {
 import { idbStore } from './store';
 
 /** Account sync in this window: when it runs, and what the user sees of it. */
-const FLAG_KEY = 'openwick.sync.v1';
 const WANTED_KEY = 'openwick.sync.wanted';
 const DRAWINGS_PREFIX = 'openwick.drawings.';
 const AFTER_EDIT = 3_000;
@@ -98,15 +99,6 @@ const HIDDEN: SyncView = {
   paperOn: null,
 };
 
-/** Which session a token belongs to. Only to notice a change, so an unreadable one is fine. */
-function sessionOf(token: string | null): string {
-  try {
-    const part = (token ?? '').split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/');
-    return String((JSON.parse(atob(part)) as { sid?: unknown }).sid ?? '');
-  } catch {
-    return '';
-  }
-}
 function deviceName(): string {
   const ua = navigator.userAgent;
   const name = /Android/.test(ua)
@@ -223,6 +215,16 @@ export class SyncController {
     return !!f?.on && f.user === this.user?.id && f.base === this.api.base;
   }
 
+  /** Requests for the account that is signed in now. */
+  private get mine(): SyncApi {
+    return this.api.as(this.user?.id ?? '');
+  }
+  /** One window at a time. */
+  private locked<T>(work: () => Promise<T>): Promise<T> {
+    const { locks } = navigator as Navigator & { locks?: LockManager };
+    return locks ? (locks.request('openwick-sync', work) as Promise<T>) : work();
+  }
+
   private async account(): Promise<void> {
     const { status, user, via } = this.session.current();
     if (status === 'refreshing') return;
@@ -270,7 +272,7 @@ export class SyncController {
     const id = this.user?.id;
     if (!id) return;
     try {
-      const info = await this.api.info();
+      const info = await this.mine.info();
       if (this.user?.id !== id) return;
       if (this.info && !same(this.info.kinds, info.kinds)) this.plan(0);
       this.info = info;
@@ -281,7 +283,7 @@ export class SyncController {
       if (this.user?.id !== id) return;
       this.allowed = false;
       if (e instanceof Refused && e.code === 'insufficient_scope') {
-        const plan = await this.api.plan().catch(() => this.view.plan);
+        const plan = await this.mine.plan().catch(() => this.view.plan);
         if (this.user?.id === id)
           this.show({ state: this.on ? 'allow' : 'off', copy: false, plan });
       } else if (e instanceof Refused && e.status === 404 && !this.on) this.show(HIDDEN);
@@ -318,7 +320,7 @@ export class SyncController {
     this.show({ working: true, note: null });
     try {
       try {
-        this.info = await this.api.info();
+        this.info = await this.mine.info();
       } catch (e) {
         if (!(e instanceof Refused) || e.code !== 'insufficient_scope') throw e;
         const { id } = this.user;
@@ -336,7 +338,7 @@ export class SyncController {
         removeKey(WANTED_KEY);
         this.user = this.session.current().user;
         if (this.user?.id !== id) return void (await this.look());
-        this.info = await this.api.info();
+        this.info = await this.mine.info();
       }
       this.infoAt = Date.now();
       const f = this.flag;
@@ -346,10 +348,8 @@ export class SyncController {
       this.choosing = other && !choice;
       if (this.choosing) return void (await this.present());
       // Not while a window of the app is syncing.
-      const work = () => this.join(true, other, false, other && choice === 'replace');
-      const { locks } = navigator as Navigator & { locks?: LockManager };
-      await (locks ? locks.request('openwick-sync', work) : work());
-      this.info = await this.api.info(); // now with the devices
+      await this.locked(() => this.join(true, other, false, other && choice === 'replace'));
+      this.info = await this.mine.info(); // now with the devices
       await this.present();
       this.plan(0);
     } catch (e) {
@@ -365,22 +365,30 @@ export class SyncController {
     freshDevice = false,
     replace = false,
   ): Promise<void> {
-    const user = this.user!;
+    const { user, flag } = this;
+    // Only the user connects the data of this device with another account.
+    if (!user || (!create && (!flag?.on || flag.user !== user.id))) throw new Switched();
+    const api = this.mine;
+    const still = () => {
+      if (this.user?.id !== user.id) throw new Switched();
+    };
     const data = await idbStore.load();
     const old = reset ? undefined : (data.get('main') as Main | undefined);
     const wanted = (!freshDevice && old?.device) || newId();
     const name = deviceName();
-    const { generation, device } = await this.api.join(wanted, name, create);
+    const { generation, device } = await api.join(wanted, name, create);
+    still();
     // Before anything of this device can change.
     if (old?.generation !== generation) {
       if (this.host.busy()) throw new Busy();
-      await backUp(idbStore, this.host, replace ? 'account' : 'sync', this.flag?.email ?? '');
+      await backUp(idbStore, this.host, replace ? 'account' : 'sync', flag?.email ?? '');
+      still();
     }
     const changes = new Map<string, unknown>();
     // Another cloud copy: compare everything again. What was deleted here is in the notes and stays deleted.
     if (old?.generation !== generation)
       for (const k of data.keys())
-        if (reset ? /^[rsk]\//.test(k) : /^[rs]\//.test(k)) changes.set(k, undefined);
+        if (reset ? /^[rsko]\//.test(k) : /^[rs]\//.test(k)) changes.set(k, undefined);
     const mine = old?.generation === generation ? old : undefined;
     const known = notes.get();
     changes.set('main', {
@@ -402,7 +410,10 @@ export class SyncController {
       // Scripts and projects only if they belong to one of the two accounts, not if they were never synced.
       const synced = [...data.keys()].some((k) => /^r\/(script|installed|project)\//.test(k));
       await clearDevice(this.host, notes, synced || !!this.info?.kinds.includes('script'));
-    } else if ((!known || reset) && !notes.set({ ...NO_NOTES, mark: known?.mark ?? 0 }))
+    } else if (
+      (!known || reset) &&
+      !notes.set({ ...NO_NOTES, mark: known?.mark ?? 0, far: known?.far ?? [] })
+    )
       throw new StorageFull();
     await idbStore.save(changes);
     this.setFlag({
@@ -410,7 +421,7 @@ export class SyncController {
       user: user.id,
       email: user.email ?? '',
       base: this.api.base,
-      sid: sessionOf(this.session.currentToken()),
+      sid: claim(this.session.currentToken(), 'sid'),
     });
   }
 
@@ -432,7 +443,7 @@ export class SyncController {
   async startTrial(): Promise<void> {
     this.show({ working: true, note: null });
     try {
-      await this.api.trial();
+      await this.mine.trial();
       await this.turnOn();
     } catch (e) {
       this.show({ working: false, note: message(e) });
@@ -441,13 +452,13 @@ export class SyncController {
   }
   /** Throws if it did not work. */
   async rename(device: string, name: string): Promise<void> {
-    await this.api.rename(device, name);
+    await this.mine.rename(device, name);
     await this.look();
     this.plan(0);
   }
-  sendDeleteCode = () => this.api.deleteCode();
+  sendDeleteCode = () => this.mine.deleteCode();
   async deleteCopy(code: string): Promise<void> {
-    await this.api.deleteCopy(code);
+    await this.mine.deleteCopy(code);
     this.turnOff();
     this.info = null;
     await this.look();
@@ -467,21 +478,27 @@ export class SyncController {
   }
 
   // ---- backups on this device
-  backups = (): Promise<Backup[]> => backups(idbStore);
+  /** Not those of somebody else who used this device. */
+  backups = async (): Promise<Backup[]> =>
+    (await backups(idbStore)).filter((b) => !b.owner || b.owner === this.user?.email);
   async restoreBackup(id: string): Promise<void> {
+    if (!(await this.backups()).some((b) => b.id === id))
+      throw new Error('This backup is not there any more.');
     await restoreBackup(idbStore, this.host, notes, id, this.flag?.email ?? '');
     this.plan(0);
   }
 
-  // ---- older versions of the drawings of a market
+  // ---- older versions of the drawings of a market, and what other devices replaced here
   async versions(
     market: string,
-  ): Promise<{ id: string; at: number; device: string; kept?: Kept; rev?: number }[]> {
+  ): Promise<
+    { id: string; at: number; device: string; kept?: Kept; rev?: number; replaced?: boolean }[]
+  > {
     const data = await idbStore.load();
     const main = data.get('main') as Main | undefined;
     if (!main) return [];
     const names = new Map(this.info?.devices?.map((d) => [d.id, d.name]));
-    const { items } = await this.api.versions(main.generation, market);
+    const { items } = await this.mine.versions(main.generation, market);
     const kept = [...data]
       .filter(([k]) => k.startsWith('k/'))
       .map(([k, v]) => ({ id: k, ...(v as KeptEntry) }))
@@ -494,6 +511,12 @@ export class SyncController {
         device: names.get(i.device) ?? 'Removed device',
       })),
       ...kept.map((k) => ({ id: k.id, at: k.at, device: '', kept: k.kept })),
+      ...[...data]
+        .filter(([k, v]) => k.startsWith('o/') && (v as OlderEntry).at > Date.now() - KEPT_FOR)
+        .map(([id, v]) => {
+          const { at, kept } = v as OlderEntry;
+          return { id, at, device: '', kept, replaced: true };
+        }),
     ].sort((a, b) => b.at - a.at);
   }
   /** Before an older version is restored: what is there now can be brought back for 30 days. */
@@ -510,7 +533,7 @@ export class SyncController {
   async version(market: string, rev: number): Promise<Drawing[]> {
     const main = (await idbStore.load()).get('main') as Main;
     const doc = readDrawings(
-      await decompress(await this.api.version(main.generation, market, rev)),
+      await decompress(await this.mine.version(main.generation, market, rev)),
     );
     if (!doc) throw new Error('This version was made by a newer app. Please update Openwick.');
     return doc.items;
@@ -567,18 +590,26 @@ export class SyncController {
   }
 
   private async round(setupNow: boolean, claim = false): Promise<void> {
+    const { user } = this;
+    if (!user || !this.on) throw new Switched();
+    const api = this.mine;
+    // After every wait: is it still the same person, with sync on? An answer for somebody else is not used.
+    const still = <T>(x: T): T => {
+      if (this.user?.id !== user.id || !this.on || this.stopped) throw new Switched();
+      return x;
+    };
     this.show({ working: true });
     if (!this.info || Date.now() - this.infoAt > INFO_AGE) {
-      this.info = await this.api.info();
+      this.info = still(await api.info());
       this.infoAt = Date.now();
     }
     if (this.info.on && this.info.joined === false) throw new Refused(409, 'sync_join');
-    const data = await idbStore.load();
+    const data = still(await idbStore.load());
     const main = data.get('main') as Main | undefined;
-    if (!main || main.user !== this.user?.id) {
+    if (!main || main.user !== user.id) {
       // The sync state is gone (cleared by the system): start again, nothing here is lost.
       await this.join(false, false);
-      this.info = await this.api.info();
+      this.info = still(await api.info());
     } else if (main.kinds.join() !== this.info.kinds.join() && this.info.kinds.length)
       await idbStore.save(new Map([['main', { ...main, kinds: this.info.kinds }]]));
     // The name in the account: changed by the user, or with a number because another device has the same.
@@ -586,7 +617,8 @@ export class SyncController {
     const saved = (await idbStore.load()).get('main') as Main;
     if (name && saved.deviceName !== name)
       await idbStore.save(new Map([['main', { ...saved, deviceName: name }]]));
-    const out = await new Engine(idbStore, this.api, this.host, notes).run({
+    still(null);
+    const out = await new Engine(idbStore, api, this.host, notes).run({
       send: this.info.level !== 'none',
       setupNow,
       claim,
@@ -595,12 +627,13 @@ export class SyncController {
     this.pulledAt = Date.now();
     this.later = out.later;
     if (out.paper) this.swaps++;
+    still(null);
     this.paperNewer = out.paperNewer;
     // A device that joined since the list was read: ask for its name, once.
     const runs = notes.get()?.paper.away ?? null;
     if (runs && runs !== this.named && !this.info.devices?.some((d) => d.id === runs)) {
       this.named = runs;
-      this.info = await this.api.info();
+      this.info = still(await api.info());
     }
     this.decision = undefined;
     this.ask(out.ask);
@@ -681,9 +714,7 @@ export class SyncController {
     while (this.running) await new Promise((r) => setTimeout(r, 50));
     this.running = true;
     try {
-      const { locks } = navigator as Navigator & { locks?: LockManager };
-      const work = () => this.round(false, claim);
-      await (locks ? locks.request('openwick-sync', work) : work());
+      await this.locked(() => this.round(false, claim));
     } finally {
       this.running = false;
       this.show({ working: false });
@@ -709,6 +740,7 @@ export class SyncController {
   /** What to do about it, and when to try again. */
   private async trouble(e: unknown): Promise<number> {
     if (e instanceof Busy) return 1_500;
+    if (e instanceof Switched) return EVERY;
     if (e instanceof Refused) {
       if (e.code === 'sync_replaced') {
         this.turnOff();
@@ -720,8 +752,8 @@ export class SyncController {
       if (e.code === 'sync_join') {
         try {
           // The same session was replaced: this app was copied to another phone. Both go on as separate devices.
-          const copied = this.flag?.sid === sessionOf(this.session.currentToken());
-          await this.join(false, false, copied);
+          const copied = this.flag?.sid === claim(this.session.currentToken(), 'sid');
+          await this.locked(() => this.join(false, false, copied));
           this.info = null;
           return 0;
         } catch (x) {
@@ -770,6 +802,7 @@ function message(e: unknown): string {
   if (e instanceof Busy) return 'Finish the drawing first, then try again.';
   if (e instanceof StorageFull || (e instanceof DOMException && e.name === 'QuotaExceededError'))
     return 'There is no room left on this device.';
+  if (e instanceof Switched) return 'Another account is signed in now. Please try again.';
   if (e instanceof Refused && e.code === 'plan_needed')
     return 'Sync needs Cloud Plus or Cloud Pro.';
   if (e instanceof Refused && e.status === 401) return 'Sign in to continue syncing.';

@@ -17,7 +17,8 @@ import './trade.css';
 
 type Tab = 'positions' | 'orders' | 'history' | 'balances';
 
-const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+const when = (ms: number) =>
+  Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') : '';
 const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
 const point = (v: string) => v.replace(',', '.').trim();
 

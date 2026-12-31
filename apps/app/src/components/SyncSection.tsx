@@ -1,4 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { isTauri } from '../data/tauri';
+import { removeAll } from '../lib/removeAll';
 import { DEFAULT_SITE_URL } from '../market';
 import type { User } from '../market/types';
 import { howMany, type SyncUi } from '../state/useSync';
@@ -23,6 +25,7 @@ export function AccountSettings({
   platformUrl,
   onSignIn,
   onSignOut,
+  onRemove,
   onDone,
 }: {
   user: User | null;
@@ -35,6 +38,8 @@ export function AccountSettings({
   platformUrl: string;
   onSignIn(): void;
   onSignOut(): void;
+  /** Ends the session, before everything is removed from this browser. */
+  onRemove(): Promise<unknown>;
   onDone(): void;
 }) {
   if (!user && offline)
@@ -47,21 +52,24 @@ export function AccountSettings({
     );
   if (!user)
     return (
-      <div className="set-card">
-        <div className="set-row">
-          <CloudIcon kind="off" size={26} />
-          <span className="set-text">
-            <b>Not signed in</b>
-            <small>
-              Sign in to sync your drawings, layouts, watchlist and paper trading. Sync is a paid
-              cloud service. The app itself is free and works without an account.
-            </small>
-          </span>
-          <button type="button" className="btn primary" onClick={onSignIn}>
-            Sign in
-          </button>
+      <>
+        <div className="set-card">
+          <div className="set-row">
+            <CloudIcon kind="off" size={26} />
+            <span className="set-text">
+              <b>Not signed in</b>
+              <small>
+                Sign in to sync your drawings, layouts, watchlist and paper trading. Sync is a paid
+                cloud service. The app itself is free and works without an account.
+              </small>
+            </span>
+            <button type="button" className="btn primary" onClick={onSignIn}>
+              Sign in
+            </button>
+          </div>
         </div>
-      </div>
+        <RemoveAll signOut={onRemove} />
+      </>
     );
   return (
     <>
@@ -90,6 +98,7 @@ export function AccountSettings({
         </>
       )}
       <SyncSection sync={sync} status={status} onDone={onDone} />
+      <RemoveAll signOut={onRemove} copy={sync.view.state === 'on'} />
     </>
   );
 }
@@ -124,7 +133,7 @@ function SyncSection({
     return () => {
       live = false;
     };
-  }, [c, v.state]);
+  }, [c, v.state, v.email]);
   if (!c || !status) return null;
   const on = v.state === 'on';
   const line = v.browser
@@ -264,7 +273,10 @@ function SyncSection({
           <h4>Restore and delete</h4>
           <div className="set-card">
             {on && (
-              <Item title={`Older versions of ${sync.market}`} text="Kept for 30 days">
+              <Item
+                title="Older versions"
+                text={`${sync.market}, layouts and scripts. Kept for 30 days.`}
+              >
                 {toggle('versions', 'Show')}
               </Item>
             )}
@@ -297,6 +309,61 @@ function SyncSection({
         </>
       )}
     </div>
+  );
+}
+
+/** For shared computers. The desktop and phone app is uninstalled instead. */
+function RemoveAll({ signOut, copy }: { signOut(): Promise<unknown>; copy?: boolean }) {
+  const [step, setStep] = useState<'ask' | 'busy' | null>(null);
+  if (isTauri()) return null;
+  return (
+    <>
+      <h4>This browser</h4>
+      <div className="set-card">
+        <Item
+          title="Remove everything from this browser"
+          text={
+            step
+              ? `Charts, scripts, alerts, paper trading and sign-in are deleted here. ${copy ? 'Your cloud copy stays.' : 'This cannot be undone.'} If you signed in on openwick.io too, sign out there as well.`
+              : 'For shared computers'
+          }
+        >
+          {step ? (
+            <span className="set-actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={step === 'busy'}
+                onClick={() => setStep(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn danger"
+                disabled={step === 'busy'}
+                onClick={() => {
+                  setStep('busy');
+                  void removeAll(signOut);
+                }}
+                data-testid="remove-all"
+              >
+                Remove
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setStep('ask')}
+              data-testid="remove-ask"
+            >
+              Remove…
+            </button>
+          )}
+        </Item>
+      </div>
+    </>
   );
 }
 
@@ -358,13 +425,14 @@ function DeviceName(p: { name: string; save(name: string): Promise<void>; childr
   );
 }
 
-function label(x: { device: string; kept?: Kept }): string {
+function label(x: { device: string; kept?: Kept; replaced?: boolean }): string {
   if (!x.kept) return x.device;
-  if (x.kept.kind === 'layout') return `Layout “${x.kept.layout.name}”, changed on two devices`;
-  if (x.kept.kind === 'paper') return 'Paper trading account';
-  if (x.kept.kind === 'script') return `Script “${x.kept.script.name}”, changed on two devices`;
-  if (x.kept.kind === 'project')
-    return `Studio project “${x.kept.project.name}”, changed on two devices`;
+  const why = x.replaced ? 'before another device changed it' : 'changed on two devices';
+  if (x.kept.kind === 'layout') return `Layout “${x.kept.layout.name}”, ${why}`;
+  if (x.kept.kind === 'paper')
+    return x.replaced ? `Paper trading account, ${why}` : 'Paper trading account';
+  if (x.kept.kind === 'script') return `Script “${x.kept.script.name}”, ${why}`;
+  if (x.kept.kind === 'project') return `Studio project “${x.kept.project.name}”, ${why}`;
   return x.kept.kind === 'drawings' ? 'Before a restore' : 'One drawing, changed on two devices';
 }
 

@@ -3994,3 +3994,13 @@ kbd {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* instead of an empty window (components/Crash.tsx) */
+.crash {
+  max-width: 440px;
+  margin: 18vh auto 0;
+  padding: 0 20px;
+}
+.crash h1 {
+  font-size: 20px;
+}

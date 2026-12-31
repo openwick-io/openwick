@@ -190,7 +190,13 @@ function Detail(p: {
   const entry = row.entry;
   const installed = row.installed;
   const updateTo =
-    installed && entry && isNewerVersion(entry.version, installed.version) ? entry : null;
+    installed &&
+    entry &&
+    (isNewerVersion(entry.version, installed.version) ||
+      // A version the library does not have: offer the real one.
+      (catalogue?.source === 'live' && isNewerVersion(installed.version, entry.version)))
+      ? entry
+      : null;
   const params: ParamDef[] =
     row.entry?.params ?? row.installed?.params ?? (row.mine ? extractParams(row.mine.source) : []);
 
@@ -337,12 +343,12 @@ function Detail(p: {
               <dt>Author</dt>
               <dd>You</dd>
               <dt>Stored</dt>
-              <dd>On this device only</dd>
+              <dd>On this device</dd>
             </>
           ) : (
             <>
               <dt>Author</dt>
-              <dd>{meta?.author}</dd>
+              <dd>{entry?.author ?? meta?.author}</dd>
               <dt>License</dt>
               <dd>{meta?.license}</dd>
               <dt>Version</dt>

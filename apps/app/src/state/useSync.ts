@@ -23,7 +23,9 @@ import {
   projectsToSync,
   STUDIO_KEY,
 } from '../studio/store';
-import { notes, NOTES_KEY } from '../sync/notes';
+import { checkInstalled } from '../sync/installed';
+import { notes, NOTES_KEY, placeOf } from '../sync/notes';
+import { getCatalogue } from '../scripts/session';
 import type { Setup } from '../sync/records';
 import { marketsWithDrawings, SyncController, useSyncView, type SyncView } from '../sync/sync';
 import { mirror, newPresetId } from './layouts';
@@ -71,6 +73,7 @@ export interface SyncUi {
 export function useSync(o: {
   auth: AuthSession | null;
   base: string;
+  libraryUrl: string;
   ws: RefObject<Workspace>;
   setWs: Dispatch<SetStateAction<Workspace>>;
   cells: Cell[];
@@ -169,7 +172,11 @@ export function useSync(o: {
         alertStore
           .get()
           .alerts.filter((a) => a.status === 'active' && drawingsName(a.symbol) === m)
-          .flatMap((a) => (a.condition.kind === 'drawing' ? [a.condition.drawingId] : [])),
+          .flatMap(({ condition: c }) =>
+            c.kind === 'drawing' ? [{ ...placeOf(c), id: c.drawingId }] : [],
+          ),
+      checkInstalled: (s) =>
+        checkInstalled(s, (force) => getCatalogue(now.current.libraryUrl, force)),
       readPaper: () => window.localStorage.getItem(paper.key),
       swapPaper: (before, next) => paper.swap(before, next),
       checkPaper: (a) => paper.check(a),

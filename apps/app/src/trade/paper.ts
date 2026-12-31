@@ -1,3 +1,4 @@
+import { normalizeSymbolId } from '../data';
 import type {
   Account,
   Command,
@@ -158,6 +159,7 @@ export class PaperStore {
   }
   /** Whether this app can go on with an account from another device without losing anything of it. */
   async check(account: object): Promise<boolean> {
+    if (!wellFormed(account)) return false;
     const eng = await this.load();
     const r = JSON.parse(
       eng.apply(
@@ -304,6 +306,33 @@ export class PaperStore {
       if (!(e instanceof Away)) throw e;
     });
   }
+}
+
+const MAX_ORDERS = 500;
+/** What the rules in `crates/trade` do not look at, but the app relies on: real markets, dates and a sensible size. */
+export function wellFormed(account: object): boolean {
+  const a = account as Partial<Record<keyof Account, unknown>>;
+  const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+  const market = (v: unknown) => typeof v === 'string' && normalizeSymbolId(v) === v;
+  const at = (v: unknown) => typeof v === 'number' && v >= 0 && v <= 8.64e15;
+  const known = (v: unknown) => isObj(v) && isObj(v.instrument) && market(v.instrument.id);
+  const byMarket = (v: unknown, ok: (x: unknown) => boolean) =>
+    v === undefined ||
+    (isObj(v) &&
+      Object.keys(v).length <= MAX_ORDERS &&
+      Object.entries(v).every(([id, x]) => market(id) && ok(x)));
+  const orders = (v: unknown) =>
+    v === undefined ||
+    (Array.isArray(v) &&
+      v.length <= MAX_ORDERS &&
+      v.every((o) => known(o) && at((o as Order).created_ms) && at((o as Order).updated_ms)));
+  return (
+    orders(a.open) &&
+    orders(a.history) &&
+    byMarket(a.holdings, known) &&
+    byMarket(a.positions, known) &&
+    byMarket(a.margins, isObj)
+  );
 }
 
 /** Everything in `a` is also in `b`. */

@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apply, initSync } from './wasm/openwick_trade.js';
+import { normalizeSymbolId } from '../data';
 import { decimal, paperInstrument } from './instrument';
+import { tradeLines } from './lines';
 import { PaperStore, type Engine } from './paper';
 import type { Instrument, Intent, Order } from './types';
 
@@ -131,6 +133,70 @@ describe('paper account', () => {
     full = true;
     expect(await a.swap(raw, now)).toBe('full');
     expect(data.get('p')).toBe(raw);
+  });
+
+  it('refuses an account from sync that would stop the app', async () => {
+    const s = await open();
+    await s.start('USDT');
+    const good = s.get().account!;
+    const order = (extra: object = {}, id = 'binance:BTCUSDT') => ({
+      ...{ id: 1, instrument: { ...BTC, id }, side: 'buy', kind: { type: 'limit', price: '100' } },
+      ...{ qty: '1', role: 'entry', state: 'open', created_ms: 1, updated_ms: 1, pnl: null },
+      ...extra,
+    });
+    expect(await s.check({ ...good, next_id: 9, open: [order()] })).toBe(true);
+    for (const id of ['constructor', '__proto__', 'toString', 'nonsense', 'csv:'])
+      expect(await s.check({ ...good, next_id: 9, open: [order({}, id)] })).toBe(false);
+    for (const updated_ms of [9e15, -1, 'x'])
+      expect(await s.check({ ...good, next_id: 9, open: [order({ updated_ms })] })).toBe(false);
+    const many = Array.from({ length: 501 }, (_, i) => order({ id: i }));
+    expect(await s.check({ ...good, next_id: 999, open: many })).toBe(false);
+    expect(await s.check({ ...good, margins: { constructor: { leverage: '5' } } })).toBe(false);
+    // And if one got in anyway, the chart lines do not fail.
+    const lines = tradeLines(
+      { ...good, open: [order({}, 'constructor') as Order] },
+      {},
+      { up: '', down: '' },
+    );
+    expect(Object.keys(lines)).toEqual(['constructor']);
+  });
+
+  it.each([
+    ['binance:BTCUSDT', 'binance:BTCUSDT.P'],
+    ['bybit:BTCUSDT', 'bybit:BTCUSDT.P'],
+    ['bitget:BTCUSDT', 'bitget:BTCUSDT.P'],
+    ['kraken:BTCUSD'],
+    ['coinbase:BTC-USD'],
+    ['bitunix:BTCUSDT.P'],
+  ])('accepts what the app itself writes: spot, futures and a grid (%s)', async (...markets) => {
+    const s = await open();
+    await s.start('USDT');
+    await s.start('USD');
+    for (const market of markets) {
+      expect(normalizeSymbolId(market)).toBe(market);
+      const ins = paperInstrument(market, 50_000, null) as Instrument;
+      if (ins.perp) await s.setMargin(market, { leverage: '5', cross: true });
+      await s.place(
+        { ...buy('0.01'), instrument: ins, ...(ins.perp ? { take_profit: '60000' } : {}) },
+        '50000',
+      );
+      await s.placeGrid(
+        {
+          instrument: ins,
+          side: 'buy',
+          from: '40000',
+          to: '45000',
+          count: 5,
+          total: { unit: 'quote', value: '500' },
+          skew: '1',
+        },
+        '50000',
+      );
+    }
+    await s.cancelAll();
+    const { account } = s.get();
+    expect(account!.history.length).toBeGreaterThan(0);
+    expect(await s.check(JSON.parse(JSON.stringify(account)) as object)).toBe(true);
   });
 
   it('a damaged account is reported and can be started again', async () => {

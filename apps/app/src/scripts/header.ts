@@ -58,7 +58,7 @@ function stripComments(source: string): string {
 }
 
 const PARAM_RE =
-  /\bparam\s*\(\s*(?:"([^"]+)"|'([^']+)')\s*,\s*("[^"]*"|'[^']*'|True|False|-?[\d_]*\.?\d+(?:[eE][-+]?\d+)?)\s*[,)]/g;
+  /\bparam\s*\(\s*(?:"([^"]+)"|'([^']+)')\s*,\s*("[^"]*"|'[^']*'|True|False|-?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*[,)]/g;
 
 /** Find `param("name", default)` calls (first occurrence wins) and infer their types. */
 export function extractParams(source: string): ParamDef[] {

@@ -1,7 +1,7 @@
 import type { Drawing } from '@openwick/chart';
 import { readJson, writeJson } from '../lib/storage';
 import type { LayoutPreset } from '../state/workspace';
-import { same, sameItem } from './json';
+import { MAX_TIME, same, sameItem } from './json';
 
 /**
  * What this device remembers about its own edits: when something was changed and what was deleted. Without it a missing drawing
@@ -26,6 +26,12 @@ export const NO_NOTES: Notes = {
   far: [],
   paper: { away: null, acts: 0 },
 };
+/** What an alert on a drawing follows. */
+export const placeOf = (d: Pick<Drawing, 'points' | 'extendLeft' | 'extendRight'>) => ({
+  points: d.points,
+  extendLeft: d.extendLeft === true,
+  extendRight: d.extendRight === true,
+});
 export const drawingsRec = (name: string) => `drawings/${name}`;
 
 /** `setup`: the open charts. `workspace`: scripts and Studio projects, only synced with Cloud Pro. */
@@ -65,7 +71,14 @@ export class LocalNotes {
     this.changed('content');
   }
 
-  private edit(rec: string, edited: string[], deleted: string[], what: Changed = 'content'): void {
+  /** `moved`: drawings the user moved here, so their alerts follow them again. */
+  private edit(
+    rec: string,
+    edited: string[],
+    deleted: string[],
+    what: Changed = 'content',
+    moved: string[] = [],
+  ): void {
     const n = this.get();
     if (!n || (!edited.length && !deleted.length)) return;
     const t = { ...n.t[rec] };
@@ -73,7 +86,7 @@ export class LocalNotes {
     // Always later than everything seen so far, also if this clock is behind.
     let seen = 0;
     for (const x of [...Object.values(t), ...Object.values(gone)]) if (x > seen) seen = x;
-    const at = Math.max(this.now(), seen + 1);
+    const at = Math.min(Math.max(this.now(), seen + 1), MAX_TIME);
     for (const id of edited) {
       t[id] = at;
       delete gone[id];
@@ -83,7 +96,7 @@ export class LocalNotes {
       delete t[id];
     }
     const market = rec.replace(/^drawings\//, '');
-    const mine = new Set([...edited, ...deleted].map((id) => `${market}/${id}`));
+    const mine = new Set(moved.map((id) => `${market}/${id}`));
     this.set({
       ...n,
       t: { ...n.t, [rec]: t },
@@ -101,6 +114,13 @@ export class LocalNotes {
       drawingsRec(name),
       after.filter((d) => !same(old.get(d.id), d)).map((d) => d.id),
       before.filter((d) => !now.has(d.id)).map((d) => d.id),
+      'content',
+      after
+        .filter((d) => {
+          const o = old.get(d.id);
+          return o && !same(placeOf(o), placeOf(d));
+        })
+        .map((d) => d.id),
     );
   }
 
@@ -151,6 +171,10 @@ export class LocalNotes {
     this.layouts = list;
   }
 }
+
+export const FLAG_KEY = 'openwick.sync.v1';
+/** Sync is turned on here, so what is on this device may come from another one. */
+export const syncIsOn = (): boolean => !!readJson<{ on?: boolean }>(FLAG_KEY)?.on;
 
 export const NOTES_KEY = 'openwick.sync.notes.v1';
 export const notes = new LocalNotes(

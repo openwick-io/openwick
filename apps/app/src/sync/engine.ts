@@ -5,6 +5,7 @@ import {
   migrateSymbolList,
   normalizeSymbolId,
 } from '../data';
+import { version as APP_VERSION } from '../../package.json';
 import { compress, decompress } from './codec';
 import { ITEM_KINDS, ITEMS, packItem, readItem, type ItemKind, type Items } from './items';
 import { nameFrom, same } from './json';
@@ -17,7 +18,7 @@ import {
   type DrawingsDoc,
   type WatchDoc,
 } from './merge';
-import { drawingsRec, NO_NOTES, type LocalNotes, type Notes } from './notes';
+import { drawingsRec, NO_NOTES, placeOf, type LocalNotes, type Notes } from './notes';
 import {
   packDrawings,
   packKept,
@@ -28,6 +29,7 @@ import {
   readDrawings,
   readKept,
   readPaper,
+  readSetup,
   readWatch,
   isUnusedPaper,
   parsePaper,
@@ -75,8 +77,12 @@ export interface Host {
   setup(): Setup;
   /** Opens the charts a new installation starts with. */
   resetSetup(): boolean;
-  /** Drawings of this market that an alert follows. */
-  watched(market: string): string[];
+  /** Drawings of this market that an alert follows, and where the alert thinks they are. */
+  watched(
+    market: string,
+  ): ({ id: string } & Pick<Drawing, 'points' | 'extendLeft' | 'extendRight'>)[];
+  /** False: it says it is from the script library, and is not. */
+  checkInstalled?(s: Items['installed']): Promise<boolean>;
   /** Other devices deleted a lot and the user has to decide; null: decided. */
   ask?(l: Losses | null): void;
   /** Another device moved such a drawing; the alert was left as it is. */
@@ -92,6 +98,8 @@ export interface Item {
   device: string;
   at: number;
   data: Uint8Array;
+  /** The server cannot read it any more. A device that still has it sends it again. */
+  damaged?: boolean;
 }
 export interface Sending {
   kind: string;
@@ -136,13 +144,20 @@ interface Entry {
   doc: unknown;
   /** This device cannot be sure that it had `doc`: merge as if for the first time. */
   unsure?: boolean;
-  /** Not shown on this device (newer app, no room), and never written over. */
+  /** Not shown on this device (newer app, no room), and never written over. `raw`: null is a deletion, undefined was not readable
+   *  (its content is not stored: an update of the app fetches everything again). */
   held?: { rev: number; raw: unknown; at: number };
 }
 export interface KeptEntry {
   kept: Kept;
   at: number;
   rev: number;
+}
+/** A version of this device that another one replaced or deleted (`o/…`). It stays on this device for 30 days. */
+export interface OlderEntry {
+  kept: Kept;
+  at: number;
+  size: number;
 }
 export interface SetupEntry {
   device: string;
@@ -153,14 +168,28 @@ export interface SetupEntry {
 export class Busy extends Error {}
 export class StorageFull extends Error {}
 
-const HANDLED = 'drawings,installed,kept,layout,paper,project,script,setup,watchlist:1';
+/** A newer app may understand more: it reads everything once again. */
+const HANDLED = `drawings,installed,kept,layout,paper,project,script,setup,watchlist:${APP_VERSION}`;
 /** As many as the app keeps (sanitizeWorkspace). */
 export const MAX_WATCHED = 500;
 const MAX_RECORD = 1024 * 1024;
 const MAX_PUSH = 1.9 * 1024 * 1024;
 const MAX_ITEMS = 100;
 const SETUP_EVERY = 60_000;
-export const KEPT_FOR = 30 * 86_400_000;
+const DAY = 86_400_000;
+export const KEPT_FOR = 30 * DAY;
+const MAX_OLDER = 100;
+const MAX_OLDER_SIZE = 8 * 1024 * 1024;
+/** Far more than an account can hold. */
+const MAX_PAGES = 5000;
+/** One record that surprises a reader must not stop all others. */
+function attempt<T>(read: () => T | null): T | null {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+}
 
 type News = Map<string, { raw: unknown; rev: number; at: number }>;
 const isItem = (kind: string): kind is ItemKind => (ITEM_KINDS as readonly string[]).includes(kind);
@@ -351,9 +380,14 @@ export class Engine {
   // ---- receiving
   private async pull(): Promise<void> {
     this.deletions = 'collect';
-    for (;;) {
+    let restarts = 0;
+    for (let n = 0; ; n++) {
       const page = await this.server.pull(this.main.generation, this.main.since);
+      const last = page.items.at(-1);
+      if (n > MAX_PAGES || restarts > 3 || (page.more && !(last && last.seq > this.main.since)))
+        throw new Error('The answer of the server is not in order.');
       if (page.seq < this.main.since) {
+        restarts++;
         // The server went back to an older state: compare everything again. Deletions are in the notes.
         this.forgetServer();
         await this.commit();
@@ -362,31 +396,57 @@ export class Engine {
       const items = new Map<ItemKind, News>();
       for (const i of page.items) {
         if ((this.entry(i.kind, i.name)?.rev ?? 0) >= i.rev) continue; // sent by this device
-        const raw = i.deleted ? null : await decompress(i.data).catch(() => undefined);
+        if (i.damaged) {
+          this.repair(i);
+          continue;
+        }
+        let raw = i.deleted ? null : await decompress(i.data).catch(() => undefined);
         if (i.kind === 'drawings') await this.mergeDrawings(i.name, { raw, rev: i.rev, at: i.at });
-        else if (isItem(i.kind))
+        else if (isItem(i.kind)) {
+          if (raw && !(await this.usable(i.kind, raw, i.name))) raw = undefined;
           items.set(
             i.kind,
             (items.get(i.kind) ?? new Map()).set(i.name, { raw, rev: i.rev, at: i.at }),
           );
-        else if (i.kind === 'watchlist' && i.name === 'main')
+        } else if (i.kind === 'watchlist' && i.name === 'main')
           this.mergeWatchlist({ raw, rev: i.rev, at: i.at });
         else if (i.kind === 'paper' && i.name === 'main')
           await this.mergePaper({ raw, rev: i.rev, at: i.at });
         else if (i.kind === 'setup') {
           this.put(entryKey('setup', i.name), { rev: i.rev, doc: null });
-          this.put(`s/${i.name}`, i.deleted ? undefined : { device: i.name, raw, at: i.at });
+          this.put(
+            `s/${i.name}`,
+            i.deleted
+              ? undefined
+              : { device: i.name, raw: attempt(() => readSetup(raw)) ? raw : null, at: i.at },
+          );
         } else if (i.kind === 'kept') {
-          const kept = readKept(raw);
+          const kept = attempt(() => readKept(raw));
           if (kept) this.put(`k/${i.name}`, { kept, at: i.at, rev: i.rev } satisfies KeptEntry);
         }
       }
       for (const [kind, news] of items) await this.mergeItems(kind, news);
-      const last = page.items.at(-1);
       this.setMain({ since: page.more && last ? last.seq : page.seq });
       await this.commit();
       if (!page.more) return;
     }
+  }
+
+  private async usable(kind: ItemKind, raw: unknown, name: string): Promise<boolean> {
+    const doc = attempt(() => readItem(kind, raw, name));
+    if (!doc || kind !== 'installed' || !this.host.checkInstalled) return !!doc;
+    return this.host.checkInstalled(doc.item as Items['installed']);
+  }
+  /** The server lost the content. What is here counts as not sent yet, on top of the lost revision. */
+  private repair(i: Item): void {
+    const key = entryKey(i.kind, i.name);
+    if (i.kind === 'kept') return;
+    // Only the device that runs the paper account sends it again.
+    const other = i.kind === 'paper' && this.myNotes().paper.away !== null;
+    this.put(
+      key,
+      other ? { doc: null, ...this.entry(i.kind, i.name), rev: i.rev } : { rev: i.rev, doc: null },
+    );
   }
 
   forgetServer(): void {
@@ -445,9 +505,38 @@ export class Engine {
       .map((kept): [string, Kept] => [`k/${nameFrom(kept)}`, kept])
       .filter(([k]) => !this.data.has(k));
   }
-  private async keep(list: [string, Kept][]): Promise<void> {
+  private async keep(list: [string, Kept][], older: [string, Kept][] = []): Promise<void> {
     for (const [k, kept] of list) this.put(k, { kept, at: this.now(), rev: 0 } satisfies KeptEntry);
+    for (const [k, kept] of older)
+      this.put(k, {
+        kept,
+        at: this.now(),
+        size: JSON.stringify(kept).length,
+      } satisfies OlderEntry);
+    if (older.length) this.tidyOlder();
     await this.commit();
+  }
+  /** Versions of this device that another one replaces: the first of each day. They never leave this device. */
+  private older(list: { id: string; kept: Kept }[]): [string, Kept][] {
+    const day = Math.floor(this.now() / DAY);
+    return list
+      .map(({ id, kept }): [string, Kept] => [`o/${kept.kind}/${id}/${day}`, kept])
+      .filter(([k]) => !this.data.has(k) && !this.tooOld.has(k));
+  }
+  /** Did not fit any more in this run: not tried again. */
+  private readonly tooOld = new Set<string>();
+  private tidyOlder(): void {
+    const all = [...this.data]
+      .filter(([k]) => k.startsWith('o/'))
+      .map(([k, v]) => ({ k, ...(v as OlderEntry) }))
+      .sort((a, b) => b.at - a.at);
+    let size = 0;
+    all.forEach((x, i) => {
+      size += x.size;
+      if (i < MAX_OLDER && size <= MAX_OLDER_SIZE && x.at > this.now() - KEPT_FOR) return;
+      this.put(x.k, undefined);
+      this.tooOld.add(x.k);
+    });
   }
   /** Goes up with everything that is applied or sent, here and in the sync state. */
   private nextMark(): number {
@@ -481,9 +570,9 @@ export class Engine {
       let theirs = (e?.doc ?? null) as DrawingsDoc | null;
       let rev = e?.rev ?? 0;
       if (from && from.raw !== null) {
-        const doc = isSyncedMarket(market) ? readDrawings(from.raw) : null;
+        const doc = isSyncedMarket(market) ? attempt(() => readDrawings(from.raw)) : null;
         if (!doc) {
-          this.put(key, { rev, doc: null, ...e, held: from });
+          this.put(key, { rev, doc: null, ...e, held: { ...from, raw: undefined } });
           return;
         }
         theirs = doc;
@@ -526,10 +615,16 @@ export class Engine {
     const n = this.myNotes();
     const rec = drawingsRec(market);
     const old = new Map(mine.items.map((d) => [d.id, d]));
-    const moved = new Set(
-      doc.items.filter((d) => old.has(d.id) && !same(old.get(d.id), d)).map((d) => d.id),
-    );
-    const far = this.host.watched(market).filter((id) => moved.has(id));
+    // Moved, or deleted and added again: the alert must not take over a price the user has not seen.
+    const now = new Map(doc.items.map((d) => [d.id, d]));
+    const far = this.host
+      .watched(market)
+      .filter((a) => {
+        const [was, is] = [old.get(a.id), now.get(a.id)];
+        if (!is || (was && same(placeOf(was), placeOf(is)))) return false;
+        return !same(placeOf(a), placeOf(is));
+      })
+      .map((a) => a.id);
     // First the notes: a crash in between then looks like a loss, and that is repaired. The other way round it could look like an edit.
     this.saveNotes({
       ...n,
@@ -566,8 +661,9 @@ export class Engine {
     const e = this.entry('watchlist', 'main');
     const from = news ?? e?.held;
     const known = (e?.doc ?? null) as WatchDoc | null;
-    const theirs = from ? readWatch(from.raw) : known;
-    if (from && !theirs) return this.put(key, { rev: 0, doc: null, ...e, held: from });
+    const theirs = from ? attempt(() => readWatch(from.raw)) : known;
+    if (from && !theirs)
+      return this.put(key, { rev: 0, doc: null, ...e, held: { ...from, raw: undefined } });
     const mine = this.localWatchlist(!known);
     const { doc } = mergeList(e?.unsure ? null : known, mine, theirs);
     for (const { id } of doc.items.splice(MAX_WATCHED)) {
@@ -603,7 +699,7 @@ export class Engine {
     const known = (e?.doc ?? null) as PaperBase | null;
     let theirs = known;
     if (from) {
-      theirs = from.raw === null ? null : readPaper(from.raw);
+      theirs = from.raw === null ? null : attempt(() => readPaper(from.raw));
       this.paperOdd = false;
       const good = theirs && (await this.host.checkPaper(theirs.account).catch(() => null));
       if (from.raw !== null && !good) {
@@ -612,7 +708,8 @@ export class Engine {
         const n = this.myNotes();
         if (this.sends && this.paperOdd && !n.paper.away)
           this.saveNotes({ ...n, paper: { ...n.paper, away: theirs?.device ?? 'newer' } });
-        return this.put(key, { rev: 0, doc: null, ...e, held: from });
+        const held = theirs ? from : { ...from, raw: undefined };
+        return this.put(key, { rev: 0, doc: null, ...e, held });
       }
     }
     const me = this.main.device;
@@ -637,8 +734,12 @@ export class Engine {
       if (theirs && take) {
         const equal = same(mine, theirs.account);
         const fresh = lost && mine ? this.unkept([{ kind: 'paper', account: mine }]) : [];
-        if (fresh.length) {
-          await this.keep(fresh);
+        const older =
+          equal || lost || !mine || isUnusedPaper(mine)
+            ? []
+            : this.older([{ id: 'main', kept: { kind: 'paper', account: mine } }]);
+        if (fresh.length || older.length) {
+          await this.keep(fresh, older);
           continue; // an order may have been filled meanwhile
         }
         if (!equal && this.host.busy()) throw new Busy();
@@ -688,6 +789,7 @@ export class Engine {
       const t = { ...n.t[kind] };
       const gone = { ...n.gone[kind] };
       const lost: T[] = [];
+      const replaced: { id: string; kept: Kept }[] = [];
       const copies = new Map<string, string>();
       const entries: [string, Entry][] = [];
       const hold = (id: string, held: Entry['held']) =>
@@ -710,9 +812,10 @@ export class Engine {
         }
         let theirs = (e?.doc ?? null) as Doc<T> | null;
         if (from) {
-          const doc = from.raw === null ? { gone: from.at } : readItem(kind, from.raw, id);
+          const doc =
+            from.raw === null ? { gone: from.at } : attempt(() => readItem(kind, from.raw, id));
           if (!doc || ('item' in doc && at < 0 && list.length >= max)) {
-            hold(id, from);
+            hold(id, doc ? from : { ...from, raw: undefined });
             continue;
           }
           theirs = doc;
@@ -736,11 +839,21 @@ export class Engine {
             t[id] = Math.max(this.now(), m.doc.gone + 1);
             delete gone[id];
           } else if ('gone' in m.doc) {
+            if (item && m.lost !== item)
+              replaced.push({
+                id,
+                kept: { kind, [kind]: item } as unknown as Kept,
+              });
             list = list.filter((p) => p.id !== id);
             gone[id] = m.doc.gone;
             delete t[id];
           } else {
             const next = m.doc.item;
+            if (item && m.lost !== item && m.both !== item)
+              replaced.push({
+                id,
+                kept: { kind, [kind]: item } as unknown as Kept,
+              });
             list = at < 0 ? [...list, next] : list.map((p, i) => (i === at ? next : p));
             t[id] = m.doc.t;
             delete gone[id];
@@ -771,8 +884,9 @@ export class Engine {
         }
       }
       const fresh = this.unkept(lost.map((x) => ({ kind, [kind]: x }) as unknown as Kept));
-      if (fresh.length) {
-        await this.keep(fresh);
+      const older = kind === 'installed' ? [] : this.older(replaced);
+      if (fresh.length || older.length) {
+        await this.keep(fresh, older);
         continue;
       }
       const changed = !same(before, list);

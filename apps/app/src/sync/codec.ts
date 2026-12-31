@@ -1,4 +1,5 @@
 import type { LayoutPreset } from '../state/workspace';
+import { tooDeep } from './json';
 
 /** Bigger than any real record; a manipulated one must not fill the memory. */
 const MAX_UNPACKED = 8 * 1024 * 1024;
@@ -20,7 +21,11 @@ export async function decompress(bytes: Uint8Array, max = MAX_UNPACKED): Promise
   let out = '';
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return JSON.parse(out + text.decode());
+    if (done) {
+      const data = JSON.parse(out + text.decode()) as unknown;
+      if (tooDeep(data)) throw new Error('record too deep');
+      return data;
+    }
     size += value.length;
     if (size > max) {
       void reader.cancel();

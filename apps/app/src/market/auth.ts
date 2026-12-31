@@ -857,20 +857,6 @@ export abstract class BaseAuth implements AuthSession {
     }).catch(() => undefined);
   }
 
-  private async storedRefresh(): Promise<string | null> {
-    try {
-      const v = JSON.parse((await this.store.get(REFRESH_KEY)) ?? 'null') as {
-        siteUrl?: string;
-        refresh_token?: string;
-      } | null;
-      return v?.siteUrl === this.ctx.base && typeof v.refresh_token === 'string'
-        ? v.refresh_token
-        : null;
-    } catch {
-      return null;
-    }
-  }
-
   private applyTokens(t: TokenResponse): void {
     this.#access = t.access_token;
     this.#expiresAt =

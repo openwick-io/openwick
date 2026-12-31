@@ -212,6 +212,7 @@ export function AppDialogs({
               platformUrl={platformUrl}
               onSignIn={() => setDialog({ kind: 'auth' })}
               onSignOut={onDisconnect}
+              onRemove={() => auth?.signOut() ?? Promise.resolve()}
               onDone={() => setDialog(null)}
             />
           }

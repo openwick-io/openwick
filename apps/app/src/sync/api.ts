@@ -25,20 +25,41 @@ export interface SyncInfo extends PlanInfo {
   delete_at?: number;
 }
 
+/** What a token says about itself. Only to notice a change, so an unreadable one is fine. */
+export function claim(token: string | null, name: 'sub' | 'sid'): string {
+  try {
+    const part = (token ?? '').split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/');
+    return String((JSON.parse(atob(part)) as Record<string, unknown>)[name] ?? '');
+  } catch {
+    return '';
+  }
+}
+/** Somebody else signed in meanwhile, or sync was turned off. */
+export class Switched extends Error {}
+
 export class SyncApi implements Server {
   constructor(
     readonly base: string,
     private readonly session: AuthSession,
     private readonly fetchImpl: typeof fetch = (...a) => fetch(...a),
+    private readonly user: string | null = null,
   ) {}
+  /** Only for this account: never sends anything with the token of another one, whoever is signed in by then. */
+  as = (user: string): SyncApi => new SyncApi(this.base, this.session, this.fetchImpl, user);
+
+  private async token(): Promise<string> {
+    // The token and the user's data only go through an encrypted connection (or to a server on this computer).
+    if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(this.base))
+      throw new Refused(400, 'insecure', 'Sync needs an https address.');
+    const token = await this.session.accessToken();
+    if (!token) throw new Refused(401, 'unauthorized', 'Not signed in.');
+    if (this.user !== null && claim(token, 'sub') !== this.user) throw new Switched();
+    return token;
+  }
 
   private async call(method: string, path: string, body?: BodyInit): Promise<Response> {
-    // The token and the user's data only go through an encrypted connection (or to a server on this computer).
-    if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(this.base))
-      throw new Refused(400, 'insecure', 'Sync needs an https address.');
     const send = async () => {
-      const token = await this.session.accessToken();
-      if (!token) throw new Refused(401, 'unauthorized', 'Not signed in.');
+      const token = await this.token();
       return this.fetchImpl(`${this.base}/api/v1/sync${path}`, {
         method,
         headers: {
@@ -72,7 +93,7 @@ export class SyncApi implements Server {
   plan = async () => (await this.me('GET', 'plan')).json() as Promise<PlanInfo>;
   trial = async () => void (await this.me('POST', 'billing/trial'));
   private async me(method: 'GET' | 'POST', path: string): Promise<Response> {
-    const token = await this.session.accessToken();
+    const token = await this.token();
     const res = await this.fetchImpl(`${this.base}/api/v1/me/${path}`, {
       method,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

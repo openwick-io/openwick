@@ -4,7 +4,7 @@ import type { InstalledScript, MyScript } from '../scripts/types';
 import { sanitizePresets, type LayoutPreset } from '../state/workspace';
 import { MAX_PROJECTS, sanitizeProject, type StudioProject } from '../studio/store';
 import { packCharts, unpackCharts } from './codec';
-import { same, sameItem } from './json';
+import { isTime, same, sameItem } from './json';
 import type { Doc, Rules } from './merge';
 
 /** Things with a name that are saved one by one. All go through the same merge (Engine.mergeItems). */
@@ -37,8 +37,18 @@ const whole = <T extends object>(raw: unknown, clean: T | null | undefined): T |
 export const cleanPreset = (p: unknown): LayoutPreset | null =>
   sanitizePresets([JSON.parse(JSON.stringify(p))])[0] ?? null;
 
+/** More indicators and scripts than this on one chart would only make the app slow. */
+const MAX_ON_CHART = 50;
+export const okCharts = (p: Pick<LayoutPreset, 'cells'>): boolean =>
+  p.cells.every((c) => c.studies.length <= MAX_ON_CHART && c.scripts.length <= MAX_ON_CHART);
+const cleanLayout = (raw: unknown): LayoutPreset | null => {
+  const p = cleanPreset(raw);
+  return p && okCharts(p) ? p : null;
+};
+
 const okParams = (v: unknown): boolean =>
   Array.isArray(v) &&
+  v.length <= 500 &&
   v.every(
     (p) =>
       isObj(p) &&
@@ -84,7 +94,7 @@ function joinProjects(
 }
 
 export const ITEMS: { [K in ItemKind]: ItemRules<Items[K]> } = {
-  layout: { max: 50, clean: cleanPreset, equal: same, join: () => null },
+  layout: { max: 50, clean: cleanLayout, equal: same, join: () => null },
   script: {
     max: Infinity,
     clean: (raw) =>
@@ -131,8 +141,7 @@ export function readItem<K extends ItemKind>(
   raw: unknown,
   name: string,
 ): Extract<Doc<Items[K]>, { item: unknown }> | null {
-  if (!isObj(raw) || raw.v !== VERSION || typeof raw.t !== 'number' || !Number.isFinite(raw.t))
-    return null;
+  if (!isObj(raw) || raw.v !== VERSION || !isTime(raw.t)) return null;
   const plain = kind === 'layout' ? unpackCharts(raw.layout) : raw[kind];
   const item = isObj(plain) ? ITEMS[kind].clean(plain) : null;
   return item && item.id === name && same(item, plain) ? { item, t: raw.t } : null;

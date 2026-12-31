@@ -23,7 +23,12 @@ async function run(mode: IDBTransactionMode, work: (t: IDBObjectStore) => void):
       const tx = db.transaction(TABLE, mode);
       tx.oncomplete = () => resolve();
       tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('Could not save.'));
-      work(tx.objectStore(TABLE));
+      try {
+        work(tx.objectStore(TABLE));
+      } catch (e) {
+        tx.abort(); // all or nothing
+        throw e;
+      }
     });
   } finally {
     db.close();

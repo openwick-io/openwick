@@ -186,7 +186,8 @@ export async function clearDevice(
   notes: LocalNotes,
   workspace: boolean,
 ): Promise<void> {
-  if (!notes.set({ ...NO_NOTES, mark: notes.get()?.mark ?? 0 })) throw new StorageFull();
+  const { mark = 0, far = [] } = notes.get() ?? {};
+  if (!notes.set({ ...NO_NOTES, mark, far })) throw new StorageFull();
   for (const m of host.markets())
     if (isSyncedMarket(m) && host.readDrawings(m).length && !host.writeDrawings(m, []))
       throw new StorageFull();

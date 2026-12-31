@@ -19,7 +19,7 @@ export type DrawingsDoc = ListDoc<Drawing>;
 /** The markets of the watchlist, in order. */
 export type WatchDoc = ListDoc<{ id: string }>;
 /** Enough for years, and small enough for one record. */
-const MAX_REMOVED = 5000;
+export const MAX_REMOVED = 5000;
 
 type Side<T> = { d: T; t: number } | { gone: number } | null;
 

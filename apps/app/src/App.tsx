@@ -321,6 +321,7 @@ export function App() {
   const sync = useSync({
     auth: init.embedded || forceDemo ? null : auth,
     base: platformUrl,
+    libraryUrl,
     ws: wsRef,
     setWs,
     cells,
