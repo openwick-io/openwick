@@ -43,6 +43,19 @@ import { MAX_CELLS, isLayoutId, leaves, templateOf } from '../state/layoutTree';
 import { timeSync } from '../state/timeSync';
 import type { Cell } from '../state/useCell';
 import { makeStudy, type CellConfig, type Workspace } from '../state/workspace';
+import {
+  addFolder,
+  folderName,
+  group,
+  isFolder,
+  MAX_FOLDERS,
+  newFolderId,
+  placeSymbol,
+  removeFolder,
+  removeSymbol,
+  renameFolder,
+  type Watch,
+} from '../state/watchFolders';
 import definitions from '../../../../crates/mcp/tools.json';
 import { loadHistory } from './history';
 import { agentStore, type AgentRunner, type ToolInfo } from './store';
@@ -237,6 +250,7 @@ function getWorkspace(h: AgentHost) {
         return { chart, symbol: c.symbol, timeframe: c.timeframe };
       }),
     watchlist: ws.watchlist,
+    watchlist_folders: foldersOut(ws),
     active_alerts: active.length,
   };
 }
@@ -912,22 +926,58 @@ async function addScript(h: AgentHost, a: Args) {
   return scriptResult(h, on.id);
 }
 
+/** The folders of the watchlist by name, with their markets. */
+const foldersOut = (w: Watch) =>
+  group(w.watchlist, w.watchFolders).folders.map(({ name, symbols }) => ({
+    name,
+    markets: symbols,
+  }));
+
 function updateWatchlist(h: AgentHost, a: Args) {
-  const ids = (key: string) => {
+  const list = (key: string): unknown[] => {
     const v = a[key] ?? [];
-    if (!Array.isArray(v)) return fail(`${key} must be a list.`);
-    return v.map(
-      (x: unknown) =>
+    return Array.isArray(v) ? v : fail(`${key} must be a list.`);
+  };
+  const ids = (key: string) =>
+    list(key).map(
+      (x) =>
         (typeof x === 'string' ? completeSymbolInput(x) : null) ??
         fail(`"${String(x).slice(0, 40)}" is not a valid market.`),
     );
-  };
+  const nameOf = (x: unknown) =>
+    typeof x === 'string' && folderName(x) ? folderName(x) : fail('A folder needs a name.');
+  const { watchlist, watchFolders } = h.ws();
+  let w: Watch = { watchlist, watchFolders };
+  const find = (name: string) =>
+    w.watchFolders
+      .filter(isFolder)
+      .find((f) => f.name === name || f.name.toLowerCase() === name.toLowerCase())?.id;
+  const existing = (x: unknown) => find(nameOf(x)) ?? fail(`There is no folder "${nameOf(x)}".`);
+
   const add = ids('add');
   const remove = ids('remove');
-  const next = [...new Set([...h.ws().watchlist, ...add])].filter((s) => !remove.includes(s));
-  if (next.length > MAX_WATCHLIST) fail(`The watchlist can have ${MAX_WATCHLIST} markets.`);
-  h.patch({ watchlist: next });
-  return { watchlist: next };
+  for (const id of remove) w = removeSymbol(w, id);
+  if (a.rename_folder !== undefined) {
+    const { from, to } = (a.rename_folder ?? {}) as Args;
+    const id = existing(from);
+    const other = find(nameOf(to));
+    if (other && other !== id) fail(`There is a folder "${nameOf(to)}" already.`);
+    w = renameFolder(w, id, nameOf(to));
+  }
+  let folder: string | null | undefined;
+  if (a.folder === '') folder = null;
+  else if (a.folder !== undefined) {
+    const name = nameOf(a.folder);
+    folder = find(name) ?? newFolderId();
+    w = find(name) ? w : addFolder(w, folder, name);
+    if (!find(name)) fail(`The watchlist can have ${MAX_FOLDERS} folders.`);
+  }
+  for (const id of add.filter((x) => !remove.includes(x)))
+    if (folder !== undefined || !w.watchlist.includes(id)) w = placeSymbol(w, id, folder ?? null);
+  for (const id of list('remove_folders').map(existing)) w = removeFolder(w, id);
+  if (w.watchlist.length > MAX_WATCHLIST) fail(`The watchlist can have ${MAX_WATCHLIST} markets.`);
+  h.patch({ watchlist: w.watchlist, watchFolders: w.watchFolders });
+  return { watchlist: w.watchlist, watchlist_folders: foldersOut(w) };
 }
 
 // ----------------------------------------------------------------
