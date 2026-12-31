@@ -110,3 +110,11 @@ export interface FeedItem {
   symbols: string[];
   timeframe: string;
 }
+
+/** A script on its way to the Marketplace. */
+export interface DraftInput {
+  kind: 'indicator' | 'strategy';
+  title: string;
+  files: Record<string, string>;
+  params: { name: string; type: string; def: number | boolean | string }[];
+}

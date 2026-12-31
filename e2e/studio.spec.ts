@@ -127,4 +127,20 @@ test.describe('studio', () => {
     await page.getByRole('tab', { name: 'Problems' }).click();
     await expect(page.getByText('No problems found.')).toBeVisible();
   });
+
+  test('Publish asks to sign in when there is no account', async ({ page }) => {
+    await openStudio(page);
+    await page.getByTestId('studio-publish').click();
+    await page.getByTestId('auth-connect-openwick').click({ trial: true }); // on top of the Studio, and clickable
+  });
+
+  test('Publish saves a draft and opens its page', async ({ page, context }) => {
+    await context.route('https://openwick.io/**', (r) => r.fulfill({ body: 'draft page' }));
+    await page.goto('/?demo=1&symbol=BTCUSDT&tf=1h&mockmarket=1');
+    await openStudio(page);
+    const popup = page.waitForEvent('popup');
+    await page.getByTestId('studio-publish').click();
+    expect((await popup).url()).toContain('/creator/listings/scr_demo');
+    await expect(page.getByTestId('toast-draft')).toBeVisible();
+  });
 });

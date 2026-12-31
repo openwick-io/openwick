@@ -4,6 +4,7 @@ import {
   LIMITS,
   StudioWorkspace,
   SxI,
+  kindOf,
   type ExtraData,
   type RunOut,
   type RunHost,
@@ -11,6 +12,8 @@ import {
   type WorkspaceFile,
   type WorkspaceProject,
 } from '@openwick/studio';
+import { draftParams } from '../market/draft';
+import type { DraftInput } from '../market/types';
 import { getStudioEngine } from '../studio/engine';
 import type { Files } from '../studio/project';
 import { TEMPLATES } from '../studio/templates';
@@ -133,11 +136,12 @@ export function StudioView(p: {
   /** Markers to draw on the main chart (empty clears them). */
   onMarkers(m: Marker[]): void;
   hasMarkers: boolean;
-  /** openwick.io: publishing happens there, never in the app. */
-  siteUrl: string;
+  /** Saves the project as a draft on openwick.io, where it is published. */
+  onPublish(draft: DraftInput): Promise<void>;
 }) {
   const st = useLocalStudio();
   const [menu, setMenu] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [last, setLast] = useState<RunState | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -310,16 +314,27 @@ export function StudioView(p: {
                 Show on chart
               </button>
             )}
-            <a
+            <button
+              type="button"
               className="btn btn-ghost btn-sm"
-              href={`${p.siteUrl}/creator/listings/new`}
-              target="_blank"
-              rel="noreferrer"
-              data-testid="studio-publish-web"
-              title="Listings are published on openwick.io. Copy your files into a new listing there."
+              data-testid="studio-publish"
+              disabled={publishing}
+              title="Saves a draft on openwick.io. You publish it there."
+              onClick={() => {
+                const files = st.project.files;
+                setPublishing(true);
+                void p
+                  .onPublish({
+                    title: st.project.name,
+                    files,
+                    kind: kindOf(files),
+                    params: draftParams(files),
+                  })
+                  .finally(() => setPublishing(false));
+              }}
             >
-              Publish on openwick.io ↗
-            </a>
+              {publishing ? 'Saving…' : 'Publish'}
+            </button>
             <button
               type="button"
               className="btn btn-quiet btn-sm"

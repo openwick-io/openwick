@@ -205,6 +205,10 @@ export class MockMarketplace implements MarketplaceClient {
     return { ...USER };
   }
 
+  async saveDraft(): Promise<string> {
+    return `${SITE}/creator/listings/scr_demo`;
+  }
+
   async feed(): Promise<FeedItem[]> {
     return LISTINGS.map((f) => ({ ...f, listing: { ...f.listing }, symbols: [...f.symbols] }));
   }

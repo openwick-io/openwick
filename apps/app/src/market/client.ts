@@ -1,4 +1,4 @@
-import type { FeedItem, RunResult, SignalEvent, User } from './types';
+import type { DraftInput, FeedItem, RunResult, SignalEvent, User } from './types';
 
 export type MarketMode = 'web' | 'token' | 'mock';
 export type SignalStreamStatus = 'connecting' | 'open' | 'reconnecting' | 'closed';
@@ -37,6 +37,8 @@ export interface MarketplaceClient {
     onEvent: (e: SignalEvent) => void,
     onStatus?: (s: SignalStreamStatus) => void,
   ): () => void;
+  /** Saves a private draft on openwick.io and returns its page. It is published there, not here. */
+  saveDraft(draft: DraftInput): Promise<string>;
   loginUrl(redirect: string): string;
   browseUrl(): string;
   tokensUrl(): string;

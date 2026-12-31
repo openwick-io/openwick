@@ -59,6 +59,21 @@ describe('HttpMarketplaceClient', () => {
     expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
+  it('saves a draft and returns its page on the website', async () => {
+    const { f, calls } = fakeFetch(() => json({ id: 'scr_1' }, 201));
+    const c = new HttpMarketplaceClient({ siteUrl: 'https://o.io/', token: TOKEN, fetchImpl: f });
+    const draft = {
+      kind: 'indicator' as const,
+      title: 'EMA',
+      files: { 'main.star': 'plot("a", close)' },
+      params: [],
+    };
+    expect(await c.saveDraft(draft)).toBe('https://o.io/creator/listings/scr_1');
+    expect(calls[0]!.url).toBe('https://o.io/api/v1/drafts');
+    expect(calls[0]!.init.method).toBe('POST');
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual(draft);
+  });
+
   it('token mode: bearer header, credentials omitted, token never in URL', async () => {
     const { f, calls } = fakeFetch(() => json({ items: [sig] }));
     const c = new HttpMarketplaceClient({ siteUrl: 'https://o.io/', token: TOKEN, fetchImpl: f });

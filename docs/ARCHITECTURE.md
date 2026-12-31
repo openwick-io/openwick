@@ -171,9 +171,9 @@ mounted underneath so markers survive closing it). No network, no account.
   active; `App` remounts the Studio (`studioKey`). `useLocalStudio` only saves state it changed itself, so the
   unmount of the old Studio cannot overwrite the imported project. Add to chart (single-file listings only) goes
   through the normal `addScript` with id `market:<slug>`.
-- No publishing in the app, on purpose: listings are created and updated on openwick.io only (creator hub, with
-  two-step verification). The app has no write calls to the marketplace; the Studio and My scripts only show a
-  "Publish on openwick.io" link (`/creator/listings/new`). The app never asks for the `publish` scope.
+- Publish (Studio and My scripts, `market/usePublish.ts`) saves a private draft with `POST /api/v1/drafts` and opens its page on
+  openwick.io. The script is published there, with two-step verification, so a stolen app token cannot publish. The app never
+  asks for the `publish` scope.
 
 ## Trading
 

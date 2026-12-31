@@ -34,7 +34,7 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   rate, net return, max drawdown, an equity curve of the closed trades and the trade list, from a
   long/flat model with stops and targets, without fees. "Show on chart" draws the signals of the last run on the main chart. Not done:
   capital, fees, slippage and position sizing, optimisation and walk-forward (removed on purpose: the Studio is
-  kept simple and the same on both sites), multi-symbol tests, autocomplete. Publishing is not done in the app: the Studio and My scripts only link to openwick.io, where listings are created.
+  kept simple and the same on both sites), multi-symbol tests, autocomplete. Publish in the Studio and My scripts saves a private draft on openwick.io, where it is published.
 - **Marketplace** (the top-bar **Marketplace** button, `/`): the window opens on the Marketplace, the main thing of
   the app, and shows the listings of openwick.io to everyone, signed in or not. Connecting to Openwick (a small
   hint, never required) is only for using what you buy or subscribe to later.
