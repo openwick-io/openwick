@@ -18,12 +18,14 @@ import type {
   ParamDef,
   ScriptKind,
 } from '../scripts/types';
+import { isPacked, unpackFiles } from '../scripts/files';
 import { extractParams } from '../scripts/header';
 import type { ListingSummary } from '../market/listings';
 import { Icon } from './icons';
 import { Sparkline } from '@openwick/studio';
 import { normalise, type ListingSort } from '../market/listings';
 import {
+  Files,
   ListingView,
   hasUpdate,
   installedId,
@@ -250,6 +252,9 @@ function Detail(p: {
       p.props.onOpenInEditor(copy);
     });
 
+  const several = installed && isPacked(installed.source) ? unpackFiles(installed.source) : null;
+  const toStudio = p.props.onOpenInStudio;
+
   const toggleSource = () =>
     run('source', async () => {
       if (showSource) return setShowSource(false);
@@ -462,11 +467,26 @@ function Detail(p: {
           <button type="button" className="btn small" disabled={!!busy} onClick={toggleSource}>
             {showSource ? 'Hide source' : 'View source'}
           </button>
-          <button type="button" className="btn small" disabled={!!busy} onClick={openInEditor}>
-            Open in editor
-          </button>
+          {!several ? (
+            <button type="button" className="btn small" disabled={!!busy} onClick={openInEditor}>
+              Open in editor
+            </button>
+          ) : (
+            toStudio && (
+              <button
+                type="button"
+                className="btn small"
+                disabled={!!busy}
+                onClick={() => toStudio({ title: row.name, files: several })}
+              >
+                Open in Studio
+              </button>
+            )
+          )}
         </div>
-        {showSource && shownSource !== null && <SourceView source={shownSource} />}
+        {showSource &&
+          shownSource !== null &&
+          (several ? <Files files={several} /> : <SourceView source={shownSource} />)}
       </>
     );
   }

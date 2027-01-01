@@ -155,7 +155,7 @@
   border-bottom-color: var(--accent-text);
   color: var(--text);
 }
-.tk-f {
+.tk-fgroup {
   display: grid;
   flex: 1;
   gap: 4px;
@@ -493,7 +493,7 @@
   font-weight: 500;
   cursor: pointer;
 }
-.tk-f > .tk-field input {
+.tk-fgroup > .tk-field input {
   text-align: left;
 }
 .tk-row {

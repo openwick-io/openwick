@@ -1,3 +1,4 @@
+import { problemText } from '../scripts/files';
 import { useRef, type KeyboardEvent } from 'react';
 import { resolveKind, type EditorDraft } from '../scripts/draft';
 import { LIBRARY_README_URL } from '../scripts/library-url';
@@ -68,8 +69,7 @@ export function EditorPanel(p: {
     if (run.status === 'error')
       return (
         <span className="ed-status err" role="alert" data-testid="editor-status">
-          {run.error?.line ? `Line ${run.error.line}: ` : ''}
-          {run.error?.message}
+          {problemText(run.error)}
         </span>
       );
     const r = run.result;
