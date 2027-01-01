@@ -9,6 +9,7 @@ import {
 import { useCrosshairIndex } from '../state/crosshair';
 import type { ComputedStudy } from '../studies/build';
 import { displaySymbol, sourceOf, SOURCES } from '../data';
+import { nicknameOf } from '../data/nicknames';
 import { Icon } from './icons';
 
 export function fmt(v: number | undefined, precision: Precision, pricePrec: number): string {
@@ -106,11 +107,13 @@ export function Legend(p: {
   const pct = c && prev ? (change / prev.close) * 100 : 0;
   const dirCls = change >= 0 ? 'up' : 'down';
   const main = p.layout.panes[0];
+  const nick = nicknameOf(p.symbol);
   return (
     <>
       {main && (
         <div className="legend" style={{ top: main.top + 6, maxWidth: p.layout.plotWidth - 16 }}>
           <div className="legend-row head">
+            {nick && <span className="legend-symbol-name">{nick.name}</span>}
             <span className="legend-symbol">{displaySymbol(p.symbol)}</span>
             <span className="source-tag">{SOURCES[sourceOf(p.symbol)].short}</span>
             <span className="legend-dot">·</span>

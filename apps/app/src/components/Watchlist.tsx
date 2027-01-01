@@ -24,6 +24,7 @@ import {
   type Watch,
   type WatchEntry,
 } from '../state/watchFolders';
+import { nicknameOf } from '../data/nicknames';
 import { SymbolSearch } from './DataSourceSearch';
 import { Icon, type IconName } from './icons';
 import { Row, Sheet } from './phone/Sheet';
@@ -73,7 +74,9 @@ export function Watchlist(p: {
   const toggle = (id: string) => setOpen(id, p.closed.includes(id));
   const blockOf = (id: string) => folders.find((f) => f.id === id);
   const labelOf = (x: Item) =>
-    x.kind === 'folder' ? (blockOf(x.id)?.name ?? '') : symbolParts(x.id).base;
+    x.kind === 'folder'
+      ? (blockOf(x.id)?.name ?? '')
+      : (nicknameOf(x.id)?.ticker ?? symbolParts(x.id).base);
 
   /** Where it lands when it is dropped here. */
   const dropAt = (item: Item, x: number, y: number): Drop | null => {
@@ -152,7 +155,8 @@ export function Watchlist(p: {
   const symbolRow = (s: string, folder: string) => {
     const t = ticks[s];
     const dir = t ? (t.changePct >= 0 ? 'up' : 'down') : '';
-    const { base, quote } = symbolParts(s);
+    const nick = nicknameOf(s);
+    const { base, quote } = nick ? { base: nick.ticker, quote: '' } : symbolParts(s);
     return (
       <tr
         key={s}

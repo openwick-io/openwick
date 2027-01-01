@@ -15,7 +15,7 @@
   {
     "name": "search_symbols",
     "title": "Search markets",
-    "description": "Find markets by name or symbol. Binance is a short list here, but every Binance spot pair works by its symbol even if it is not listed.",
+    "description": "Find markets by name or symbol, best first. Names such as gold, nas100, spx500, oil or eurusd work: the result with a nickname is what that name stands for. Binance is a short list here, but every Binance spot pair works by its symbol even if it is not listed.",
     "where": "app",
     "readOnly": true,
     "destructive": false,
@@ -24,7 +24,7 @@
       "properties": {
         "query": {
           "type": "string",
-          "description": "Part of a symbol or name, for example eth",
+          "description": "Part of a symbol or name, for example eth or gold",
           "maxLength": 40
         },
         "source": {

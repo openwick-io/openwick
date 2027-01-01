@@ -26,7 +26,8 @@ import {
   type SourceId,
   type SourceSymbol,
 } from '../data';
-import { searchMarkets } from '../data/search';
+import { searchMarkets, type Found } from '../data/search';
+import { nicknameOf } from '../data/nicknames';
 import { createPortal } from 'react-dom';
 import { CsvImportDialog } from './CsvImportDialog';
 import { Icon } from './icons';
@@ -50,6 +51,13 @@ export function SourceTag({ id, perp }: { id: string; perp?: boolean }) {
     </span>
   );
 }
+
+/** Up to four letters for the round badge: `NAS` for NAS100, `EUR` for EURUSD. */
+const badge = (it: Found): string => {
+  const t = it.nick?.ticker.replace(/\d+$/, '');
+  if (t) return t.length > 4 ? t.slice(0, 3) : t;
+  return (it.base || it.symbol).replace(/USDT(\.P)?$/, '').slice(0, 4);
+};
 
 const SEARCH = 'openwick:search';
 /** Opens the symbol search with this text. */
@@ -159,7 +167,11 @@ export function SymbolSearch({
       const st = stateOf(s);
       return st?.status === 'ready' ? st.list : [];
     });
-    const out: (SourceSymbol & { custom?: boolean })[] = searchMarkets(all, text);
+    const out: (Found & { custom?: boolean })[] = searchMarkets(
+      all,
+      text,
+      (s) => shown.includes(s) && s !== 'csv' && !settled(s),
+    );
     const total = out.length;
     // `btc.p` or `sol-usd`: a name that is complete only with what the app adds to it.
     const id =
@@ -263,7 +275,11 @@ export function SymbolSearch({
         <input
           autoFocus
           placeholder={
-            into ? `Add to ${into}` : add ? 'Add symbol, e.g. SOL' : 'Search symbol, e.g. SOL'
+            into
+              ? `Add to ${into}`
+              : add
+                ? 'Add symbol, e.g. SOL, gold'
+                : 'Search symbol, e.g. SOL, gold, nasdaq'
           }
           value={q}
           spellCheck={false}
@@ -341,14 +357,12 @@ export function SymbolSearch({
               onMouseEnter={() => setHi(i)}
               onClick={() => choose(it.id)}
             >
-              <span className="coin-badge">
-                {(it.base || it.symbol).replace(/USDT(\.P)?$/, '').slice(0, 4)}
-              </span>
+              <span className="coin-badge">{badge(it)}</span>
               <span className="symbol-row-main">
-                <b>{it.symbol}</b>
-                <small>{it.name}</small>
+                <b>{it.nick?.ticker ?? it.symbol}</b>
+                <small>{it.nick ? `${it.nick.name} · ${it.symbol}` : it.name}</small>
               </span>
-              <SourceTag id={it.id} />
+              <SourceTag id={it.id} perp={!!it.nick} />
               {canWatch(it.id) && (
                 <button
                   type="button"
@@ -446,7 +460,9 @@ export function SymbolSearch({
             data-tip="Symbol search"
           >
             <Icon name="search" size={16} />
-            <span className="symbol-name">{displaySymbol(symbol)}</span>
+            <span className="symbol-name">
+              {nicknameOf(symbol)?.ticker ?? displaySymbol(symbol)}
+            </span>
             <SourceTag id={symbol} />
           </button>
         )}

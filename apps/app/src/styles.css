@@ -1468,6 +1468,10 @@ table {
   font-size: 13px;
   pointer-events: none;
 }
+.legend-symbol-name {
+  font-weight: 600;
+  color: var(--text);
+}
 .legend-symbol {
   font-weight: 700;
   color: var(--text);
