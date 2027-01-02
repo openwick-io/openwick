@@ -9,7 +9,7 @@ export type MarketState =
   | { status: 'off' }
   | { status: 'loading' }
   | { status: 'signed-out' }
-  | { status: 'ready'; user: User }
+  | { status: 'ready'; user: User; /** Profile picture (`data:`), once loaded. */ picture?: string }
   | { status: 'error'; message: string };
 
 /** Summary for the UI, driven by the AuthSession (when there is one) and the marketplace state. */
@@ -86,6 +86,15 @@ export function useMarketplace(opts: {
           return;
         }
         setState({ status: 'ready', user });
+        // On its own: without a picture the initials stay.
+        if (user.avatar_url)
+          void client.picture(ctrl.signal).then(
+            (picture) => {
+              if (picture && !ctrl.signal.aborted)
+                setState((s) => (s.status === 'ready' ? { ...s, picture } : s));
+            },
+            () => {},
+          );
         setFeed(await client.feed(ctrl.signal));
       } catch (e) {
         if (ctrl.signal.aborted) return;

@@ -589,6 +589,8 @@ button.link {
   background: var(--surface-2);
 }
 .avatar {
+  flex: none;
+  object-fit: cover;
   width: 28px;
   height: 28px;
   border-radius: 50%;

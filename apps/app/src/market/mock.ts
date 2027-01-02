@@ -204,6 +204,9 @@ export class MockMarketplace implements MarketplaceClient {
   async me(): Promise<User | null> {
     return { ...USER };
   }
+  async picture(): Promise<string | null> {
+    return null;
+  }
 
   async saveDraft(): Promise<string> {
     return `${SITE}/creator/listings/scr_demo`;
