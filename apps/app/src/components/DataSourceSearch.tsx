@@ -394,8 +394,8 @@ export function SymbolSearch({
                 letters={badge(it)}
               />
               <span className="symbol-row-main">
-                <b>{it.nick?.ticker ?? it.symbol}</b>
-                <small>{it.nick ? `${it.nick.name} · ${it.symbol}` : it.name}</small>
+                <b>{it.nick?.ticker ?? displaySymbol(it.id)}</b>
+                <small>{it.nick ? `${it.nick.name} · ${displaySymbol(it.id)}` : it.name}</small>
               </span>
               <SourceTag id={it.id} perp={!!it.nick} />
               {canWatch(it.id) && (
@@ -403,7 +403,7 @@ export function SymbolSearch({
                   type="button"
                   className={`source-watch${watching ? ' on' : ''}`}
                   aria-pressed={watching}
-                  aria-label={`${watching ? 'Remove' : 'Add'} ${it.symbol} ${watching ? 'from' : 'to'} watchlist`}
+                  aria-label={`${watching ? 'Remove' : 'Add'} ${displaySymbol(it.id)} ${watching ? 'from' : 'to'} watchlist`}
                   data-testid={`symbol-watch-${it.id}`}
                   onClick={(e) => {
                     e.stopPropagation();

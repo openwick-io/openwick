@@ -54,6 +54,8 @@ export interface FetchJsonOptions {
   /** Retries on HTTP 429 / 5xx / network errors. Default 3. */
   retries?: number;
   fetchImpl?: typeof fetch;
+  /** Sent as JSON with a POST: some exchanges take their questions that way. */
+  body?: unknown;
   /** For one try, answer included. Default 20 s. */
   timeoutMs?: number;
   /** Test hook: replaces real sleeping. */
@@ -61,7 +63,7 @@ export interface FetchJsonOptions {
 }
 
 /**
- * GET JSON with per-host spacing (rate-limit friendliness) and exponential retry on 429/5xx,
+ * JSON (GET, or POST with `body`) with per-host spacing (rate-limit friendliness) and exponential retry on 429/5xx,
  * honouring `Retry-After`. Throws `DataError` with a message that says which exchange failed.
  */
 export async function fetchJson(url: string, o: FetchJsonOptions): Promise<unknown> {
@@ -84,7 +86,17 @@ export async function fetchJson(url: string, o: FetchJsonOptions): Promise<unkno
     let body: { json: unknown } | { bad: unknown } | null = null;
     try {
       res = await withTimeout(o.timeoutMs ?? TIMEOUT_MS, o.signal, async (signal) => {
-        const r = await doFetch(url, { signal });
+        const r = await doFetch(
+          url,
+          o.body === undefined
+            ? { signal }
+            : {
+                signal,
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(o.body),
+              },
+        );
         if (r.ok)
           body = await r.json().then(
             (json: unknown) => ({ json }),

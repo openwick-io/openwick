@@ -62,7 +62,8 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   presets as tools.
 - **Data sources:** every symbol is `source:SYMBOL`, and `.P` at the end is the perpetual future (as on TradingView):
   `bitget:BTCUSDT` and `bitget:BTCUSDT.P` are two charts with two prices. Binance, Bitget, Bybit and Kraken with spot and
-  perpetuals, Coinbase with spot, Bitunix with perpetuals. All public data, no account or API key. REST history and
+  perpetuals, Coinbase with spot, Bitunix and Hyperliquid with perpetuals. Hyperliquid's indexes, stocks, metals and
+  currencies start with `XYZ_` (`hyperliquid:XYZ_SP500USDC.P`). All public data, no account or API key. REST history and
   live updates by WebSocket (Coinbase builds the live bar from its ticker, Bitget bars of 6 h and more from its price
   and a refresh every 10 s). Bar sizes an exchange lacks are greyed out; switching moves to the closest one. A chart
   starts with 1,000 bars and loads older ones before they are needed when it is zoomed out or moved back

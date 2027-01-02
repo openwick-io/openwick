@@ -8,6 +8,7 @@ export const SOURCE_IDS = [
   'bitunix',
   'bybit',
   'coinbase',
+  'hyperliquid',
   'kraken',
   'csv',
 ] as const;
@@ -47,6 +48,9 @@ export const isPerp = (symbol: string): boolean => symbol.toUpperCase().endsWith
 /** The exchange's part of the name, without our mark. */
 export const withoutPerp = (symbol: string): string =>
   isPerp(symbol) ? symbol.slice(0, -PERP.length) : symbol;
+
+/** Starts the names of Hyperliquid's indexes, stocks, metals and currencies (`XYZ_SP500USDC.P`). */
+export const HYPERLIQUID_XYZ = 'XYZ_';
 
 export const SOURCES: Record<SourceId, SourceMeta> = {
   binance: {
@@ -100,6 +104,18 @@ export const SOURCES: Record<SourceId, SourceMeta> = {
     timeframes: tf('1m', '5m', '15m', '1h', '6h', '1d'),
     defaultQuote: 'USD',
     sep: '-',
+    live: true,
+  },
+  hyperliquid: {
+    id: 'hyperliquid',
+    label: 'Hyperliquid',
+    short: 'Hyperliquid',
+    // No 1s or 6h, and its month is 30 days.
+    timeframes: without('1s', '6h', '1M'),
+    perps: without('1s', '6h', '1M'),
+    perpsOnly: true,
+    defaultQuote: 'USDC',
+    sep: '',
     live: true,
   },
   kraken: {
@@ -171,9 +187,12 @@ export function normalizeSymbolId(raw: unknown): string | null {
   return isValidSymbolPart(source, sym) ? makeSymbolId(source, sym) : null;
 }
 
-/** Text shown to people: plain symbol (no prefix) for Binance, `Source:SYMBOL` otherwise is too noisy; the chip shows the source. */
+/** Text shown to people: the symbol without the exchange, which a chip next to it shows. */
 export function displaySymbol(id: string): string {
-  return parseSymbolId(id).symbol;
+  const { source, symbol } = parseSymbolId(id);
+  return source === 'hyperliquid' && symbol.startsWith(HYPERLIQUID_XYZ)
+    ? symbol.slice(HYPERLIQUID_XYZ.length)
+    : symbol;
 }
 
 /** Exchange and kind of market: `Bitget`, `Bitget Perp`. */
@@ -216,6 +235,7 @@ const OLDER: Record<SourceId, number> = {
   bitunix: 1000,
   bybit: 6000,
   coinbase: 1500,
+  hyperliquid: 5000,
   kraken: 2000,
   csv: 50_000,
 };
@@ -280,7 +300,9 @@ const QUOTES = ['USDT', 'USDC', 'FDUSD', 'USD', 'EUR', 'GBP', 'JPY', 'BTC', 'ETH
 /** Split an id into base and quote for compact lists (`BTCUSDT` → `BTC` + `USDT`). */
 export function symbolParts(id: string): { base: string; quote: string; source: SourceId } {
   const { source, symbol: full } = parseSymbolId(id);
-  const symbol = source === 'csv' ? full : withoutPerp(full);
+  let symbol = source === 'csv' ? full : withoutPerp(full);
+  if (source === 'hyperliquid' && symbol.startsWith(HYPERLIQUID_XYZ))
+    symbol = symbol.slice(HYPERLIQUID_XYZ.length);
   if (source === 'csv') return { base: symbol, quote: '', source };
   if (symbol.includes('-')) {
     const [b = symbol, q = ''] = symbol.split('-');

@@ -10,7 +10,9 @@ async function market(page: Page) {
   await page.routeWebSocket(/^wss:\/\//, (ws) => {
     if (ws.url().includes('kline')) m.sockets.push(ws);
   });
-  await page.route(/api\.(bybit|bitget|kraken|exchange\.coinbase)\.com/, (r) => r.abort());
+  await page.route(/api\.(bybit|bitget|kraken|exchange\.coinbase)\.com|hyperliquid\.xyz/, (r) =>
+    r.abort(),
+  );
   await page.route(/f?api\.binance\.com/, async (route) => {
     const u = new URL(route.request().url());
     const headers = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };

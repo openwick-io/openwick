@@ -16,7 +16,9 @@ interface Fake {
 async function fakeBinance(page: Page, bars: number): Promise<Fake> {
   const f: Fake = { older: [], gate: null, fail: false };
   await page.routeWebSocket(/^wss:\/\//, () => {});
-  await page.route(/api\.(bybit|bitget|kraken|exchange\.coinbase)\.com/, (r) => r.abort());
+  await page.route(/api\.(bybit|bitget|kraken|exchange\.coinbase)\.com|hyperliquid\.xyz/, (r) =>
+    r.abort(),
+  );
   await page.route(/f?api\.binance\.com/, async (route) => {
     const u = new URL(route.request().url());
     const json = (body: unknown, status = 200) =>

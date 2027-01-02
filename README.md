@@ -56,8 +56,8 @@ Everything else is in the [guide for AI agents](docs/MCP.md).
 
 - **Own chart engine.** No chart library: smooth pan and zoom, crosshair, panes, several chart types, crisp on HiDPI,
   light and dark themes, plus installable [custom themes](docs/THEMES.md).
-- **Live market data.** Binance, Bitget, Bybit, Coinbase and Kraken, spot and perpetual futures, plus Bitunix in the
-  desktop app. One search over all of them, a watchlist with live prices and PNG snapshots. A labelled demo dataset works offline.
+- **Live market data.** Binance, Bitget, Bybit, Coinbase, Hyperliquid and Kraken, spot and perpetual futures, plus
+  Bitunix in the desktop app. One search over all of them, a watchlist with live prices and PNG snapshots. A labelled demo dataset works offline.
 - **About 85 drawing tools** in 13 groups: lines, channels, pitchforks, the full Fibonacci family, Gann, harmonic and
   chart patterns, Elliott waves, positions, anchored VWAP, volume profile and more. Magnet, lock, hide, undo and redo.
 - **Trading.** Paper trading with spot and futures, all common order types and grid orders, right on the chart. The

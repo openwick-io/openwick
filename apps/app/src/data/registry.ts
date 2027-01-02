@@ -14,6 +14,7 @@ import { CsvProvider, listCsvMeta } from './csv-store';
 import { DemoProvider } from './demo';
 import { DemoStream } from './demo-stream';
 import { sourceSymbol, type SourceSymbol } from './exchange-common';
+import { HyperliquidProvider, HyperliquidStream, fetchHyperliquidSymbols } from './hyperliquid';
 import { KrakenProvider, KrakenStream, fetchKrakenSymbols } from './kraken';
 import {
   PERP,
@@ -64,6 +65,8 @@ function provider(source: SourceId, perp: boolean): DataProvider {
       return new BybitProvider({ perp });
     case 'coinbase':
       return new CoinbaseProvider();
+    case 'hyperliquid':
+      return new HyperliquidProvider();
     case 'kraken':
       return new KrakenProvider({ perp });
     case 'csv':
@@ -106,6 +109,8 @@ function liveStream(source: Exchange, perp: boolean): StreamingProvider {
       return new BybitStream({ perp });
     case 'coinbase':
       return new CoinbaseStream();
+    case 'hyperliquid':
+      return new HyperliquidStream();
     case 'kraken':
       return new KrakenStream({ perp });
   }
@@ -245,6 +250,8 @@ function symbolRequests(source: Exchange, signal?: AbortSignal): Promise<SourceS
       return [fetchBybitSymbols({ signal }), fetchBybitSymbols({ signal, perp: true })];
     case 'coinbase':
       return [fetchCoinbaseSymbols({ signal })];
+    case 'hyperliquid':
+      return [fetchHyperliquidSymbols('', { signal }), fetchHyperliquidSymbols('xyz', { signal })];
     case 'kraken':
       return [
         fetchKrakenSymbols({ signal }),
