@@ -15,7 +15,7 @@ import { HYPERLIQUID_XYZ } from './sources';
 import type { KlineHandlers, StreamStatus, StreamingProvider, Ticker } from './stream';
 import {
   DataError,
-  TIMEFRAME_MS,
+  tfMs,
   type DataProvider,
   type KlinesRequest,
   type KlinesResult,
@@ -189,7 +189,7 @@ export class HyperliquidProvider implements DataProvider {
     if (!INTERVALS.has(timeframe)) throw new DataError(`Hyperliquid has no ${timeframe} bars`);
     const coin = coinOfSymbol(symbol);
     const endTime = before === undefined ? Date.now() : before - 1;
-    const startTime = Math.max(0, endTime - Math.min(limit, KEPT) * TIMEFRAME_MS[timeframe]);
+    const startTime = Math.max(0, endTime - Math.min(limit, KEPT) * tfMs(timeframe));
     // A market that does not exist is answered with an error 500, so it is not asked for again and again.
     const raw = await info(
       { type: 'candleSnapshot', req: { coin, interval: timeframe, startTime, endTime } },
@@ -303,7 +303,7 @@ export class HyperliquidStream implements StreamingProvider {
     const ctrl = new AbortController();
     let off: (() => void) | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const step = TIMEFRAME_MS[tf];
+    const step = tfMs(tf);
     let last: Candle | undefined;
     let broken = false;
     const start = () => {

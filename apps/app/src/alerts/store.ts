@@ -126,7 +126,7 @@ export function sanitizeState(raw: unknown): AlertsState {
       out.history.push({
         id: v.id.slice(0, 64),
         alertId: v.alertId.slice(0, 64),
-        symbol: String(v.symbol ?? '').slice(0, 20),
+        symbol: String(v.symbol ?? '').slice(0, 40),
         time: v.time,
         price: v.price,
         text: String(v.text ?? '').slice(0, 200),

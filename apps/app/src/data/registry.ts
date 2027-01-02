@@ -12,6 +12,7 @@ import { BybitProvider, BybitStream, fetchBybitSymbols } from './bybit';
 import { CoinbaseProvider, CoinbaseStream, fetchCoinbaseSymbols } from './coinbase';
 import { CsvProvider, listCsvMeta } from './csv-store';
 import { DemoProvider } from './demo';
+import { derivedKlines, derivedStream } from './derived';
 import { DemoStream } from './demo-stream';
 import { sourceSymbol, type SourceSymbol } from './exchange-common';
 import { HyperliquidProvider, HyperliquidStream, fetchHyperliquidSymbols } from './hyperliquid';
@@ -20,9 +21,11 @@ import {
   PERP,
   SOURCES,
   SOURCE_IDS,
+  baseTimeframe,
   isPerp,
   isValidSymbolPart,
   makeSymbolId,
+  olderBars,
   parseSymbolId,
   withoutPerp,
   type SourceId,
@@ -44,8 +47,14 @@ type Exchange = Exclude<SourceId, 'csv'>;
 class RoutingProvider implements DataProvider {
   readonly id = 'router';
   readonly label = 'Data sources';
-  constructor(private readonly pick: (source: SourceId, perp: boolean) => DataProvider) {}
+  constructor(
+    private readonly pick: (source: SourceId, perp: boolean) => DataProvider,
+    /** Demo prices exist for every bar size. */
+    private readonly demo = false,
+  ) {}
   getKlines(req: KlinesRequest): Promise<KlinesResult> {
+    const base = this.demo ? null : baseTimeframe(req.symbol, req.timeframe);
+    if (base) return derivedKlines(this, req, base, olderBars(req.symbol));
     const { source, symbol } = parseSymbolId(req.symbol);
     if (source === 'csv') return this.pick(source, false).getKlines({ ...req, symbol });
     const perp = isPerp(symbol);
@@ -89,7 +98,7 @@ export function createPrimaryProvider(): DataProvider {
 export function createFallbackProvider(): DataProvider {
   const demo = new DemoProvider();
   const csv = new CsvProvider();
-  return new RoutingProvider((s) => (s === 'csv' ? csv : demo));
+  return new RoutingProvider((s) => (s === 'csv' ? csv : demo), true);
 }
 
 const noopStream = (h: KlineHandlers) => {
@@ -119,6 +128,7 @@ function liveStream(source: Exchange, perp: boolean): StreamingProvider {
 class RoutingStream implements StreamingProvider {
   readonly id = 'router';
   private readonly cache = new Map<string, StreamingProvider>();
+  private history: DataProvider | null = null;
   constructor(private readonly demo: boolean) {}
 
   private stream(source: Exchange, perp: boolean): StreamingProvider {
@@ -131,6 +141,14 @@ class RoutingStream implements StreamingProvider {
   subscribeKlines(id: string, tf: Timeframe, h: KlineHandlers, seed?: Candle): () => void {
     const { source, symbol } = parseSymbolId(id);
     if (source === 'csv') return noopStream(h);
+    const base = this.demo ? null : baseTimeframe(id, tf);
+    if (base) {
+      this.history ??= createPrimaryProvider();
+      const { history } = this;
+      const load = async (signal: AbortSignal, limit: number) =>
+        (await history.getKlines({ symbol: id, timeframe: base, limit, signal })).candles;
+      return derivedStream(this, load, id, tf, base, h);
+    }
     return this.stream(source, isPerp(symbol)).subscribeKlines(withoutPerp(symbol), tf, h, seed);
   }
 

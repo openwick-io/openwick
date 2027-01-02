@@ -1,5 +1,5 @@
 import type { Candle } from '@openwick/chart';
-import type { DataProvider, StreamingProvider, Timeframe } from '../data';
+import { tfMs, type DataProvider, type StreamingProvider, type Timeframe } from '../data';
 import { evaluate, type EvalCtx } from './evaluate';
 import { isBarAlert, type Alert, type AlertFire } from './types';
 
@@ -54,6 +54,8 @@ export class AlertEngine {
   private readonly source = new Map<string, 'chart' | 'ticker'>();
   private readonly feeds = new Map<string, BarFeed>();
   private chart: { symbol: string; tf: Timeframe } | null = null;
+  /** The newest bar of a feed, and whether the exchange said that it is finished. */
+  private readonly newest = new Map<string, { time: number; closed: boolean }>();
   private tickerKey = '';
   private stopTicker: (() => void) | null = null;
   private destroyed = false;
@@ -69,6 +71,8 @@ export class AlertEngine {
     if (this.destroyed) return;
     if (chart !== undefined) {
       if (chart?.symbol !== this.chart?.symbol) this.resetSymbolMem(this.chart?.symbol);
+      if (this.chart && (chart?.symbol !== this.chart.symbol || chart.tf !== this.chart.tf))
+        this.newest.delete(`${this.chart.symbol}|${this.chart.tf}`);
       this.chart = chart;
     }
     const alerts = this.deps.getAlerts();
@@ -111,6 +115,7 @@ export class AlertEngine {
         f.abort.abort();
         f.stop();
         this.feeds.delete(k);
+        this.newest.delete(k);
       }
     for (const [k, w] of wanted) if (!this.feeds.has(k)) this.openFeed(k, w.symbol, w.tf);
     // % move alerts need a window of history
@@ -140,6 +145,28 @@ export class AlertEngine {
     if (this.destroyed) return;
     if (this.chart && (this.chart.symbol !== symbol || this.chart.tf !== tf)) return;
     this.price('chart', symbol, c.close);
+    this.bar(symbol, tf, c, closed, candles);
+  }
+
+  /**
+   * Some exchanges never say that a bar is finished: it is when the next one begins. After a gap nobody knows how the last
+   * bar ended, so it is left out.
+   */
+  private bar(
+    symbol: string,
+    tf: Timeframe,
+    c: Candle,
+    closed: boolean,
+    candles: readonly Candle[],
+  ): void {
+    const key = `${symbol}|${tf}`;
+    const last = this.newest.get(key);
+    this.newest.set(key, {
+      time: c.time,
+      closed: closed || (last?.time === c.time && last.closed),
+    });
+    if (last && !last.closed && c.time > last.time && c.time - last.time < tfMs(tf) * 1.5)
+      this.closedBar(symbol, tf, candles.slice(0, -1));
     if (closed) this.closedBar(symbol, tf, candles);
   }
 
@@ -310,7 +337,7 @@ export class AlertEngine {
               if (last && c.time === last.time) arr[arr.length - 1] = c;
               else arr.push(c);
               if (arr.length > HISTORY_BARS * 2) arr.splice(0, arr.length - HISTORY_BARS);
-              if (closed) this.closedBar(symbol, tf, arr);
+              this.bar(symbol, tf, c, closed, arr);
             },
           },
           arr(feed.candles),

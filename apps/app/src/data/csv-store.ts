@@ -6,7 +6,7 @@ import {
   type KlinesResult,
   type Timeframe,
 } from './types';
-import { TIMEFRAME_MS, isTimeframe } from './types';
+import { tfMs, isTimeframe } from './types';
 import { readJson, writeJson } from '../lib/storage';
 import { resample } from './csv-parse';
 
@@ -294,7 +294,7 @@ export class CsvProvider implements DataProvider {
       throw new DataError(
         `Imported dataset "${symbol}" is empty or was cleared by the browser. Import the file again.`,
       );
-    const ms = TIMEFRAME_MS[timeframe];
+    const ms = tfMs(timeframe);
     let list = base;
     if (meta.timeframe !== '1M' && ms > meta.intervalMs) list = resample(base, ms);
     if (before !== undefined) list = list.filter((c) => c.time < before);

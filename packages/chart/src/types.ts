@@ -32,15 +32,25 @@ export interface Tick {
   major?: boolean;
 }
 
-export type ChartType = 'candles' | 'hollow' | 'bars' | 'line' | 'area' | 'heikin-ashi';
-export const CHART_TYPES: readonly ChartType[] = [
+export const CHART_TYPES = [
   'candles',
   'hollow',
+  /** Candles as wide as their volume. */
+  'volume-candles',
   'bars',
+  'high-low',
   'line',
+  'step-line',
   'area',
+  /** A line that is green above the middle of the pane and red below. */
+  'baseline',
+  'columns',
   'heikin-ashi',
-];
+] as const;
+export type ChartType = (typeof CHART_TYPES)[number];
+/** Types that show the close only. */
+export const isCloseOnly = (t: ChartType): boolean =>
+  t === 'line' || t === 'step-line' || t === 'area' || t === 'baseline' || t === 'columns';
 
 /** Values formatting for a study: fixed decimals, the symbol's price precision, or compact. */
 export type Precision = number | 'price' | 'volume';

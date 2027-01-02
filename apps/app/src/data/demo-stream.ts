@@ -1,6 +1,6 @@
 import type { Candle } from '@openwick/chart';
 import { mulberry32 } from './demo';
-import { TIMEFRAME_MS, type Timeframe } from './types';
+import { tfMs, type Timeframe } from './types';
 import type { KlineHandlers, StreamStatus, StreamingProvider, Ticker } from './stream';
 
 const TICK_MS = 350;
@@ -22,7 +22,7 @@ export class DemoStream implements StreamingProvider {
   readonly id = 'demo-stream';
 
   subscribeKlines(symbol: string, tf: Timeframe, h: KlineHandlers, seed?: Candle): () => void {
-    const iv = TIMEFRAME_MS[tf];
+    const iv = tfMs(tf);
     const rand = mulberry32(hash(`${symbol}|${tf}|live`));
     const startPrice = seed?.close ?? 100 + (hash(symbol) % 60_000) / 10;
     // Continue the seed bar if given, otherwise start a fresh one.

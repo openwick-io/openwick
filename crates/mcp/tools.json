@@ -62,25 +62,8 @@
         },
         "timeframe": {
           "type": "string",
-          "description": "Bar size. Default: the focused chart's.",
-          "enum": [
-            "1s",
-            "1m",
-            "3m",
-            "5m",
-            "15m",
-            "30m",
-            "1h",
-            "2h",
-            "4h",
-            "6h",
-            "8h",
-            "12h",
-            "1d",
-            "3d",
-            "1w",
-            "1M"
-          ]
+          "description": "Bar size: 1m, 5m, 15m, 1h, 4h, 1d, 1w, 1M (month), or any other of minutes, hours or days such as 45m, 10h or 2d. Default: the focused chart's.",
+          "maxLength": 8
         },
         "limit": {
           "type": "integer",
@@ -133,25 +116,8 @@
         },
         "timeframe": {
           "type": "string",
-          "description": "Bar size. Default: the focused chart's.",
-          "enum": [
-            "1s",
-            "1m",
-            "3m",
-            "5m",
-            "15m",
-            "30m",
-            "1h",
-            "2h",
-            "4h",
-            "6h",
-            "8h",
-            "12h",
-            "1d",
-            "3d",
-            "1w",
-            "1M"
-          ]
+          "description": "Bar size: 1m, 5m, 15m, 1h, 4h, 1d, 1w, 1M (month), or any other of minutes, hours or days such as 45m, 10h or 2d. Default: the focused chart's.",
+          "maxLength": 8
         },
         "limit": {
           "type": "integer",
@@ -193,30 +159,25 @@
         },
         "timeframe": {
           "type": "string",
-          "description": "Bar size. Default: the focused chart's.",
-          "enum": [
-            "1s",
-            "1m",
-            "3m",
-            "5m",
-            "15m",
-            "30m",
-            "1h",
-            "2h",
-            "4h",
-            "6h",
-            "8h",
-            "12h",
-            "1d",
-            "3d",
-            "1w",
-            "1M"
-          ]
+          "description": "Bar size: 1m, 5m, 15m, 1h, 4h, 1d, 1w, 1M (month), or any other of minutes, hours or days such as 45m, 10h or 2d. Default: the focused chart's.",
+          "maxLength": 8
         },
         "chart_type": {
           "type": "string",
           "description": "How prices are drawn",
-          "enum": ["candles", "hollow", "bars", "line", "area", "heikin-ashi"]
+          "enum": [
+            "candles",
+            "hollow",
+            "volume-candles",
+            "bars",
+            "high-low",
+            "line",
+            "step-line",
+            "area",
+            "baseline",
+            "columns",
+            "heikin-ashi"
+          ]
         },
         "scale": {
           "type": "string",
@@ -564,25 +525,8 @@
         },
         "timeframe": {
           "type": "string",
-          "description": "Bar size. Default: the focused chart's.",
-          "enum": [
-            "1s",
-            "1m",
-            "3m",
-            "5m",
-            "15m",
-            "30m",
-            "1h",
-            "2h",
-            "4h",
-            "6h",
-            "8h",
-            "12h",
-            "1d",
-            "3d",
-            "1w",
-            "1M"
-          ]
+          "description": "Bar size: 1m, 5m, 15m, 1h, 4h, 1d, 1w, 1M (month), or any other of minutes, hours or days such as 45m, 10h or 2d. Default: the focused chart's.",
+          "maxLength": 8
         },
         "frequency": {
           "type": "string",
@@ -1014,25 +958,8 @@
         },
         "timeframe": {
           "type": "string",
-          "description": "Bar size. Default: the focused chart's.",
-          "enum": [
-            "1s",
-            "1m",
-            "3m",
-            "5m",
-            "15m",
-            "30m",
-            "1h",
-            "2h",
-            "4h",
-            "6h",
-            "8h",
-            "12h",
-            "1d",
-            "3d",
-            "1w",
-            "1M"
-          ]
+          "description": "Bar size: 1m, 5m, 15m, 1h, 4h, 1d, 1w, 1M (month), or any other of minutes, hours or days such as 45m, 10h or 2d. Default: the focused chart's.",
+          "maxLength": 8
         },
         "bars": {
           "type": "integer",
@@ -1169,25 +1096,8 @@
         },
         "timeframe": {
           "type": "string",
-          "description": "Bar size. Default: the focused chart's.",
-          "enum": [
-            "1s",
-            "1m",
-            "3m",
-            "5m",
-            "15m",
-            "30m",
-            "1h",
-            "2h",
-            "4h",
-            "6h",
-            "8h",
-            "12h",
-            "1d",
-            "3d",
-            "1w",
-            "1M"
-          ]
+          "description": "Bar size: 1m, 5m, 15m, 1h, 4h, 1d, 1w, 1M (month), or any other of minutes, hours or days such as 45m, 10h or 2d. Default: the focused chart's.",
+          "maxLength": 8
         },
         "bars": {
           "type": "integer",
@@ -1345,25 +1255,8 @@
         },
         "timeframe": {
           "type": "string",
-          "description": "Bar size. Default: the focused chart's.",
-          "enum": [
-            "1s",
-            "1m",
-            "3m",
-            "5m",
-            "15m",
-            "30m",
-            "1h",
-            "2h",
-            "4h",
-            "6h",
-            "8h",
-            "12h",
-            "1d",
-            "3d",
-            "1w",
-            "1M"
-          ]
+          "description": "Bar size: 1m, 5m, 15m, 1h, 4h, 1d, 1w, 1M (month), or any other of minutes, hours or days such as 45m, 10h or 2d. Default: the focused chart's.",
+          "maxLength": 8
         },
         "bars": {
           "type": "integer",

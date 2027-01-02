@@ -39,14 +39,13 @@ import { Toasts, useToasts } from './components/Toasts';
 import { TooltipLayer } from './components/Tooltip';
 import { TopBar } from './components/TopBar';
 import {
-  TF_LABEL,
+  tfLabel,
   isTimeframe,
-  TIMEFRAME_MS,
+  tfMs,
   coerceTimeframe,
   createFallbackProvider,
   createPrimaryProvider,
   normalizeSymbolId,
-  timeframesFor,
 } from './data';
 import {
   createAuthSession,
@@ -759,7 +758,7 @@ export function App() {
             candlesRef={data.candlesRef}
             version={data.version}
             cell={ws.focused}
-            interval={TIMEFRAME_MS[ws.timeframe]}
+            interval={tfMs(ws.timeframe)}
             studies={allStudies.filter((s) => s.visible)}
             pricePrec={pricePrec}
             symbol={ws.symbol}
@@ -835,7 +834,7 @@ export function App() {
             <ChartCell
               cell={c}
               symbol={cf.symbol}
-              tfLabel={TF_LABEL[cf.timeframe]}
+              tfLabel={tfLabel(cf.timeframe)}
               showVolume={ws.showVolume}
               focused={isFocus}
               multi={multi}
@@ -868,7 +867,7 @@ export function App() {
   );
 
   const strategyView = (
-    <StrategyPanel entries={strategyEntries} tfLabel={TF_LABEL[ws.timeframe]} symbol={ws.symbol} />
+    <StrategyPanel entries={strategyEntries} tfLabel={tfLabel(ws.timeframe)} symbol={ws.symbol} />
   );
   const editorView = (
     <Suspense fallback={<div className="bp-empty">Loading the editor…</div>}>
@@ -913,7 +912,6 @@ export function App() {
           symbol={ws.symbol}
           timeframe={ws.timeframe}
           favourites={ws.favouriteTimeframes}
-          supportedTimeframes={timeframesFor(ws.symbol)}
           chartType={ws.chartType}
           live={live}
           watchlist={ws.watchlist}
@@ -1006,7 +1004,6 @@ export function App() {
             loginUrl={loginUrl}
             siteUrl={siteUrl}
             live={live}
-            supportedTimeframes={timeframesFor(ws.symbol)}
             watchlist={ws.watchlist}
             onToggleWatch={toggleWatch}
             onExportCsv={exportCsv}

@@ -1,7 +1,7 @@
 import { useCallback, type RefObject } from 'react';
 import { formatValue, type Candle, type Chart } from '@openwick/chart';
 import type { useToasts } from '../components/Toasts';
-import { SOURCES, TF_LABEL, displaySymbol, sourceOf, type Timeframe } from '../data';
+import { SOURCES, tfLabel, displaySymbol, sourceOf, type Timeframe } from '../data';
 import { candlesToCsv, downloadText } from '../data/csv-export';
 
 /** The chart as a picture, and its bars as a table. */
@@ -21,7 +21,7 @@ export function useChartExport(p: {
       ? `O ${formatValue(c.open, prec)}  H ${formatValue(c.high, prec)}  L ${formatValue(c.low, prec)}  C ${formatValue(c.close, prec)}`
       : '';
     const canvas = chart.screenshot(
-      `${displaySymbol(symbol)} · ${SOURCES[sourceOf(symbol)].short} · ${TF_LABEL[timeframe]}`,
+      `${displaySymbol(symbol)} · ${SOURCES[sourceOf(symbol)].short} · ${tfLabel(timeframe)}`,
       sub,
     );
     canvas?.toBlob((blob) => {

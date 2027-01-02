@@ -11,7 +11,7 @@ import { fetchJson } from './http';
 import { marketName } from './market-names';
 import {
   DataError,
-  TIMEFRAME_MS,
+  tfMs,
   type DataProvider,
   type KlinesRequest,
   type KlinesResult,
@@ -132,7 +132,7 @@ export class BinanceRestProvider implements DataProvider {
     signal,
   }: KlinesRequest): Promise<KlinesResult> {
     const candles = await backfill(
-      { limit, before, page: PAGE, step: TIMEFRAME_MS[timeframe], parallel: 6 },
+      { limit, before, page: PAGE, step: tfMs(timeframe), parallel: 6 },
       (n, end) => this.page(symbol, timeframe, n, end, signal),
     );
     return { candles, source: this.label, synthetic: false };

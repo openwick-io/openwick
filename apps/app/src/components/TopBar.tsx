@@ -4,10 +4,13 @@ import { CloudButton, PlanBadge } from './Cloud';
 import { useRef, useState, type ReactNode } from 'react';
 import type { ChartType } from '@openwick/chart';
 import {
-  TF_LABEL,
-  TF_LONG,
+  tfLabel,
+  tfLong,
   TIMEFRAME_GROUPS,
+  isUsual,
+  parseTimeframe,
   sanitizeFavourites,
+  hasTimeframe,
   unsupportedReason,
   type Timeframe,
 } from '../data';
@@ -21,9 +24,14 @@ import { IconButton, useDismiss } from './ui';
 export const CHART_TYPE_META: Record<ChartType, { label: string; icon: IconName }> = {
   candles: { label: 'Candles', icon: 'candles' },
   hollow: { label: 'Hollow candles', icon: 'hollow' },
+  'volume-candles': { label: 'Volume candles', icon: 'volumeCandles' },
   bars: { label: 'Bars (OHLC)', icon: 'bars' },
+  'high-low': { label: 'High-low', icon: 'highLow' },
   line: { label: 'Line', icon: 'line' },
+  'step-line': { label: 'Step line', icon: 'stepLine' },
   area: { label: 'Area', icon: 'area' },
+  baseline: { label: 'Baseline', icon: 'baseline' },
+  columns: { label: 'Columns', icon: 'columns' },
   'heikin-ashi': { label: 'Heikin-Ashi', icon: 'heikin' },
 };
 
@@ -33,18 +41,16 @@ function IntervalPicker({
   onChange,
   onFavourites,
   symbol,
-  supported,
 }: {
   value: Timeframe;
   favourites: Timeframe[];
   onChange: (t: Timeframe) => void;
   onFavourites: (f: Timeframe[]) => void;
-  /** Bar sizes the symbol's data source offers; the others are greyed out. */
-  symbol?: string;
-  supported?: readonly Timeframe[];
+  /** Bar sizes its exchange has no data for are greyed out. */
+  symbol: string;
 }) {
-  const off = (tf: Timeframe) => !!supported && !supported.includes(tf);
-  const why = (tf: Timeframe) => (symbol ? unsupportedReason(symbol, tf) : 'Not available');
+  const off = (tf: Timeframe) => !hasTimeframe(symbol, tf);
+  const why = (tf: Timeframe) => unsupportedReason(symbol, tf);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, () => setOpen(false), open);
@@ -65,10 +71,10 @@ function IntervalPicker({
           aria-pressed={tf === value}
           onClick={() => !off(tf) && onChange(tf)}
           aria-disabled={off(tf) || undefined}
-          data-tip={off(tf) ? `${TF_LONG[tf]}: ${why(tf)}` : TF_LONG[tf]}
+          data-tip={off(tf) ? `${tfLong(tf)}: ${why(tf)}` : tfLong(tf)}
           data-testid={`tf-${tf}`}
         >
-          {TF_LABEL[tf]}
+          {tfLabel(tf)}
         </button>
       ))}
       <div className="popover-anchor" ref={ref}>
@@ -85,7 +91,7 @@ function IntervalPicker({
         </button>
         {open && (
           <div className="popover menu tf-menu" role="menu" aria-label="All intervals">
-            {TIMEFRAME_GROUPS.map((g) => (
+            {[...TIMEFRAME_GROUPS, ...ownGroup(favourites, value)].map((g) => (
               <div key={g.title} role="group" aria-label={g.title}>
                 <div className="menu-title">{g.title}</div>
                 {g.items.map((tf) => {
@@ -102,14 +108,14 @@ function IntervalPicker({
                         title={off(tf) ? why(tf) : undefined}
                         data-testid={`tf-menu-item-${tf}`}
                       >
-                        <span>{TF_LONG[tf]}</span>
+                        <span>{tfLong(tf)}</span>
                         {tf === value && <Icon name="check" size={16} className="menu-check" />}
                       </button>
                       <button
                         type="button"
                         className={`tf-star${starred ? ' on' : ''}`}
                         aria-pressed={starred}
-                        aria-label={`${starred ? 'Remove' : 'Add'} ${TF_LONG[tf]} ${starred ? 'from' : 'to'} favourites`}
+                        aria-label={`${starred ? 'Remove' : 'Add'} ${tfLong(tf)} ${starred ? 'from' : 'to'} favourites`}
                         onClick={() => toggleStar(tf)}
                         data-testid={`tf-star-${tf}`}
                       >
@@ -120,10 +126,72 @@ function IntervalPicker({
                 })}
               </div>
             ))}
+            <OwnInterval
+              symbol={symbol}
+              onAdd={(tf) => {
+                onFavourites(sanitizeFavourites([...favourites, tf]));
+                onChange(tf);
+                setOpen(false);
+              }}
+            />
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+/** The bar sizes the user typed, for the list of all. */
+export function ownGroup(
+  favourites: readonly Timeframe[],
+  value: Timeframe,
+): { title: string; items: readonly Timeframe[] }[] {
+  const items = sanitizeFavourites([...favourites, value]).filter((t) => !isUsual(t));
+  return items.length ? [{ title: 'Custom', items }] : [];
+}
+
+/** Takes any bar size (`45m`, `10h`). A pinned one stays in the toolbar. */
+export function OwnInterval(p: { symbol: string; onAdd(t: Timeframe): void }) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const add = () => {
+    const tf = parseTimeframe(text);
+    if (!tf) return setError('Use minutes, hours or days: 45m, 10h, 2d');
+    if (!hasTimeframe(p.symbol, tf)) return setError(unsupportedReason(p.symbol, tf));
+    p.onAdd(tf);
+  };
+  return (
+    <form
+      className="tf-own"
+      onSubmit={(e) => {
+        e.preventDefault();
+        add();
+      }}
+    >
+      <input
+        type="text"
+        value={text}
+        maxLength={8}
+        placeholder="Custom, e.g. 45m"
+        aria-label="Custom interval"
+        aria-invalid={error !== '' || undefined}
+        autoCapitalize="off"
+        autoComplete="off"
+        onChange={(e) => {
+          setText(e.target.value);
+          setError('');
+        }}
+        data-testid="tf-own"
+      />
+      <button type="submit" className="btn" disabled={!text.trim()} data-testid="tf-own-add">
+        Add
+      </button>
+      {error && (
+        <p className="tf-own-error" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
   );
 }
 
@@ -305,7 +373,6 @@ export interface TopBarProps {
   siteUrl: string;
   live: string;
   /** Bar sizes the current symbol's data source offers (others are greyed out). */
-  supportedTimeframes?: readonly Timeframe[];
   watchlist?: string[];
   onToggleWatch?(id: string): void;
   /** Download the visible bars as CSV. */
@@ -346,7 +413,6 @@ export function TopBar(p: TopBarProps) {
         onChange={p.onTimeframe}
         onFavourites={p.onFavourites}
         symbol={p.symbol}
-        supported={p.supportedTimeframes}
       />
       <span className="sep" />
       <ChartTypeMenu value={p.chartType} onChange={p.onChartType} />

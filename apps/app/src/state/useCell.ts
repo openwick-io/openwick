@@ -10,7 +10,7 @@ import {
   type DrawingTool,
   type Marker,
 } from '@openwick/chart';
-import { TIMEFRAME_MS } from '../data';
+import { tfMs } from '../data';
 import { readJson, writeJson } from '../lib/storage';
 import { ReplayEngine, indexAtTime, type ReplayView } from '../replay/engine';
 import {
@@ -130,7 +130,7 @@ export function useCell(o: UseCellOpts) {
   const barCount = replay ? replay.count : data.barCount;
   const cutoff = replay && engineRef.current ? engineRef.current.cutoffTime() : null;
 
-  const interval = TIMEFRAME_MS[cfg.timeframe];
+  const interval = tfMs(cfg.timeframe);
   const feed = useCallback(
     (prev: number, v: ReplayView) => {
       const e = engineRef.current;

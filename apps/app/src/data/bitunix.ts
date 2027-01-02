@@ -17,7 +17,7 @@ import { ReconnectingSocket } from './socket';
 import type { KlineHandlers, StreamStatus, StreamingProvider, Ticker } from './stream';
 import {
   DataError,
-  TIMEFRAME_MS,
+  tfMs,
   type DataProvider,
   type KlinesRequest,
   type KlinesResult,
@@ -92,8 +92,8 @@ export function barStart(t: number, tf: Timeframe): number {
     const d = new Date(t);
     return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
   }
-  const shift = tf === '1w' ? 4 * TIMEFRAME_MS['1d'] : 0; // 1 January 1970 was a Thursday
-  return Math.floor((t - shift) / TIMEFRAME_MS[tf]) * TIMEFRAME_MS[tf] + shift;
+  const shift = tf === '1w' ? 4 * tfMs('1d') : 0; // 1 January 1970 was a Thursday
+  return Math.floor((t - shift) / tfMs(tf)) * tfMs(tf) + shift;
 }
 
 export class BitunixProvider implements DataProvider {
@@ -105,7 +105,7 @@ export class BitunixProvider implements DataProvider {
     const { symbol, timeframe, limit = 500, before, signal } = req;
     if (!CHANNEL[timeframe]) throw new DataError(`Bitunix has no ${timeframe} bars`);
     const candles = await backfill(
-      { limit, before, page: PAGE, step: TIMEFRAME_MS[timeframe], parallel: 5 },
+      { limit, before, page: PAGE, step: tfMs(timeframe), parallel: 5 },
       async (n, end) =>
         parseBitunixKlines(
           await fetchJson(

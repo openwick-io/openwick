@@ -1,7 +1,7 @@
 import type { Rect } from './renderer';
 import type { PlacedTrade } from './trade-lines';
 import type { AxisTag, MarkerGeom, PaneScene, Renderer, Scene } from './renderer';
-import type { Candle, PlotSpec, StudySpec } from './types';
+import { isCloseOnly, type Candle, type PlotSpec, type StudySpec } from './types';
 import type { DrawingGeom } from './drawings';
 import { formatValue } from './math/format';
 import { clipLine, type Pt } from './math/geometry';
@@ -329,14 +329,27 @@ export class Canvas2DRenderer implements Renderer {
 
   private drawSeries(s: Scene, pane: PaneScene): void {
     const dense = this.bodyWidthDev(s).candleDev < 2;
-    if (dense && s.chartType !== 'line' && s.chartType !== 'area') {
+    if (dense && !isCloseOnly(s.chartType)) {
       this.drawCompressedCandles(s, pane);
       return;
     }
     switch (s.chartType) {
       case 'line':
       case 'area':
-        this.drawLineSeries(s, pane, s.chartType === 'area');
+      case 'step-line':
+        this.drawLineSeries(s, pane, s.chartType);
+        break;
+      case 'baseline':
+        this.drawBaseline(s, pane);
+        break;
+      case 'columns':
+        this.drawColumns(s, pane);
+        break;
+      case 'high-low':
+        this.drawHighLow(s, pane);
+        break;
+      case 'volume-candles':
+        this.drawCandles(s, pane, false, this.volumeWidths(s));
         break;
       case 'bars':
         this.drawBars(s, pane);
@@ -346,19 +359,88 @@ export class Canvas2DRenderer implements Renderer {
     }
   }
 
-  private drawCandles(s: Scene, pane: PaneScene, hollow: boolean): void {
+  /**
+   * Body width of a bar by its volume, in device px. The widest ones fill their place; a few far larger volumes than the
+   * rest are not allowed to make all others thin. Null where the market has no volume.
+   */
+  private volumeWidths(s: Scene): ((c: Candle) => number) | null {
+    const { candles, visible } = s;
+    const all = new Float64Array(visible.end - visible.start);
+    for (let i = visible.start; i < visible.end; i++)
+      all[i - visible.start] = (candles[i] as Candle).volume;
+    all.sort();
+    const full = all[Math.floor((all.length - 1) * 0.95)] || all[all.length - 1];
+    if (!full) return null;
+    const max = Math.max(1, Math.floor(this.bodyWidthDev(s).candleDev * 0.94));
+    // At least wider than the wick where there is room.
+    const least = max >= 5 ? 3 : 1;
+    return (c) => {
+      const w = Math.max(least, Math.round(max * Math.sqrt(Math.min(1, c.volume / full))));
+      // odd, so the wick is in the middle
+      return w % 2 ? w : w - 1;
+    };
+  }
+
+  private drawHighLow(s: Scene, pane: PaneScene): void {
+    const { dpr } = this;
+    const { candles, visible, theme } = s;
+    const y = pane.yScale;
+    const { bodyDev } = this.bodyWidthDev(s);
+    const up: number[] = [];
+    const down: number[] = [];
+    for (let i = visible.start; i < visible.end; i++) {
+      const c = candles[i] as Candle;
+      const top = Math.round(y.toPx(c.high) * dpr);
+      const h = Math.max(1, Math.round(y.toPx(c.low) * dpr) - top);
+      (c.close >= c.open ? up : down).push(this.centerDev(s, c.time) - (bodyDev - 1) / 2, top, h);
+    }
+    this.fillColumns(up, theme.up, bodyDev);
+    this.fillColumns(down, theme.down, bodyDev);
+  }
+
+  /** From the bottom of the pane to the close, coloured by the change from the bar before. */
+  private drawColumns(s: Scene, pane: PaneScene): void {
+    const { dpr } = this;
+    const { candles, visible, theme } = s;
+    const y = pane.yScale;
+    const { bodyDev } = this.bodyWidthDev(s);
+    const bottom = Math.round((pane.rect.y + pane.rect.h) * dpr);
+    const up: number[] = [];
+    const down: number[] = [];
+    let col = NaN;
+    for (let i = visible.end - 1; i >= visible.start; i--) {
+      const c = candles[i] as Candle;
+      const cx = this.centerDev(s, c.time);
+      // Several bars in one pixel: the newest one.
+      if (cx === col) continue;
+      col = cx;
+      const top = Math.round(y.toPx(c.close) * dpr);
+      const before = candles[i - 1]?.close ?? c.open;
+      (c.close >= before ? up : down).push(cx - (bodyDev - 1) / 2, top, Math.max(1, bottom - top));
+    }
+    this.fillColumns(up, theme.up, bodyDev);
+    this.fillColumns(down, theme.down, bodyDev);
+  }
+
+  private drawCandles(
+    s: Scene,
+    pane: PaneScene,
+    hollow: boolean,
+    width: ((c: Candle) => number) | null = null,
+  ): void {
     const { ctx, dpr } = this;
     const { candles, visible, theme } = s;
     const y = pane.yScale;
     if (visible.end <= visible.start) return;
-    const { bodyDev } = this.bodyWidthDev(s);
+    const usual = this.bodyWidthDev(s).bodyDev;
     const up = new Path2D();
     const down = new Path2D();
     const upWick = new Path2D();
     const downWick = new Path2D();
-    const half = (bodyDev - 1) / 2;
     for (let i = visible.start; i < visible.end; i++) {
       const c = candles[i] as Candle;
+      const bodyDev = width ? width(c) : usual;
+      const half = (bodyDev - 1) / 2;
       const isUp = c.close >= c.open;
       const cx = this.centerDev(s, c.time);
       const hi = Math.round(y.toPx(c.high) * dpr);
@@ -521,17 +603,20 @@ export class Canvas2DRenderer implements Renderer {
     ctx.fill(down);
   }
 
-  private drawLineSeries(s: Scene, pane: PaneScene, area: boolean): void {
-    const { ctx } = this;
-    const { candles, visible, theme } = s;
+  /** The line of the closes, and the same closed along `bottom`. Null when there is nothing to show. */
+  private closePath(
+    s: Scene,
+    y: { toPx(v: number): number },
+    bottom: number,
+    step = false,
+  ): { line: Path2D; fill: Path2D; start: number; end: number } | null {
+    const { candles, visible } = s;
     const start = Math.max(0, visible.start - 1);
     const end = Math.min(candles.length, visible.end + 1);
-    if (end - start < 1) return;
-    const y = pane.yScale;
-    const path = new Path2D();
+    if (end - start < 1) return null;
+    const line = new Path2D();
     let firstX = 0;
-    let lastX = 0;
-    let started = false;
+    let last: { x: number; y: number } | null = null;
     this.forEachPoint(
       s,
       start,
@@ -539,34 +624,86 @@ export class Canvas2DRenderer implements Renderer {
       (i) => (candles[i] as Candle).close,
       (x, v) => {
         const yy = y.toPx(v);
-        if (!started) {
-          path.moveTo(x, yy);
+        if (!last) {
+          line.moveTo(x, yy);
           firstX = x;
-          started = true;
-        } else path.lineTo(x, yy);
-        lastX = x;
+        } else {
+          if (step) line.lineTo(x, last.y);
+          line.lineTo(x, yy);
+        }
+        last = { x, y: yy };
       },
     );
-    if (area) {
-      const fill = new Path2D(path);
-      const bottom = pane.rect.y + pane.rect.h;
-      fill.lineTo(lastX, bottom);
-      fill.lineTo(firstX, bottom);
-      fill.closePath();
+    const fill = new Path2D(line);
+    fill.lineTo((last as { x: number } | null)?.x ?? 0, bottom);
+    fill.lineTo(firstX, bottom);
+    fill.closePath();
+    return { line, fill, start, end };
+  }
+
+  private strokeCloses(
+    s: Scene,
+    y: { toPx(v: number): number },
+    p: { line: Path2D; start: number; end: number },
+    color: string,
+  ): void {
+    const { ctx } = this;
+    if (this.dense(s)) {
+      const at = (i: number) => (s.candles[i] as Candle).close;
+      this.drawDenseLine(s, y, p.start, p.end, at, color, 2);
+      return;
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke(p.line);
+  }
+
+  private drawLineSeries(s: Scene, pane: PaneScene, type: 'line' | 'area' | 'step-line'): void {
+    const { ctx } = this;
+    const { theme } = s;
+    const bottom = pane.rect.y + pane.rect.h;
+    const p = this.closePath(s, pane.yScale, bottom, type === 'step-line');
+    if (!p) return;
+    if (type === 'area') {
       const grad = ctx.createLinearGradient(0, pane.rect.y, 0, bottom);
       grad.addColorStop(0, theme.areaTop);
       grad.addColorStop(1, theme.areaBottom);
       ctx.fillStyle = grad;
-      ctx.fill(fill);
+      ctx.fill(p.fill);
     }
-    if (this.dense(s)) {
-      const at = (i: number) => (candles[i] as Candle).close;
-      this.drawDenseLine(s, y, start, end, at, theme.line, 2);
-      return;
+    this.strokeCloses(s, pane.yScale, p, theme.line);
+  }
+
+  private drawBaseline(s: Scene, pane: PaneScene): void {
+    const { ctx } = this;
+    const { x, y, w, h } = pane.rect;
+    const mid = Math.round(y + h / 2);
+    const p = this.closePath(s, pane.yScale, mid);
+    if (!p) return;
+    for (const [top, height, color] of [
+      [y, mid - y, s.theme.up],
+      [mid, y + h - mid, s.theme.down],
+    ] as const) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, top, w, height);
+      ctx.clip();
+      ctx.globalAlpha = 0.14;
+      ctx.fillStyle = color;
+      ctx.fill(p.fill);
+      ctx.globalAlpha = 1;
+      this.strokeCloses(s, pane.yScale, p, color);
+      ctx.restore();
     }
-    ctx.strokeStyle = theme.line;
-    ctx.lineWidth = 2;
-    ctx.stroke(path);
+    ctx.save();
+    ctx.setLineDash([2, 4]);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = s.theme.crosshair;
+    ctx.beginPath();
+    ctx.moveTo(x, mid + 0.5);
+    ctx.lineTo(x + w, mid + 0.5);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /**

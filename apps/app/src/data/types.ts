@@ -19,17 +19,41 @@ export const TIMEFRAMES = [
   '1w',
   '1M',
 ] as const;
-export type Timeframe = (typeof TIMEFRAMES)[number];
+export type UsualTimeframe = (typeof TIMEFRAMES)[number];
+/** A bar size of the user's own, like `45m`, `10h` or `2d`. Made by `parseTimeframe` only. */
+export type CustomTimeframe = string & { readonly custom: true };
+export type Timeframe = UsualTimeframe | CustomTimeframe;
 
-export const isTimeframe = (v: unknown): v is Timeframe =>
+export const isUsual = (v: unknown): v is UsualTimeframe =>
   typeof v === 'string' && (TIMEFRAMES as readonly string[]).includes(v);
+
+const UNIT_MIN: Record<string, number> = { m: 1, h: 60, d: 1440 };
+const MAX_CUSTOM_MIN = 30 * 1440;
+/**
+ * What somebody typed, in one way of writing it: `45` and `45m` are 45 minutes, `60m` is `1h`, `24h` is `1d`. Null when it
+ * is no bar size, or a longer one than 30 days.
+ */
+export function parseTimeframe(text: string): Timeframe | null {
+  const t = text.trim();
+  if (isUsual(t)) return t;
+  const m = /^(\d{1,5})\s*([a-z]*)$/i.exec(t);
+  const unit =
+    m && { '': 'm', min: 'm', m: 'm', h: 'h', d: 'd' }[m[2] === 'M' ? 'x' : m[2]!.toLowerCase()];
+  if (!unit) return null;
+  const min = Number(m[1]) * UNIT_MIN[unit]!;
+  if (min < 1 || min > MAX_CUSTOM_MIN) return null;
+  const tf = min % 1440 === 0 ? `${min / 1440}d` : min % 60 === 0 ? `${min / 60}h` : `${min}m`;
+  return tf === '7d' ? '1w' : (tf as Timeframe);
+}
+export const isTimeframe = (v: unknown): v is Timeframe =>
+  typeof v === 'string' && v.length < 8 && parseTimeframe(v) === v;
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
 /** Bar length in ms. `1M` is calendar based; 30 days is an approximation (candle width only). */
-export const TIMEFRAME_MS: Record<Timeframe, number> = {
+const USUAL_MS: Record<UsualTimeframe, number> = {
   '1s': 1_000,
   '1m': MIN,
   '3m': 3 * MIN,
@@ -48,6 +72,10 @@ export const TIMEFRAME_MS: Record<Timeframe, number> = {
   '1M': 30 * DAY,
 };
 
+/** Bar length in ms. */
+export const tfMs = (t: Timeframe): number =>
+  isUsual(t) ? USUAL_MS[t] : parseInt(t, 10) * UNIT_MIN[t.slice(-1)]! * MIN;
+
 /** Timeframes pinned in the toolbar by default. */
 export const DEFAULT_FAVOURITE_TIMEFRAMES: readonly Timeframe[] = [
   '1m',
@@ -60,7 +88,10 @@ export const DEFAULT_FAVOURITE_TIMEFRAMES: readonly Timeframe[] = [
 
 export type TimeframeGroup = 'Seconds' | 'Minutes' | 'Hours' | 'Days';
 
-export const TIMEFRAME_GROUPS: readonly { title: TimeframeGroup; items: readonly Timeframe[] }[] = [
+export const TIMEFRAME_GROUPS: readonly {
+  title: TimeframeGroup;
+  items: readonly UsualTimeframe[];
+}[] = [
   { title: 'Seconds', items: ['1s'] },
   { title: 'Minutes', items: ['1m', '3m', '5m', '15m', '30m'] },
   { title: 'Hours', items: ['1h', '2h', '4h', '6h', '8h', '12h'] },
@@ -68,7 +99,7 @@ export const TIMEFRAME_GROUPS: readonly { title: TimeframeGroup; items: readonly
 ];
 
 /** Short toolbar label (`1D`, `1W`, `1M` follow TradingView; `1m` minutes vs `1M` month stay distinct). */
-export const TF_LABEL: Record<Timeframe, string> = {
+const LABEL: Record<UsualTimeframe, string> = {
   '1s': '1s',
   '1m': '1m',
   '3m': '3m',
@@ -87,7 +118,7 @@ export const TF_LABEL: Record<Timeframe, string> = {
   '1M': '1M',
 };
 
-export const TF_LONG: Record<Timeframe, string> = {
+const LONG: Record<UsualTimeframe, string> = {
   '1s': '1 second',
   '1m': '1 minute',
   '3m': '3 minutes',
@@ -106,11 +137,21 @@ export const TF_LONG: Record<Timeframe, string> = {
   '1M': '1 month',
 };
 
-/** Validate persisted favourites: known values only, deduped, in canonical order. */
+export const tfLabel = (t: Timeframe): string =>
+  isUsual(t) ? LABEL[t] : t.endsWith('d') ? t.toUpperCase() : t;
+export const tfLong = (t: Timeframe): string =>
+  isUsual(t)
+    ? LONG[t]
+    : `${parseInt(t, 10)} ${{ m: 'minutes', h: 'hours', d: 'days' }[t.slice(-1)] ?? ''}`;
+
+/** More pinned ones than this do not fit anywhere. */
+const MAX_FAVOURITES = 24;
+/** Validate persisted favourites: known values only, deduped, shortest first. */
 export function sanitizeFavourites(raw: unknown): Timeframe[] {
   if (!Array.isArray(raw)) return [...DEFAULT_FAVOURITE_TIMEFRAMES];
-  const set = new Set(raw.filter(isTimeframe));
-  return TIMEFRAMES.filter((t) => set.has(t));
+  return [...new Set(raw.filter(isTimeframe))]
+    .slice(0, MAX_FAVOURITES)
+    .sort((a, b) => tfMs(a) - tfMs(b));
 }
 
 export interface KlinesRequest {

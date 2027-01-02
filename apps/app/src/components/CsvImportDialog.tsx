@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   CSV_MAX_FILE_BYTES,
-  TF_LONG,
+  tfLong,
   checkCsvCaps,
   getCsvMeta,
   makeSymbolId,
   saveCsv,
-  TIMEFRAME_MS,
+  tfMs,
 } from '../data';
 import {
   FIELDS,
@@ -206,7 +206,7 @@ export function CsvImportDialog({
       await saveCsv({
         name: finalName,
         candles: result.candles,
-        intervalMs: TIMEFRAME_MS[detected.timeframe],
+        intervalMs: tfMs(detected.timeframe),
         timeframe: detected.timeframe,
         hasVolume: result.hasVolume,
       });
@@ -449,7 +449,7 @@ export function CsvImportDialog({
                   {detected && (
                     <>
                       {' '}
-                      · timeframe <b data-testid="csv-detected-tf">{TF_LONG[detected.timeframe]}</b>
+                      · timeframe <b data-testid="csv-detected-tf">{tfLong(detected.timeframe)}</b>
                       {!detected.exact && ' (nearest, bars are irregular)'}
                     </>
                   )}

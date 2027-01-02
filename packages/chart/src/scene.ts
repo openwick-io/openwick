@@ -1,14 +1,15 @@
 /** The computing parts of a frame: what belongs where. Nothing here keeps or changes any state of the chart. */
 import type { TradeLine } from './trade-lines';
 import type { AxisTag, MarkerGeom, OverlayLine } from './renderer';
-import type {
-  Candle,
-  ChartType,
-  IndexRange,
-  Marker,
-  PriceRange,
-  StudySpec,
-  TimeRange,
+import {
+  isCloseOnly,
+  type Candle,
+  type ChartType,
+  type IndexRange,
+  type Marker,
+  type PriceRange,
+  type StudySpec,
+  type TimeRange,
 } from './types';
 import type { LinearScale } from './math/scale';
 import { candleExtent, indexAtTime, mergeExtent, seriesExtent } from './math/range';
@@ -42,8 +43,7 @@ export function autoDomain(p: {
   let ext: PriceRange | null = null;
   let pad = 0.1;
   if (main) {
-    const closeOnly = p.chartType === 'line' || p.chartType === 'area';
-    ext = candleExtent(p.candles, visible, closeOnly);
+    ext = candleExtent(p.candles, visible, isCloseOnly(p.chartType));
     for (const s of studies)
       for (const l of s.plots)
         if (l.kind === 'line')

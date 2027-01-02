@@ -19,12 +19,13 @@ import type { Alert, AlertCondition, AlertFrequency } from '../alerts/types';
 import {
   SOURCE_IDS,
   availableSources,
-  TF_LABEL,
+  tfLabel,
   completeSymbolInput,
   createFallbackProvider,
   createPrimaryProvider,
   displaySymbol,
-  isTimeframe,
+  hasTimeframe,
+  parseTimeframe,
   listSourceSymbols,
   parseSymbolId,
   timeframesFor,
@@ -150,10 +151,12 @@ function market(h: AgentHost, a: Args): { symbol: string; timeframe: Timeframe }
   if (parsed.source === 'csv' && !getCsvMeta(parsed.symbol))
     fail(`There is no imported file "${parsed.symbol}".`);
   const tf = str(a, 'timeframe');
-  if (tf !== undefined && !isTimeframe(tf)) fail(`"${tf}" is not a timeframe.`);
-  const timeframe = (tf as Timeframe | undefined) ?? h.ws().timeframe;
+  const timeframe =
+    tf === undefined
+      ? h.ws().timeframe
+      : (parseTimeframe(tf) ?? fail(`"${tf}" is not a timeframe.`));
   const offered = timeframesFor(symbol);
-  if (!offered.includes(timeframe))
+  if (!hasTimeframe(symbol, timeframe))
     fail(`${symbol} has no ${timeframe} bars. Available: ${offered.join(', ')}.`);
   return { symbol, timeframe };
 }
@@ -262,7 +265,7 @@ function screenshot(h: AgentHost) {
   const chart = chartOf(h);
   const ws = h.ws();
   const full =
-    chart.screenshot(`${displaySymbol(ws.symbol)} · ${TF_LABEL[ws.timeframe]}`) ??
+    chart.screenshot(`${displaySymbol(ws.symbol)} · ${tfLabel(ws.timeframe)}`) ??
     fail('The chart has no size right now. Ask the user to open the Openwick window.');
   // A 4K screen would cost the agent a lot and show nothing more.
   const scale = Math.min(1, 1600 / full.width);

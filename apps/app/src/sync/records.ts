@@ -164,11 +164,10 @@ export const packSetup = (s: Setup): object => {
 };
 export function readSetup(raw: unknown): Setup | null {
   const plain = isObj(raw) && raw.v === VERSION ? unpackCharts(raw.setup) : null;
-  const p =
-    isObj(plain) && knownMarkets(plain)
-      ? cleanPreset({ ...plain, id: 'setup', name: 'setup' })
-      : null;
-  return p && okCharts(p) ? { tree: p.tree, cells: p.cells, sync: p.sync } : null;
+  const p = isObj(plain) ? cleanPreset({ ...plain, id: 'setup', name: 'setup' }) : null;
+  const s = p && { tree: p.tree, cells: p.cells, sync: p.sync };
+  // Charts with something this app does not know would look different here.
+  return s && okCharts(s) && same(s, plain) ? s : null;
 }
 
 /** The version that lost when two devices changed the same thing, or all drawings of a market before an older version was restored. */

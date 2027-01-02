@@ -103,6 +103,33 @@ describe('AlertEngine', () => {
     expect(s.alerts[0]?.status).toBe('fired');
   });
 
+  it('takes the next bar as the end of the last one where the exchange does not say it', () => {
+    const s = setup([
+      createAlert({ symbol: 'X', condition: cross(100), frequency: 'bar-close', timeframe: '1m' }),
+    ]);
+    s.engine.sync({ symbol: 'X', tf: '1m' });
+    const m = 60_000;
+    const a = candle(0, 99);
+    s.engine.chartTick('X', '1m', a, false, [a]);
+    const b = candle(m, 101);
+    s.engine.chartTick('X', '1m', b, false, [a, b]);
+    expect(s.fires).toHaveLength(0);
+    const c = candle(2 * m, 50);
+    s.engine.chartTick('X', '1m', c, false, [a, b, c]);
+    expect(s.fires).toHaveLength(1);
+    // After a break nobody knows how the last bar ended: 50 is not taken.
+    const d = candle(9 * m, 150);
+    s.engine.chartTick('X', '1m', d, false, [a, b, c, d]);
+    const e = candle(10 * m, 50);
+    s.engine.chartTick('X', '1m', e, false, [a, b, c, d, e]);
+    expect(s.fires).toHaveLength(1);
+    const f = candle(11 * m, 150);
+    s.engine.chartTick('X', '1m', f, false, [a, b, c, d, e, f]);
+    const g = candle(12 * m, 150);
+    s.engine.chartTick('X', '1m', g, false, [a, b, c, d, e, f, g]);
+    expect(s.fires).toHaveLength(2);
+  });
+
   it('does not subscribe a ticker for the chart symbol and uses the chart feed', () => {
     const s = setup([createAlert({ symbol: 'BTCUSDT', condition: cross(100) })]);
     s.engine.sync({ symbol: 'BTCUSDT', tf: '1m' });

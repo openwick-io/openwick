@@ -17,7 +17,7 @@ import { ReconnectingSocket } from './socket';
 import type { KlineHandlers, StreamStatus, StreamingProvider, Ticker } from './stream';
 import {
   DataError,
-  TIMEFRAME_MS,
+  tfMs,
   type DataProvider,
   type KlinesRequest,
   type KlinesResult,
@@ -30,7 +30,7 @@ const WS = 'wss://ws.bitget.com/v3/ws/public';
 const PAGE = 1000;
 const OLD_PAGE = 100;
 /** No answer covers more than 90 days, whatever the bar size (months excepted). */
-const MAX_SPAN = 90 * TIMEFRAME_MS['1d'];
+const MAX_SPAN = 90 * tfMs('1d');
 
 /** Bar sizes that are streamed. */
 const STREAMED: Partial<Record<Timeframe, string>> = {
@@ -127,7 +127,7 @@ export class BitgetProvider implements DataProvider {
     let all = await page('candles', Math.min(PAGE, limit), before);
     let end = all[0]?.time ?? before;
     // Older bars come in windows, side by side: one after the other a daily chart takes five seconds.
-    const step = TIMEFRAME_MS[timeframe];
+    const step = tfMs(timeframe);
     const bars = timeframe === '1M' ? OLD_PAGE : Math.min(OLD_PAGE, Math.floor(MAX_SPAN / step));
     while (end !== undefined && all.length < limit) {
       const windows = timeframe === '1M' ? 1 : Math.min(10, Math.ceil((limit - all.length) / bars));

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { toolDef, type Drawing } from '@openwick/chart';
-import { TIMEFRAMES, TF_LABEL, normalizeSymbolId, type Timeframe } from '../data';
+import { TIMEFRAMES, tfLabel, normalizeSymbolId, type Timeframe } from '../data';
 import { createAlert } from '../alerts/store';
 import { isAlertableDrawing, isFibDrawing } from '../alerts/evaluate';
 import type { Alert, AlertCondition, AlertFrequency, CrossDir } from '../alerts/types';
@@ -446,9 +446,9 @@ export function AlertDialog(p: AlertDialogProps) {
               value={tf}
               onChange={(e) => setTf(e.target.value as Timeframe)}
             >
-              {TIMEFRAMES.map((t) => (
+              {[...new Set([...TIMEFRAMES, p.timeframe, tf])].map((t) => (
                 <option key={t} value={t}>
-                  {TF_LABEL[t]}
+                  {tfLabel(t)}
                 </option>
               ))}
             </select>

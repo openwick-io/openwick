@@ -156,6 +156,34 @@ const PATHS = {
       <path d="M3 17l5-5 4 3 8-9V20H3z" fill="currentColor" fillOpacity="0.2" stroke="none" />
     </>
   ),
+  volumeCandles: (
+    <>
+      <path d="M6 4v3M6 15v4M15.5 3v3M15.5 17v4" />
+      <rect x="4.5" y="7" width="3" height="8" rx="0.6" />
+      <rect x="11" y="6" width="9" height="11" rx="0.6" fill="currentColor" fillOpacity="0.25" />
+    </>
+  ),
+  highLow: (
+    <>
+      <rect x="4" y="9" width="4" height="10" rx="0.6" fill="currentColor" fillOpacity="0.25" />
+      <rect x="10" y="4" width="4" height="11" rx="0.6" fill="currentColor" fillOpacity="0.25" />
+      <rect x="16" y="7" width="4" height="9" rx="0.6" fill="currentColor" fillOpacity="0.25" />
+    </>
+  ),
+  stepLine: <path d="M3 17h5v-6h5v3h4V6h4" />,
+  baseline: (
+    <>
+      <path d="M3 9c3-6 6-5 9 3s6 8 9 2" />
+      <path d="M3 12h2M8 12h2M14 12h2M19 12h2" />
+    </>
+  ),
+  columns: (
+    <>
+      <rect x="4" y="12" width="4" height="8" rx="0.6" />
+      <rect x="10" y="5" width="4" height="15" rx="0.6" />
+      <rect x="16" y="9" width="4" height="11" rx="0.6" />
+    </>
+  ),
   heikin: (
     <>
       <path d="M7 4v3M7 15v4M12 6v3M12 16v3M17 3v4M17 13v4" />
