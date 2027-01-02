@@ -30,6 +30,7 @@ import { searchOptions, searchSources, useNicknameOf, useSearchPrefs } from '../
 import { createPortal } from 'react-dom';
 import { CsvImportDialog } from './CsvImportDialog';
 import { Icon } from './icons';
+import { SymbolLogo } from './SymbolLogo';
 import { useDismiss } from './ui';
 import './datasource.css';
 
@@ -386,7 +387,12 @@ export function SymbolSearch({
               onMouseEnter={() => setHi(i)}
               onClick={() => choose(it.id)}
             >
-              <span className="coin-badge">{badge(it)}</span>
+              <SymbolLogo
+                id={it.id}
+                size={34}
+                title={it.custom ? undefined : (it.title ?? null)}
+                letters={badge(it)}
+              />
               <span className="symbol-row-main">
                 <b>{it.nick?.ticker ?? it.symbol}</b>
                 <small>{it.nick ? `${it.nick.name} · ${it.symbol}` : it.name}</small>

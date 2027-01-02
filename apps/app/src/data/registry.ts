@@ -294,6 +294,20 @@ export async function listSourceSymbols(
   return list;
 }
 
+/** What the exchange says a market is when it is no coin; null: nothing. undefined: its list is not on this device. */
+export function knownTitle(id: string): string | null | undefined {
+  const { source, symbol } = parseSymbolId(id);
+  if (source === 'csv') return undefined;
+  if (!titles.has(source) || titles.get(source)?.from !== memory.get(source)) {
+    const list = memory.get(source) ?? readCached(source);
+    if (!list) return undefined;
+    memory.set(source, list);
+    titles.set(source, { from: list, by: new Map(list.map((s) => [s.symbol, s.title ?? null])) });
+  }
+  return titles.get(source)?.by.get(symbol);
+}
+const titles = new Map<SourceId, { from: SourceSymbol[]; by: Map<string, string | null> }>();
+
 /** Whether the loaded list settles that a market does not exist. */
 export const listSettles = (id: string): boolean => {
   const { source, symbol } = parseSymbolId(id);

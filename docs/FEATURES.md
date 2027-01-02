@@ -79,7 +79,8 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   or `bitcoin` put one real market on top, with its exchange, and the same on other exchanges below. A nickname only
   picks a market, what is saved is always `exchange:SYMBOL`. If the first exchange has no answer, the next one is used.
   Prices of several exchanges are never mixed. Settings → Search (also the gear in the search)
-  changes names and markets, adds own ones, and sets the exchanges that are searched (`state/nicknames.ts`, on this device). Not done: OKX.
+  changes names and markets, adds own ones, and sets the exchanges that are searched (`state/nicknames.ts`, on this device). Logos of coins, metals and currencies come with the app
+  (`public/logos`, `data/logos.ts`, about 0.2 MB); a coin whose logo is not certain, and stocks, show letters. Not done: OKX.
 - **Imported data (CSV / JSON):** file picker or drag and drop into the symbol search under "Imported". Auto-detects
   delimiter, header, decimal mark (comma or dot), epoch seconds / ms / us / ns, ISO and dd.mm.yyyy dates, with
   a time-zone choice for dates that carry none; maps Time/Open/High/Low/Close/Volume columns (volume optional);

@@ -21,6 +21,7 @@ import {
 } from '../state/nicknames';
 import { SourceTag } from './DataSourceSearch';
 import { Icon } from './icons';
+import { SymbolLogo } from './SymbolLogo';
 import { Switch } from './ui';
 import './datasource.css';
 
@@ -131,6 +132,7 @@ export function SearchSettings() {
                   aria-label={`Edit ${n.ticker}`}
                   onClick={() => setEditing(key)}
                 >
+                  <SymbolLogo id={id} size={22} />
                   <b>{n.ticker}</b>
                   <small>{n.off ? 'Off' : n.name}</small>
                   <span className="nick-market">{parseSymbolId(id).symbol}</span>
@@ -294,10 +296,10 @@ function MarketPicker(p: {
         searchOptions(p.prefs),
       )
         .slice(0, MAX_HITS)
-        .map((m) => ({ id: m.id, name: m.title ?? m.name }))
+        .map((m) => ({ id: m.id, name: m.title ?? m.name, title: m.title ?? null }))
     : p.ids
         .filter((id) => sources.includes(parseSymbolId(id).source))
-        .map((id) => ({ id, name: '' }));
+        .map((id) => ({ id, name: '', title: undefined }));
   const pick = (id: string) => {
     p.onPick(id);
     setText('');
@@ -337,6 +339,7 @@ function MarketPicker(p: {
           data-testid={`nick-hit-${m.id}`}
           onClick={() => pick(m.id)}
         >
+          <SymbolLogo id={m.id} size={22} title={m.title} />
           <b>{parseSymbolId(m.id).symbol}</b>
           <small>{m.name}</small>
           <SourceTag id={m.id} />

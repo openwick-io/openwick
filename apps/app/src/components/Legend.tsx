@@ -11,6 +11,7 @@ import type { ComputedStudy } from '../studies/build';
 import { displaySymbol, sourceOf, SOURCES } from '../data';
 import { useNicknameOf } from '../state/nicknames';
 import { Icon } from './icons';
+import { SymbolLogo } from './SymbolLogo';
 
 export function fmt(v: number | undefined, precision: Precision, pricePrec: number): string {
   if (v === undefined || !Number.isFinite(v)) return '—';
@@ -114,6 +115,7 @@ export function Legend(p: {
       {main && (
         <div className="legend" style={{ top: main.top + 6, maxWidth: p.layout.plotWidth - 16 }}>
           <div className="legend-row head">
+            <SymbolLogo id={p.symbol} size={18} />
             {nick && <span className="legend-symbol-name">{nick.name || nick.ticker}</span>}
             <span className="legend-symbol">{displaySymbol(p.symbol)}</span>
             <span className="source-tag">{SOURCES[sourceOf(p.symbol)].short}</span>

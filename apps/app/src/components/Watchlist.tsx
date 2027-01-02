@@ -26,6 +26,7 @@ import {
 } from '../state/watchFolders';
 import { useNicknameOf } from '../state/nicknames';
 import { SymbolSearch } from './DataSourceSearch';
+import { SymbolLogo } from './SymbolLogo';
 import { Icon, type IconName } from './icons';
 import { Row, Sheet } from './phone/Sheet';
 import { Panel } from './Sidebar';
@@ -169,7 +170,7 @@ export function Watchlist(p: {
         {...gestures({ kind: 'symbol', id: s })}
       >
         <td>
-          <span className="coin-dot" style={{ background: `hsl(${hue(s)} 65% 55%)` }} />
+          <SymbolLogo id={s} size={22} />
           {base}
           {quote && <small>/{quote}</small>}
           <span className="wl-ex" data-testid="source-tag">
@@ -646,10 +647,4 @@ function RowMenu(p: {
     </div>,
     document.body,
   );
-}
-
-function hue(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
-  return h;
 }
