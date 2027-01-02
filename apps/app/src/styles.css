@@ -890,7 +890,9 @@ button.link {
   line-height: 16px;
 }
 .sidebar {
-  width: 300px;
+  position: relative;
+  width: var(--size, 300px);
+  max-width: calc(100vw - 430px);
   flex: none;
   min-height: 0;
   background: var(--surface);
@@ -1610,6 +1612,56 @@ table {
   color: var(--muted);
 }
 
+/* The edge of a panel towards the chart. */
+.panel-resizer {
+  position: absolute;
+  z-index: 9;
+  touch-action: none;
+  outline: none;
+}
+.panel-resizer.col {
+  inset: 0 auto 0 0;
+  width: 7px;
+  cursor: col-resize;
+}
+.panel-resizer.row {
+  inset: -5px 0 auto;
+  height: 9px;
+  cursor: row-resize;
+}
+.panel-resizer::after {
+  content: '';
+  position: absolute;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.panel-resizer.col::after {
+  inset: 0 auto 0 0;
+  width: 2px;
+}
+.panel-resizer.row::after {
+  inset: 4px 0 auto;
+  height: 2px;
+}
+.panel-resizer:hover::after,
+.panel-resizer:active::after,
+.panel-resizer:focus-visible::after {
+  opacity: 1;
+}
+@media (hover: none) {
+  .panel-resizer.col {
+    width: 14px;
+  }
+  .panel-resizer.row {
+    inset: -10px 0 auto;
+    height: 16px;
+  }
+  .panel-resizer.row::after {
+    inset: 9px 0 auto;
+  }
+}
+
 /* ---------------------------------------------------------------- bottom panel */
 .bottom {
   flex: none;
@@ -1621,7 +1673,9 @@ table {
   border-radius: 8px 8px 0 0;
 }
 .bottom.open {
-  height: 210px;
+  position: relative;
+  height: var(--size, 210px);
+  max-height: max(110px, calc(100% - 160px));
 }
 .bp-bar {
   display: flex;
@@ -2541,7 +2595,7 @@ code {
     display: none; /* it is in the settings */
   }
   .sidebar {
-    width: 260px;
+    width: var(--size, 260px);
   }
 }
 @media (max-width: 820px) {
@@ -2551,6 +2605,7 @@ code {
     top: 50px;
     bottom: 0;
     z-index: 40;
+    max-width: calc(100vw - 60px);
     box-shadow: var(--shadow-2);
   }
   .tf-btn:not(.active) {
@@ -2584,6 +2639,9 @@ code {
   .sidebar {
     left: 8px;
     width: auto;
+  }
+  .panel-resizer.col {
+    display: none;
   }
 }
 
@@ -3048,7 +3106,7 @@ kbd {
 
 /* ---------------------------------------------------------------- editor + strategy tab */
 .bottom.open.tall {
-  height: 340px;
+  height: var(--size, 340px);
 }
 .editor {
   height: 100%;
