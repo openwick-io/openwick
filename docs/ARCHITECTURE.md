@@ -220,6 +220,12 @@ The server says which kinds the plan contains. For scripts and projects that is 
 The stores (`src/scripts/store.ts`, `src/studio/store.ts`) note edits for sync and read what is stored before they write, because
 another window or sync may have changed it. Without room, or while the user types, only that kind waits.
 
+## The theme in account sync
+
+The record `theme/main` holds the id of the theme and, unless it is built in, its file, because another device may not have
+it. The theme that was chosen last counts (`mergeTheme` in `src/sync/engine.ts`). A device that joins takes over the one of the
+account. A server that does not list the kind `theme` does not get it.
+
 ## Paper trading on several devices
 
 Two paper accounts cannot be added up, so with account sync one device runs it and fills its orders, and the others show it.

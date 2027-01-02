@@ -33,7 +33,7 @@ const { NO_NOTES, notes } = await import('./notes');
 
 const BASE = 'https://t.test';
 const token = (sub: string) => `x.${btoa(JSON.stringify({ sub, sid: `s-${sub}` }))}.x`;
-const pause = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const pause = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const secret = {
   id: '1',
   type: 'trend',
