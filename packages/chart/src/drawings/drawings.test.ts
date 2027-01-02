@@ -204,7 +204,7 @@ describe('label placement', () => {
 
 describe('tool icons', () => {
   it('every tool has a distinct, non-empty icon', async () => {
-    const { toolIconSvg } = await import('./icon');
+    const { toolIconSvg } = await import('./toolIcons');
     const seen = new Map<string, string>();
     for (const t of DRAWING_TYPES) {
       const svg = toolIconSvg(t);

@@ -47,7 +47,8 @@ export {
   STICKERS,
 } from './drawings';
 export type { ToolDef, ToolGroup } from './drawings';
-export { toolIconSvg, toolFillable, toolHasLabels } from './drawings/icon';
+export { toolFillable, toolHasLabels } from './drawings/icon';
+export { toolIconSvg } from './drawings/toolIcons';
 export { LinearScale, zoomRange, panRange, clampRange } from './math/scale';
 export { PriceScale, priceScaleTicks, formatPercent } from './math/price-scale';
 export type { ScaleMode, YScale } from './math/price-scale';
