@@ -49,6 +49,28 @@ describe('normalizeSiteUrl', () => {
 });
 
 describe('HttpMarketplaceClient', () => {
+  it('the profile picture: with the sign-in, only real picture types, else null', async () => {
+    let type = 'image/webp';
+    let status = 200;
+    const { f, calls } = fakeFetch(
+      () =>
+        new Response(new Uint8Array([1, 2, 255]), { status, headers: { 'content-type': type } }),
+    );
+    const c = new HttpMarketplaceClient({
+      siteUrl: 'https://openwick.io',
+      token: 'owk_x',
+      fetchImpl: f,
+    });
+    expect(await c.picture()).toBe('data:image/webp;base64,AQL/');
+    expect(calls[0]!.url).toBe('https://openwick.io/api/v1/me/avatar');
+    expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe('Bearer owk_x');
+    type = 'image/svg+xml';
+    expect(await c.picture()).toBeNull();
+    type = 'image/webp';
+    status = 404;
+    expect(await c.picture()).toBeNull();
+  });
+
   it('cookie mode: same origin, credentials include, no auth header', async () => {
     const { f, calls } = fakeFetch(() => json({ items: [] }));
     const c = new HttpMarketplaceClient({ siteUrl: '', fetchImpl: f });

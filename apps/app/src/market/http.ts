@@ -150,6 +150,17 @@ export class HttpMarketplaceClient implements MarketplaceClient {
     return `${this.siteUrl}/creator/listings/${encodeURIComponent(r.id)}`;
   }
 
+  async picture(signal?: AbortSignal): Promise<string | null> {
+    const res = await this.fetchAuthed('/me/avatar', 'image/*', signal);
+    const type = res.headers.get('content-type') ?? '';
+    if (!res.ok || !/^image\/(webp|jpeg|png)$/.test(type)) return null;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (!bytes.length || bytes.length > 256 * 1024) return null;
+    let text = '';
+    for (const b of bytes) text += String.fromCharCode(b);
+    return `data:${type};base64,${btoa(text)}`;
+  }
+
   async feed(signal?: AbortSignal): Promise<FeedItem[]> {
     const r = await this.request<{ items?: FeedItem[] }>('/subscriptions/feed', signal);
     return Array.isArray(r.items) ? r.items : [];
