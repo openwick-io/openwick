@@ -217,6 +217,7 @@ export function AppDialogs({
           account={
             <AccountSettings
               user={authState.status === 'signed-in' ? authState.user : null}
+              picture={market.state.status === 'ready' ? market.state.picture : undefined}
               status={syncState}
               offline={authState.offline}
               sync={sync}

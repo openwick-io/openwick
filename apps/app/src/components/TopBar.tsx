@@ -13,6 +13,7 @@ import {
 } from '../data';
 import { SymbolSearch } from './DataSourceSearch';
 import type { MarketState } from '../state/useMarketplace';
+import { Avatar } from './Avatar';
 import { Icon, type IconName } from './icons';
 import { Logo } from './Logo';
 import { IconButton, useDismiss } from './ui';
@@ -194,17 +195,6 @@ function ChartTypeMenu({
   );
 }
 
-export function initials(name: string): string {
-  return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase())
-      .join('') || '?'
-  );
-}
-
 export function Account({
   market,
   mode,
@@ -233,7 +223,7 @@ export function Account({
           onClick={() => setOpen((o) => !o)}
           data-testid="auth-user-menu"
         >
-          <span className="avatar">{initials(u.display_name)}</span>
+          <Avatar name={u.display_name} picture={market.picture} />
           <span className="account-name">{u.display_name}</span>
           <PlanBadge plan={plan} />
           <Icon name="chevronDown" size={14} />

@@ -9,7 +9,7 @@ import type { Kept } from '../sync/records';
 import type { CloudStatus } from '../cloud/status';
 import { Icon } from './icons';
 import { CloudCard, CloudIcon, PlanCard, SetText } from './Cloud';
-import { initials } from './TopBar';
+import { Avatar } from './Avatar';
 
 const when = (ms: number) =>
   new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -18,6 +18,7 @@ const text = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Tha
 /** Settings → Account: who is signed in, how sync is doing, the devices, and what can be brought back or deleted. */
 export function AccountSettings({
   user,
+  picture,
   status,
   offline,
   sync,
@@ -29,6 +30,7 @@ export function AccountSettings({
   onDone,
 }: {
   user: User | null;
+  picture?: string;
   status: CloudStatus | null;
   /** Openwick could not be reached at the start. It is tried again by itself. */
   offline: boolean;
@@ -75,7 +77,7 @@ export function AccountSettings({
     <>
       <div className="set-card">
         <div className="set-row">
-          <span className="avatar">{initials(user.display_name)}</span>
+          <Avatar name={user.display_name} picture={picture} />
           <span className="set-text">
             <b>{user.display_name}</b>
             <small>{user.email}</small>

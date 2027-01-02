@@ -6,6 +6,11 @@ import { expect, test, type Page } from '@playwright/test';
  * The desktop loopback flow is covered by unit tests with a mocked `invoke`.
  */
 const PLATFORM = 'http://localhost:4390';
+const CORS = { 'access-control-allow-origin': '*' };
+const PICTURE = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABTklEQVR4nO2YsRHCMBAEDUNGBbQCFVACKQVQEhlDCe6AVqiAnMAJM5KF9HfyS/6/0Jb/b3WWRvbmdHsMPWurbQCVA2jLAbTlANpyAG05gLZ2leqO13148Xz/0BvxAaLWf29xMZgACevhMBYGbQ1kuhePnxMHQOaGwkAAQHzgDN1voygAPoVgBdsJsHYSpI7tBFqQA2jLAbQFAbBOlEgd2wkMjBDACuYTGLApxAPkJCDzQdkDaK9QqRvWDsb8qJ88/T1atvtXYlICo4//QpNqeI3Kt1FtVXmF3q/n3K3D8cLtxQRI+A7HsEg4ADnWo4/gGCiAwHr4OIIBLWLQPaWOHIDlHqwmBOC6R2pKAGq4F1cuBqjnXla/DKC2e0GXAoBl3Jf26v4slAuw5PQXdbSRwPLTn9/XQAJa05/Z3UACjWvtALoLIMfD2hNoX90DfAF0TnzywKzINwAAAABJRU5ErkJggg==',
+  'base64',
+);
 
 // One mock platform with shared state: run this file's tests one after another in one worker.
 test.describe.configure({ mode: 'default' });
@@ -46,6 +51,38 @@ test('sign in with Google, see the marketplace user, sign out', async ({ page, r
   await expect
     .poll(async () => (await (await request.get(`${PLATFORM}/__test/state`)).json()).activeFamilies)
     .toBe(0);
+});
+
+test('the profile picture: in the account button and the settings; initials without one', async ({
+  page,
+}) => {
+  let picture = true;
+  await page.route(`${PLATFORM}/api/v1/auth/me`, async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({
+      response: res,
+      json: { ...(await res.json()), avatar_url: 'https://lh3.googleusercontent.com/a' },
+    });
+  });
+  await page.route(`${PLATFORM}/api/v1/me/avatar`, (route) =>
+    picture
+      ? route.fulfill({ contentType: 'image/png', body: PICTURE, headers: CORS })
+      : route.fulfill({ status: 404, json: {}, headers: CORS }),
+  );
+  const outside: string[] = [];
+  page.on('request', (r) => r.url().includes('googleusercontent') && outside.push(r.url()));
+  await openApp(page);
+  await signInWithGoogle(page, { remember: true });
+  const shown = page.getByTestId('auth-user-menu').locator('img.avatar');
+  await expect(shown).toHaveAttribute('src', /^data:image\/png;base64,/);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByText('Account').click();
+  await expect(page.getByRole('dialog').locator('img.avatar')).toBeVisible();
+  picture = false;
+  await page.reload();
+  await expect(page.getByTestId('auth-user-menu').locator('span.avatar')).toHaveText('TU');
+  await expect(shown).toHaveCount(0);
+  expect(outside).toEqual([]);
 });
 
 test('sign in with GitHub works too and a reload signs out unless "keep me signed in"', async ({

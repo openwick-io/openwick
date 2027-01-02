@@ -20,6 +20,8 @@ export interface MarketplaceClient {
   readonly siteUrl: string;
   /** Current user, or null when signed out (401). */
   me(signal?: AbortSignal): Promise<User | null>;
+  /** The profile picture as a `data:` address, or null without one. */
+  picture(signal?: AbortSignal): Promise<string | null>;
   feed(signal?: AbortSignal): Promise<FeedItem[]>;
   signals(q: SignalQuery, signal?: AbortSignal): Promise<SignalEvent[]>;
   listingSignals(
