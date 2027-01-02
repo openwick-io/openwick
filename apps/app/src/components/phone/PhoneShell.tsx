@@ -60,6 +60,8 @@ export interface PhoneShellProps {
   onChartType(t: ChartType): void;
   /** Opens the Marketplace (indicators, strategies, listings). */
   onIndicators(): void;
+  /** How many indicators and scripts the chart has. */
+  onChart: number;
   onAlert(): void;
   canUndo: boolean;
   canRedo: boolean;
@@ -137,7 +139,19 @@ export function PhoneShell(p: PhoneShellProps) {
     setPage(null);
   }, [p.symbol]);
 
+  // What is added in the Marketplace is on the chart, so that is what closing it shows then.
+  const fromMarket = useRef(false);
+  const count = useRef(p.onChart);
+  useEffect(() => {
+    const more = p.onChart > count.current;
+    count.current = p.onChart;
+    if (!more || !fromMarket.current) return;
+    setTab('chart');
+    setPage(null);
+  }, [p.onChart]);
+
   const go = (t: PhoneTab) => {
+    fromMarket.current = false;
     setPage(null);
     setTab(t);
     if (t === 'alerts') p.onSeen('alerts');
@@ -278,7 +292,8 @@ export function PhoneShell(p: PhoneShellProps) {
           type="button"
           className="ph-tab"
           onClick={() => {
-            go('chart');
+            // It covers the page that is open: going to the chart first would let it flash up.
+            fromMarket.current = true;
             p.onIndicators();
           }}
           data-testid="ph-tab-market"
@@ -294,14 +309,7 @@ export function PhoneShell(p: PhoneShellProps) {
           onTab={go}
           badge={p.alertBadge}
         />
-        <TabButton
-          id="menu"
-          icon="settings"
-          label="Menu"
-          tab={tab}
-          onTab={go}
-          badge={p.signalBadge}
-        />
+        <TabButton id="menu" icon="menu" label="Menu" tab={tab} onTab={go} badge={p.signalBadge} />
       </nav>
 
       {sheet === 'timeframe' && (

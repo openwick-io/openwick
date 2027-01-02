@@ -190,8 +190,8 @@
   z-index: 30;
   display: flex;
   flex-direction: column;
+  /* No fading in: the chart behind it would flash up when one page replaces another. */
   background: var(--bg);
-  animation: ph-fade 0.14s var(--ease, ease-out);
 }
 .ph-page-head {
   flex: none;
@@ -603,6 +603,7 @@
   padding-top: env(safe-area-inset-top);
   border-radius: 0;
   border: 0;
+  animation: none; /* a tab like the others */
 }
 [data-form='phone'] .modal:has(.lib-layout) .modal-body {
   flex: 1;

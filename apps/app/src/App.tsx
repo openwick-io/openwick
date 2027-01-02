@@ -921,6 +921,7 @@ export function App() {
           onFavourites={(favouriteTimeframes) => update({ favouriteTimeframes })}
           onChartType={(chartType) => update({ chartType })}
           onIndicators={() => setDialog({ kind: 'indicators' })}
+          onChart={ws.studies.length + ws.scripts.length}
           onAlert={() => setDialog({ kind: 'alert' })}
           canUndo={history.current.canUndo}
           canRedo={history.current.canRedo}
