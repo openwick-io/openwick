@@ -519,6 +519,12 @@
           "description": "What to watch, one of:\n{\"kind\":\"cross\",\"level\":70000,\"dir\":\"up\"} price crosses a level (dir: up, down, either)\n{\"kind\":\"range\",\"low\":60000,\"high\":65000,\"mode\":\"enter\"} price enters or exits a range\n{\"kind\":\"pctmove\",\"pct\":3,\"minutes\":60,\"dir\":\"either\"} price moves by percent within minutes\n{\"kind\":\"drawing\",\"drawing_id\":\"<id>\",\"dir\":\"either\"} price crosses a line you or the user drew on the focused chart\n{\"kind\":\"indicator\",\"indicator\":\"rsi\",\"params\":{\"length\":14},\"output\":\"rsi\",\"op\":\"below\",\"level\":30} an indicator value on a closed bar (output keys: list_indicators)\n{\"kind\":\"ma-cross\",\"ma\":\"ema\",\"fast\":9,\"slow\":21,\"dir\":\"up\"} two moving averages cross",
           "required": ["kind"]
         },
+        "more_conditions": {
+          "type": "array",
+          "description": "Further conditions, written like condition. The alert then fires when all of them become true together: cross and drawing mean that the price is above (up) or below (down), ma-cross that the fast average is above or below the slow one, and dir must not be either. On update_alert an empty list removes them.",
+          "maxItems": 4,
+          "items": { "type": "object" }
+        },
         "symbol": {
           "type": "string",
           "description": "Market, for example BTCUSDT, bitget:BTCUSDT.P, bybit:ETHUSDT, coinbase:BTC-USD, hyperliquid:XYZ_SP500USDC.P, kraken:XBTUSD or csv:<name> for an imported file. .P at the end is the perpetual future, its price differs from spot. A plain symbol means Binance spot. Default: the market of the focused chart."
@@ -584,6 +590,12 @@
           "type": "object",
           "description": "What to watch, one of:\n{\"kind\":\"cross\",\"level\":70000,\"dir\":\"up\"} price crosses a level (dir: up, down, either)\n{\"kind\":\"range\",\"low\":60000,\"high\":65000,\"mode\":\"enter\"} price enters or exits a range\n{\"kind\":\"pctmove\",\"pct\":3,\"minutes\":60,\"dir\":\"either\"} price moves by percent within minutes\n{\"kind\":\"drawing\",\"drawing_id\":\"<id>\",\"dir\":\"either\"} price crosses a line you or the user drew on the focused chart\n{\"kind\":\"indicator\",\"indicator\":\"rsi\",\"params\":{\"length\":14},\"output\":\"rsi\",\"op\":\"below\",\"level\":30} an indicator value on a closed bar (output keys: list_indicators)\n{\"kind\":\"ma-cross\",\"ma\":\"ema\",\"fast\":9,\"slow\":21,\"dir\":\"up\"} two moving averages cross",
           "required": ["kind"]
+        },
+        "more_conditions": {
+          "type": "array",
+          "description": "Further conditions, written like condition. The alert then fires when all of them become true together: cross and drawing mean that the price is above (up) or below (down), ma-cross that the fast average is above or below the slow one, and dir must not be either. On update_alert an empty list removes them.",
+          "maxItems": 4,
+          "items": { "type": "object" }
         }
       },
       "additionalProperties": false,

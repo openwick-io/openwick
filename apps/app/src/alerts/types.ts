@@ -49,6 +49,8 @@ export interface Alert {
   /** Bar timeframe for indicator alerts and `bar-close` frequency. */
   timeframe: Timeframe;
   condition: AlertCondition;
+  /** Further conditions. The alert fires when all of them become true together. */
+  more?: AlertCondition[];
   frequency: AlertFrequency;
   /** Unix ms, null = never. */
   expiresAt: number | null;
@@ -75,6 +77,14 @@ export interface AlertFire {
 export const isBarCondition = (c: AlertCondition): boolean =>
   c.kind === 'indicator' || c.kind === 'ma-cross';
 
+export const MAX_CONDITIONS = 5;
+type Watched = Pick<Alert, 'condition' | 'more'>;
+export const conditionsOf = (a: Watched): AlertCondition[] => [a.condition, ...(a.more ?? [])];
+
+/** "Crosses either way" is a moment, so it cannot be true together with something else. */
+export const fitsWithOthers = (c: AlertCondition): boolean =>
+  !('dir' in c) || c.kind === 'pctmove' || c.dir !== 'either';
+
 /** Whether the alert is evaluated on closed bars only. */
-export const isBarAlert = (a: Pick<Alert, 'condition' | 'frequency'>): boolean =>
-  isBarCondition(a.condition) || a.frequency === 'bar-close';
+export const isBarAlert = (a: Watched & Pick<Alert, 'frequency'>): boolean =>
+  conditionsOf(a).some(isBarCondition) || a.frequency === 'bar-close';

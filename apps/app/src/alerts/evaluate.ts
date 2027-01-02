@@ -1,6 +1,12 @@
 import { ema, getIndicator, sma } from '@openwick/indicators';
 import type { Anchor } from '@openwick/chart';
-import type { Alert, AlertCondition, CrossDir } from './types';
+import {
+  conditionsOf,
+  isBarCondition,
+  type Alert,
+  type AlertCondition,
+  type CrossDir,
+} from './types';
 
 /** Types of drawing a price alert can follow, mapped to how their line is built. */
 const LINE_TYPES = ['trend', 'ray', 'info-line', 'extended', 'trend-angle'];
@@ -84,11 +90,73 @@ export { fmtN as formatLevel };
 
 const DIR_WORD: Record<CrossDir, string> = { up: 'up', down: 'down', either: '' };
 
+const isOn = (v: number, op: 'above' | 'below', level: number) =>
+  op === 'above' ? v > level : v < level;
+type Series = ArrayLike<number>;
+function maSeries(
+  c: Extract<AlertCondition, { kind: 'ma-cross' }>,
+  bars: readonly { close: number }[],
+): [fast: Series, slow: Series] {
+  const closes = bars.map((b) => b.close);
+  const ma = c.ma === 'ema' ? ema : sma;
+  return [ma(closes, c.fast), ma(closes, c.slow)];
+}
+
+/** Is the condition true now? Null when nobody knows yet. */
+export function holds(c: AlertCondition, ctx: EvalCtx): boolean | null {
+  const p = ctx.price;
+  const beyond = (level: number, dir: CrossDir) =>
+    dir === 'either' ? null : dir === 'up' ? p > level : p < level;
+  switch (c.kind) {
+    case 'cross':
+      return beyond(c.level, c.dir);
+    case 'range':
+      return (p >= c.low && p <= c.high) === (c.mode === 'enter');
+    case 'pctmove': {
+      const ref = ctx.priceAgo?.(c.minutes);
+      if (ref === null || ref === undefined || ref <= 0) return null;
+      const chg = ((p - ref) / ref) * 100;
+      return (c.dir === 'up' ? chg : c.dir === 'down' ? -chg : Math.abs(chg)) >= c.pct;
+    }
+    case 'drawing': {
+      const lvl = drawingPriceAt(c, ctx.time);
+      return lvl === null ? null : beyond(lvl, c.dir);
+    }
+    case 'indicator': {
+      const bars = ctx.candles;
+      const v = bars?.length
+        ? getIndicator(c.indicator)?.compute(bars, c.params)[c.output]?.[bars.length - 1]
+        : undefined;
+      return v === undefined || !Number.isFinite(v) ? null : isOn(v, c.op, c.level);
+    }
+    case 'ma-cross': {
+      const bars = ctx.candles;
+      if (!bars?.length || c.dir === 'either') return null;
+      const [f, s] = maSeries(c, bars).map((x) => x[bars.length - 1]) as [number, number];
+      if (!Number.isFinite(f) || !Number.isFinite(s)) return null;
+      return c.dir === 'up' ? f > s : f < s;
+    }
+  }
+}
+
+/** Fires when the last of several conditions becomes true while the others are. */
+function evaluateAll(alert: Alert, ctx: EvalCtx, mem: number | null): EvalResult {
+  let known = true;
+  for (const c of conditionsOf(alert)) {
+    const on = holds(c, ctx);
+    if (on === false) return { mem: 0, fire: null };
+    known &&= on !== null;
+  }
+  if (!known) return { mem, fire: null };
+  return { mem: 1, fire: mem === 0 ? describeCondition(alert) : null };
+}
+
 /** Edge-triggered evaluation: fires when the condition becomes true, never while it stays true. */
 export function evaluate(alert: Alert, ctx: EvalCtx, mem: number | null): EvalResult {
   const c = alert.condition;
   const p = ctx.price;
   if (!Number.isFinite(p)) return { mem, fire: null };
+  if (alert.more?.length) return evaluateAll(alert, ctx, mem);
   switch (c.kind) {
     case 'cross':
       return crossResult(
@@ -143,7 +211,7 @@ export function evaluate(alert: Alert, ctx: EvalCtx, mem: number | null): EvalRe
       const cur = series[bars.length - 1] as number;
       const prev = series[bars.length - 2] as number;
       if (!Number.isFinite(cur) || !Number.isFinite(prev)) return { mem, fire: null };
-      const on = (v: number) => (c.op === 'above' ? v > c.level : v < c.level);
+      const on = (v: number) => isOn(v, c.op, c.level);
       return {
         mem: on(cur) ? 1 : 0,
         fire:
@@ -155,9 +223,7 @@ export function evaluate(alert: Alert, ctx: EvalCtx, mem: number | null): EvalRe
     case 'ma-cross': {
       const bars = ctx.candles;
       if (!bars || bars.length < 2) return { mem, fire: null };
-      const closes = bars.map((b) => b.close);
-      const f = (c.ma === 'ema' ? ema : sma)(closes, c.fast);
-      const s = (c.ma === 'ema' ? ema : sma)(closes, c.slow);
+      const [f, s] = maSeries(c, bars);
       const sideAt = (i: number): number => {
         const a = f[i] as number;
         const b = s[i] as number;
@@ -182,16 +248,39 @@ export function evaluate(alert: Alert, ctx: EvalCtx, mem: number | null): EvalRe
 }
 
 /** Levels worth drawing on the chart for an alert (price lines with a bell tag). */
-export function overlayLevels(a: Alert): number[] {
-  const c = a.condition;
-  if (c.kind === 'cross') return [c.level];
-  if (c.kind === 'range') return [c.low, c.high];
-  return [];
-}
+export const overlayLevels = (a: Alert): number[] =>
+  conditionsOf(a).flatMap((c) =>
+    c.kind === 'cross' ? [c.level] : c.kind === 'range' ? [c.low, c.high] : [],
+  );
 
 /** Short human description of the condition, for lists. */
 export function describeCondition(a: Alert): string {
-  const c = a.condition;
+  if (!a.more?.length) return describeOne(a.condition, a.timeframe);
+  const all = conditionsOf(a);
+  const tf = all.some(isBarCondition) ? ` · ${a.timeframe}` : '';
+  return all.map(describeState).join(' and ') + tf;
+}
+
+/** One of several conditions: what has to be true. */
+function describeState(c: AlertCondition): string {
+  const way = 'dir' in c && c.dir === 'down' ? 'below' : 'above';
+  switch (c.kind) {
+    case 'cross':
+      return `Price ${way} ${fmtN(c.level)}`;
+    case 'range':
+      return `Price ${c.mode === 'enter' ? 'inside' : 'outside'} ${fmtN(c.low)} – ${fmtN(c.high)}`;
+    case 'pctmove':
+      return describeOne(c, '');
+    case 'drawing':
+      return `Price ${way} ${c.drawingType}${c.level === null ? '' : ' ' + c.level}`;
+    case 'indicator':
+      return `${c.indicator.toUpperCase()} ${c.op} ${fmtN(c.level)}`;
+    case 'ma-cross':
+      return `${c.ma.toUpperCase()} ${c.fast} ${way} ${c.slow}`;
+  }
+}
+
+function describeOne(c: AlertCondition, timeframe: string): string {
   switch (c.kind) {
     case 'cross':
       return `Crosses ${c.dir === 'either' ? '' : c.dir + ' '}${fmtN(c.level)}`;
@@ -202,8 +291,8 @@ export function describeCondition(a: Alert): string {
     case 'drawing':
       return `Crosses ${c.dir === 'either' ? '' : c.dir + ' '}${c.drawingType}${c.level === null ? '' : ' ' + c.level}`;
     case 'indicator':
-      return `${c.indicator.toUpperCase()} ${c.op} ${fmtN(c.level)} · ${a.timeframe}`;
+      return `${c.indicator.toUpperCase()} ${c.op} ${fmtN(c.level)} · ${timeframe}`;
     case 'ma-cross':
-      return `${c.ma.toUpperCase()} ${c.fast}/${c.slow} cross ${c.dir === 'either' ? '' : c.dir} · ${a.timeframe}`;
+      return `${c.ma.toUpperCase()} ${c.fast}/${c.slow} cross ${c.dir === 'either' ? '' : c.dir} · ${timeframe}`;
   }
 }

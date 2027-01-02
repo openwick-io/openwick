@@ -15,7 +15,13 @@ import { INDICATORS, getIndicator, sanitizeParams, type IndicatorDef } from '@op
 import { backgroundStore } from '../alerts/background';
 import { describeCondition, isAlertableDrawing, isFibDrawing } from '../alerts/evaluate';
 import { MAX_ALERTS, alertStore, createAlert, sanitizeCondition } from '../alerts/store';
-import type { Alert, AlertCondition, AlertFrequency } from '../alerts/types';
+import {
+  MAX_CONDITIONS,
+  fitsWithOthers,
+  type Alert,
+  type AlertCondition,
+  type AlertFrequency,
+} from '../alerts/types';
 import {
   SOURCE_IDS,
   availableSources,
@@ -743,12 +749,27 @@ function condition(h: AgentHost, raw: unknown, symbol: string): AlertCondition {
   );
 }
 
+function moreConditions(h: AgentHost, a: Args, first: AlertCondition, symbol: string) {
+  const raw = a.more_conditions;
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length >= MAX_CONDITIONS)
+    return fail(`more_conditions must be a list of at most ${MAX_CONDITIONS - 1} conditions.`);
+  const more = raw.map((x) => condition(h, x, symbol));
+  checkTogether(first, more);
+  return more;
+}
+function checkTogether(first: AlertCondition, more: AlertCondition[]) {
+  if (more.length && ![first, ...more].every(fitsWithOthers))
+    fail('With several conditions dir must be up (above) or down (below).');
+}
+
 const alertOut = (a: Alert) => ({
   id: a.id,
   symbol: a.symbol,
   timeframe: a.timeframe,
   watches: describeCondition(a),
   condition: a.condition,
+  more_conditions: a.more,
   frequency: a.frequency,
   status: a.status,
   message: a.message,
@@ -772,9 +793,12 @@ function newAlert(h: AgentHost, a: Args) {
   const m = market(h, a);
   const expiresAt = time(num(a, 'expires_at'), 'expires_at') ?? null;
   if (expiresAt !== null && expiresAt <= Date.now()) fail('expires_at is in the past.');
+  const first = condition(h, a.condition, m.symbol);
+  const more = moreConditions(h, a, first, m.symbol);
   const alert = createAlert({
     ...m,
-    condition: condition(h, a.condition, m.symbol),
+    condition: first,
+    ...(more?.length && { more }),
     frequency: oneOf(a, 'frequency', FREQUENCIES) ?? 'once',
     message: (str(a, 'message') ?? '').slice(0, 200),
     expiresAt,
@@ -803,7 +827,12 @@ function updateAlert(h: AgentHost, a: Args) {
   if (frequency) patch.frequency = frequency;
   const message = str(a, 'message');
   if (message !== undefined) patch.message = message.slice(0, 200);
-  if (a.condition !== undefined) patch.condition = condition(h, a.condition, alert.symbol);
+  const first =
+    a.condition === undefined ? alert.condition : condition(h, a.condition, alert.symbol);
+  const more = moreConditions(h, a, first, alert.symbol);
+  checkTogether(first, more ?? alert.more ?? []);
+  patch.condition = first;
+  if (more) patch.more = more.length ? more : undefined;
   alertStore.update(alert.id, patch);
   return alertOut(findAlert(a));
 }

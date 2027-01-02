@@ -126,3 +126,27 @@ test('the Alerts tab points to background and hosted alerts', async ({ page }) =
     'https://openwick.io/alerts',
   );
 });
+
+test('an alert can have several conditions, which are kept and can be removed', async ({
+  page,
+}) => {
+  await openApp(page, { tf: '1h' });
+  await page.getByTestId('alert-bell').click();
+  await page.getByTestId('alert-price').fill('100');
+  await page.getByTestId('alert-add-condition').click();
+  await expect(page.getByTestId('alert-dir')).toHaveValue('up');
+  await page.getByTestId('alert-rsi-op-2').selectOption('below');
+  await page.getByTestId('alert-rsi-level-2').fill('30');
+  await page.getByTestId('alert-submit').click();
+  const row = page.locator('[data-testid^="alert-row-"]');
+  await expect(row).toContainText('Price above 100 and RSI below 30 · 1h');
+  await page.reload();
+  await expect(row).toContainText('Price above 100 and RSI below 30 · 1h');
+  await row.getByRole('button', { name: /edit/i }).click();
+  await expect(page.getByTestId('alert-rsi-level-2')).toHaveValue('30');
+  await page.getByTestId('alert-remove-1').click();
+  await expect(page.getByTestId('alert-type')).toHaveValue('rsi');
+  await page.getByTestId('alert-submit').click();
+  await expect(row).toContainText('RSI below 30 · 1h');
+  await expect(row).not.toContainText('and');
+});

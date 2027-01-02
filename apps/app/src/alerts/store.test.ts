@@ -25,6 +25,17 @@ describe('alert store', () => {
     expect(again.get().alerts).toHaveLength(0);
   });
 
+  it('keeps several conditions, and drops the alert when one of them is not valid', () => {
+    const cross = (dir: string) => ({ kind: 'cross', level: 5, dir });
+    const load = (condition: unknown, more: unknown) =>
+      sanitizeState({ alerts: [{ id: 'a', symbol: 'binance:X', condition, more }] }).alerts;
+    expect(load(cross('up'), [cross('down')])[0]?.more).toEqual([cross('down')]);
+    expect(load(cross('either'), undefined)[0]).not.toHaveProperty('more');
+    expect(load(cross('up'), [{ kind: 'new' }])).toEqual([]);
+    expect(load(cross('up'), 'x')).toEqual([]);
+    expect(load(cross('either'), [cross('up')])).toEqual([]);
+    expect(load(cross('up'), Array(5).fill(cross('up')))).toEqual([]);
+  });
   it('drops junk and fixes bad fields', () => {
     const st = sanitizeState({
       alerts: [

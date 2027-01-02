@@ -1,7 +1,7 @@
 import type { Candle } from '@openwick/chart';
 import { tfMs, type DataProvider, type StreamingProvider, type Timeframe } from '../data';
 import { evaluate, type EvalCtx } from './evaluate';
-import { isBarAlert, type Alert, type AlertFire } from './types';
+import { conditionsOf, isBarAlert, type Alert, type AlertFire } from './types';
 
 export interface EngineDeps {
   /** Live data for symbols other than the one on the chart. */
@@ -30,6 +30,8 @@ interface BarFeed {
   stop: () => void;
   abort: AbortController;
 }
+
+const moves = (a: Alert) => conditionsOf(a).flatMap((c) => (c.kind === 'pctmove' ? [c] : []));
 
 /** Minimum gap between two fires of one `every` alert, so a price jittering on the level cannot spam. */
 export const EVERY_COOLDOWN_MS = 5_000;
@@ -79,7 +81,7 @@ export class AlertEngine {
     const live = new Set<string>();
     const now = this.now();
     for (const a of alerts) {
-      const sig = JSON.stringify([a.symbol, a.timeframe, a.condition, a.frequency, a.status]);
+      const sig = JSON.stringify([a.symbol, a.timeframe, conditionsOf(a), a.frequency, a.status]);
       if (this.sigs.get(a.id) !== sig) {
         this.sigs.set(a.id, sig);
         this.mem.delete(a.id);
@@ -100,9 +102,9 @@ export class AlertEngine {
       }
 
     const active = alerts.filter((a) => live.has(a.id));
-    // ticker socket: symbols with tick alerts that are not on the chart
+    // ticker socket: symbols with tick alerts that are not on the chart. A % move needs the price at every moment, too.
     const tickSymbols = [
-      ...new Set(active.filter((a) => !isBarAlert(a)).map((a) => a.symbol)),
+      ...new Set(active.filter((a) => !isBarAlert(a) || moves(a).length > 0).map((a) => a.symbol)),
     ].filter((s) => s !== this.chart?.symbol);
     this.setTicker(tickSymbols.sort());
     // kline sockets: bar alerts not covered by the chart's own stream
@@ -119,8 +121,7 @@ export class AlertEngine {
       }
     for (const [k, w] of wanted) if (!this.feeds.has(k)) this.openFeed(k, w.symbol, w.tf);
     // % move alerts need a window of history
-    for (const a of active)
-      if (a.condition.kind === 'pctmove') void this.seedWindow(a.symbol, a.condition.minutes);
+    for (const a of active) for (const c of moves(a)) void this.seedWindow(a.symbol, c.minutes);
   }
 
   destroy(): void {
@@ -232,7 +233,10 @@ export class AlertEngine {
         };
       };
       if (!this.mem.has(a.id) && candles.length >= 2)
-        this.mem.set(a.id, evaluate(a, ctx(candles.slice(0, -1)), null).mem);
+        this.mem.set(
+          a.id,
+          evaluate(a, { ...ctx(candles.slice(0, -1)), priceAgo: undefined }, null).mem,
+        );
       this.run(a, ctx(candles), now, bar.close);
     }
   }

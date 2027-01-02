@@ -156,3 +156,36 @@ describe('helpers', () => {
     expect(describeCondition(mk({ kind: 'cross', level: 5, dir: 'up' }))).toBe('Crosses up 5');
   });
 });
+
+describe('several conditions', () => {
+  const both = (...more: AlertCondition[]) =>
+    mk({ kind: 'cross', level: 100, dir: 'up' }, { more, timeframe: '1h' });
+  it('fires when the last one becomes true, once, and again after one was false', () => {
+    const a = both({ kind: 'range', low: 105, high: 200, mode: 'enter' });
+    expect(run(a, [99, 101, 104, 106, 107, 101, 106, 90, 300, 150])).toEqual([3, 6, 9]);
+    expect(run(a, [106, 107])).toEqual([]);
+    expect(describeCondition(a)).toBe('Price above 100 and Price inside 105 – 200');
+    expect(overlayLevels(a)).toEqual([100, 105, 200]);
+  });
+  it('says nothing while one of them is unknown', () => {
+    const a = both({ kind: 'pctmove', pct: 2, minutes: 5, dir: 'up' });
+    const ago = (i: number) => ({ priceAgo: () => (i < 2 ? null : 100) });
+    expect(run(a, [99, 110, 110, 99, 110], ago)).toEqual([2, 4]);
+    expect(run(a, [110, 110, 110], ago)).toEqual([]);
+  });
+  it('reads indicators and averages as states', () => {
+    const bars = (closes: number[]) =>
+      closes.map((c, i) => ({ time: i, open: c, high: c, low: c, close: c, volume: 1 }));
+    const a = both({ kind: 'ma-cross', ma: 'sma', fast: 1, slow: 3, dir: 'up' });
+    const all = bars([90, 90, 90, 101, 110, 105, 90, 120]);
+    const at = (i: number) => ({ candles: all.slice(0, i + 1) });
+    expect(
+      run(
+        a,
+        all.map((c) => c.close),
+        at,
+      ),
+    ).toEqual([3, 7]);
+    expect(describeCondition(a)).toBe('Price above 100 and SMA 1 above 3 · 1h');
+  });
+});
