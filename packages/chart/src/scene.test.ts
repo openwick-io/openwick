@@ -241,3 +241,26 @@ it('the crosshair is added to the scene that is there already', () => {
   pointer('pointermove', 300, 400);
   expect(next().scene.panes.map((p) => p.crosshairTag)).toMatchSnapshot('study pane');
 });
+
+it('another market is in view after its scale was set by hand', () => {
+  const { chart, next } = setup();
+  const far = candles.map((c) => ({
+    ...c,
+    open: c.open / 500,
+    high: c.high / 500,
+    low: c.low / 500,
+    close: c.close / 500,
+  }));
+  chart.setData(candles, MIN);
+  chart.setStudies(studies);
+  next();
+  chart.setAutoScale(false);
+  chart.setAutoScale(false, 'osc');
+  chart.resetScales();
+  chart.setData(far, MIN);
+  const shown = seen(next());
+  const fresh = setup();
+  fresh.chart.setData(far, MIN);
+  fresh.chart.setStudies(studies);
+  expect(shown).toEqual(seen(fresh.next()));
+});
