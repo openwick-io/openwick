@@ -17,6 +17,7 @@ import { useAlerts } from './alerts/useAlerts';
 import { useAgentHost } from './agent/useAgentHost';
 import { BottomPanel, SignalsLog } from './components/BottomPanel';
 import { useSearchSettings } from './components/DataSourceSearch';
+import { PanelResizer } from './components/PanelResizer';
 import { PhoneShell } from './components/phone/PhoneShell';
 import { PhoneDrawingBar } from './components/phone/PhoneDrawingBar';
 import { useFormFactor } from './lib/formFactor';
@@ -1072,7 +1073,12 @@ export function App() {
                 onSymbol={setSymbol}
               />
             </div>
-            {sidebar && <aside className="sidebar">{sidebar}</aside>}
+            {sidebar && (
+              <aside className="sidebar">
+                <PanelResizer name="side" />
+                {sidebar}
+              </aside>
+            )}
             <SidebarTabs
               tab={ws.sidebarTab}
               signalBadge={unseen}

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import type { SignalEvent } from '../market';
 import type { BottomTab } from '../state/workspace';
 import { Icon } from './icons';
+import { PanelResizer } from './PanelResizer';
 import { sideClass } from './Sidebar';
 
 function UtcClock() {
@@ -73,6 +74,7 @@ export function BottomPanel(p: {
   );
   return (
     <section className={`bottom${p.open ? ' open' : ''}${p.tab === 'editor' ? ' tall' : ''}`}>
+      {p.open && <PanelResizer name={p.tab === 'editor' ? 'editor' : 'bottom'} />}
       <div className="bp-bar">
         {tabBtn('trade', 'Trade')}
         {tabBtn('signals', 'Signals log')}
