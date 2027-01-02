@@ -15,7 +15,9 @@ const market = (baseAsset: string, contractType?: string) => ({
 /** Binance with BTC and SOL on spot, and BTC and QQQ as futures; every other exchange is down. */
 async function fakeBinance(page: Page, o: { lists?: 'down'; wait?: Promise<void> } = {}) {
   await page.routeWebSocket(/^wss:\/\//, () => {});
-  await page.route(/api\.(bybit|bitget|kraken|exchange\.coinbase)\.com/, (r) => r.abort());
+  await page.route(/api\.(bybit|bitget|kraken|exchange\.coinbase)\.com|hyperliquid\.xyz/, (r) =>
+    r.abort(),
+  );
   await page.route(/f?api\.binance\.com/, async (route) => {
     const u = new URL(route.request().url());
     const json = (body: unknown, status = 200) =>

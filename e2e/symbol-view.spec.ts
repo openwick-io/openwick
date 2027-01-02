@@ -9,7 +9,9 @@ test('another symbol is in view, also after the price scale was moved by hand', 
   page,
 }) => {
   await page.routeWebSocket(/^wss:\/\//, () => {});
-  await page.route(/api\.(bybit|bitget|kraken|exchange\.coinbase)\.com/, (r) => r.abort());
+  await page.route(/api\.(bybit|bitget|kraken|exchange\.coinbase)\.com|hyperliquid\.xyz/, (r) =>
+    r.abort(),
+  );
   await page.route(/f?api\.binance\.com/, async (route) => {
     const u = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ headers: CORS, body: JSON.stringify(body) });

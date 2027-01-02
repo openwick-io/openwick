@@ -57,8 +57,9 @@ async function importCsv(page: Page, name: string, content: string) {
 test.describe('CSV import', () => {
   test.beforeEach(async ({ page }) => {
     // Any request to an exchange during these tests is a bug: CSV data never leaves the browser.
-    await page.route(/api\.(binance|bybit|kraken)\.com|api\.exchange\.coinbase\.com/, (r) =>
-      r.abort(),
+    await page.route(
+      /api\.(binance|bybit|kraken)\.com|api\.exchange\.coinbase\.com|hyperliquid\.xyz/,
+      (r) => r.abort(),
     );
     await page.goto('/?demo=1&symbol=BTCUSDT&tf=1h');
     await expect(page.getByTestId('drawbar')).toBeVisible();
@@ -213,6 +214,27 @@ test.describe('exchanges (faked)', () => {
       ]);
       return route.fulfill({ headers: CORS, body: JSON.stringify(rows) });
     });
+    await page.route(/api\.hyperliquid\.xyz/, (route) => {
+      const q = route.request().postDataJSON() as {
+        type: string;
+        dex?: string;
+        req?: { coin: string; endTime: number };
+      };
+      seen.push(`${q.type} ${q.dex ?? q.req?.coin}`);
+      const body = q.req
+        ? Array.from({ length: 300 }, (_, i) => {
+            const t = Math.floor(q.req!.endTime / HOUR) * HOUR - i * HOUR;
+            return { t, o: '7000', h: '7010', l: '6990', c: '7005', v: '3' };
+          })
+        : [
+            { universe: [{ name: q.dex ? 'xyz:SP500' : 'BTC', szDecimals: 3 }] },
+            [{ markPx: '7184.3' }],
+          ];
+      return route.fulfill({
+        headers: { ...CORS, 'access-control-allow-headers': '*' },
+        body: JSON.stringify(body),
+      });
+    });
     const wsUrls: string[] = [];
     const subs: unknown[] = [];
     await page.routeWebSocket(/^wss:\/\//, (ws) => {
@@ -256,7 +278,7 @@ test.describe('exchanges (faked)', () => {
     await expect(page.getByTestId('drawbar')).toBeVisible();
 
     await openSearch(page);
-    for (const id of ['all', 'binance', 'bybit', 'coinbase', 'kraken', 'csv'])
+    for (const id of ['all', 'binance', 'bybit', 'coinbase', 'hyperliquid', 'kraken', 'csv'])
       await expect(page.getByTestId(`source-chip-${id}`)).toBeVisible();
     await page.getByTestId('source-chip-bybit').click();
     await expect(page.getByTestId('symbol-row-bybit:ETHUSDT')).toBeVisible();
@@ -326,6 +348,23 @@ test.describe('exchanges (faked)', () => {
     const klines = fake.seen.filter((s) => s.includes('/v5/market/kline'));
     expect(klines[0]).toContain('category=spot&symbol=ETHUSDT&');
     expect(klines.at(-1)).toContain('category=linear&symbol=ETHUSDT&');
+  });
+
+  test('s&p 500 opens the index at Hyperliquid, live', async ({ page }) => {
+    const fake = await fakeExchanges(page);
+    await page.goto('/?symbol=bybit:ETHUSDT&tf=1h');
+    await openSearch(page);
+    await page.getByLabel('Search symbol').fill('s&p 500');
+    await page.getByTestId('symbol-row-hyperliquid:XYZ_SP500USDC.P').click();
+    await expect(page.locator('.symbol-btn')).toContainText('SPX500');
+    await expect(page.locator('.legend-symbol')).toHaveText('SP500USDC.P');
+    await expect(page.locator('.legend .source-tag')).toHaveText('Hyperliquid');
+    await expect(page.locator('.live-pill')).toContainText('Live');
+    expect(fake.seen).toContain('candleSnapshot xyz:SP500');
+    expect(fake.subs).toContainEqual({
+      method: 'subscribe',
+      subscription: { type: 'candle', coin: 'xyz:SP500', interval: '1h' },
+    });
   });
 
   test('the + of the watchlist opens the search, adds several and leaves the chart alone', async ({

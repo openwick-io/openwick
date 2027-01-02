@@ -1,5 +1,5 @@
 import { marketName } from './market-names';
-import { isPerp, parseSymbolId, symbolParts } from './sources';
+import { HYPERLIQUID_XYZ, isPerp, parseSymbolId, symbolParts } from './sources';
 
 /**
  * Logos come with the app (public/logos): nobody else learns what is looked at, and they work offline. Only coins whose
@@ -75,6 +75,17 @@ const flag = (c: string) => FLAGS[c] && `flag-${FLAGS[c]}.svg`;
 
 /** Gold that is a coin: it has a name like a stock, and a logo. */
 const GOLD_COINS = new Set(['PAXG', 'XAUT']);
+/** What Hyperliquid's `xyz` markets are called elsewhere. */
+const XYZ: Record<string, string> = {
+  GOLD: 'XAU',
+  SILVER: 'XAG',
+  PLATINUM: 'XPT',
+  PALLADIUM: 'XPD',
+  XYZ100: 'NDX100',
+  EUR: 'EURUSD',
+  GBP: 'GBPUSD',
+  JPY: 'USDJPY',
+};
 const SAME: Record<string, string> = { XBT: 'BTC', XDG: 'DOGE' };
 
 /** `1000PEPE` and `SHIB1000` are the coin in packs. */
@@ -91,12 +102,16 @@ export function logoOf(id: string, title?: string | null): Logo | null {
   const { source, symbol } = parseSymbolId(id);
   if (source === 'csv') return null;
   const parts = symbolParts(id);
-  const base = parts.base.toUpperCase();
+  const xyz = source === 'hyperliquid' && symbol.toUpperCase().startsWith(HYPERLIQUID_XYZ);
+  const ticker = parts.base.toUpperCase();
+  const base = (xyz && XYZ[ticker]) || ticker;
   const perp = isPerp(symbol);
   if (perp && MARKETS[base]) return MARKETS[base];
   const pair = /^([A-Z]{3})(USD|JPY)$/.exec(base);
   const [a, b] = perp && pair ? [flag(pair[1]!), flag(pair[2]!)] : [flag(base), flag(parts.quote)];
   if (a) return { files: b ? [a, b] : [a] };
+  // `STX` there is Seagate, and none of them is a coin.
+  if (xyz) return null;
   const coin = coinOf(base);
   const file = COIN_LOGOS.get(coin);
   if (!file) return null;

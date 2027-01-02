@@ -76,6 +76,7 @@ in. Data access goes through the `DataProvider` interface (`getKlines`):
 | `BitunixProvider`     | `bitunix:` symbols   | through Rust (`public_get`), app only   |
 | `BybitProvider`       | `bybit:` symbols     | public REST, 1000 bars/request, paged   |
 | `CoinbaseProvider`    | `coinbase:` symbols  | public REST, 300 bars/request, paged    |
+| `HyperliquidProvider` | `hyperliquid:` symb. | public REST, newest 5000 bars only      |
 | `KrakenProvider`      | `kraken:` symbols    | public REST, newest 720 bars only       |
 | `CsvProvider`         | `csv:` symbols       | imported datasets (IndexedDB, local)    |
 

@@ -130,6 +130,6 @@ it('hidden exchanges are not searched, but never all of them', () => {
   const some = searchSources(sanitizeSearchPrefs({ hidden: ['bybit'] }));
   expect(some).not.toContain('bybit');
   expect(some).toContain('binance');
-  const none = ['binance', 'bitget', 'bitunix', 'bybit', 'coinbase', 'kraken'];
+  const none = ['binance', 'bitget', 'bitunix', 'bybit', 'coinbase', 'hyperliquid', 'kraken'];
   expect(searchSources(sanitizeSearchPrefs({ hidden: none }))).toContain('binance');
 });
