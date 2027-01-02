@@ -25,6 +25,7 @@ import {
   packKept,
   packPaper,
   packSetup,
+  packThemeDoc,
   packWatch,
   parsePaper,
   readDrawings,
@@ -32,12 +33,15 @@ import {
   readKept,
   readPaper,
   readSetup,
+  readThemeDoc,
   readWatch,
   type Kept,
   type PaperAccount,
   type PaperDoc,
   type Setup,
+  type ThemeDoc,
 } from './records';
+import { DEFAULT_THEME_ID, type ThemePack } from '../theme';
 import { MAX_ENTRIES, ordered, type WatchEntry } from '../state/watchFolders';
 
 /**
@@ -68,6 +72,9 @@ export interface Host {
   /** Folders of the watchlist, and what is in them. */
   readFolders(): WatchEntry[];
   writeFolders(list: WatchEntry[]): boolean;
+  /** The theme of the app. Null: it is not on this device. */
+  readTheme(): ThemePack | null;
+  writeTheme(theme: ThemePack): boolean;
   /** The paper trading account as it is stored, or null. */
   readPaper(): string | null;
   /** Replaces it, unless it is not `before` any more. Null removes it. No order is filled in between. */
@@ -182,7 +189,7 @@ export class Busy extends Error {}
 export class StorageFull extends Error {}
 
 /** A newer app may understand more: it reads everything once again. */
-const HANDLED = `drawings,folders,installed,kept,layout,paper,project,script,setup,watchlist:${APP_VERSION}`;
+const HANDLED = `drawings,folders,installed,kept,layout,paper,project,script,setup,theme,watchlist:${APP_VERSION}`;
 /** As many as the app keeps (sanitizeWorkspace). */
 export const MAX_WATCHED = 500;
 const MAX_RECORD = 1024 * 1024;
@@ -353,7 +360,7 @@ export class Engine {
     if (!this.main) return this.out;
     if (this.myNotes().mark < this.main.mark) {
       // The system stopped the app before the last changes were on disk, or the data was cleared.
-      for (const kind of ['drawings', 'watchlist', 'paper', ...ITEM_KINDS])
+      for (const kind of ['drawings', 'watchlist', 'theme', 'paper', ...ITEM_KINDS])
         for (const name of this.names(kind))
           this.put(entryKey(kind, name), { ...this.entry(kind, name), unsure: true });
       await this.commit();
@@ -391,8 +398,12 @@ export class Engine {
     this.out.later = [...this.stuck.values()].includes('busy');
     for (const [k, v] of this.data)
       if (/^r\/(?!setup)/.test(k) && (v as Entry).held?.lost) this.out.lost++;
-    for (const name of ['main', 'folders']) {
-      const w = this.entry('watchlist', name)?.held;
+    for (const [kind, name] of [
+      ['watchlist', 'main'],
+      ['watchlist', 'folders'],
+      ['theme', 'main'],
+    ] as const) {
+      const w = this.entry(kind, name)?.held;
       if (w && !w.lost) this.out.held++;
     }
     const p = this.entry('paper', 'main')?.held;
@@ -447,6 +458,8 @@ export class Engine {
           this.mergeWatchlist({ raw, rev: i.rev, at: i.at });
         else if (i.kind === 'watchlist' && i.name === 'folders')
           this.mergeFolders({ raw, rev: i.rev, at: i.at });
+        else if (i.kind === 'theme' && i.name === 'main')
+          this.mergeTheme({ raw, rev: i.rev, at: i.at });
         else if (i.kind === 'paper' && i.name === 'main')
           await this.mergePaper({ raw, rev: i.rev, at: i.at });
         else if (i.kind === 'setup') {
@@ -536,6 +549,7 @@ export class Engine {
     };
     this.mergeWatchlist(null);
     this.mergeFolders(null);
+    this.mergeTheme(null);
     await this.mergePaper(null);
     this.deletions = 'collect';
     await merge();
@@ -817,6 +831,35 @@ export class Engine {
       });
       const files = this.host.readFolders().filter((x) => !canSyncEntry(x));
       if (!this.host.writeFolders(ordered([...doc.items, ...files]))) {
+        this.notes.set(n);
+        throw new StorageFull();
+      }
+    }
+    if (from || e?.unsure) this.put(key, { rev: from?.rev ?? e!.rev, doc: theirs } satisfies Entry);
+  }
+
+  private localTheme(): ThemeDoc | null {
+    const theme = this.host.readTheme();
+    return theme && { theme, t: this.myNotes().t.theme?.main ?? 0 };
+  }
+
+  /** There is one theme: the one that was chosen last. A device that joins takes over that of the account. */
+  private mergeTheme(news: { raw: unknown; rev: number; at: number } | null): void {
+    const key = entryKey('theme', 'main');
+    const e = this.entry('theme', 'main');
+    const from = news ?? e?.held;
+    const known = (e?.doc ?? null) as ThemeDoc | null;
+    const theirs = from ? attempt(() => readThemeDoc(from.raw)) : known;
+    if (from && !theirs)
+      return this.put(key, { rev: 0, doc: null, ...e, held: { ...from, raw: undefined } });
+    const mine = this.localTheme();
+    const base = e?.unsure ? null : known;
+    const changed = mine && (base ? !same(mine.theme, base.theme) : mine.t > 0);
+    const wins = !changed || (from && !same(theirs, base) && theirs!.t >= mine.t);
+    if (theirs && wins && !same(mine, theirs)) {
+      const n = this.myNotes();
+      this.saveNotes({ ...n, mark: this.nextMark(), t: { ...n.t, theme: { main: theirs.t } } });
+      if (!same(mine?.theme, theirs.theme) && !this.host.writeTheme(theirs.theme)) {
         this.notes.set(n);
         throw new StorageFull();
       }
@@ -1139,6 +1182,15 @@ export class Engine {
       if (!sameList(doc, base) && (base || doc.items.length || Object.keys(doc.removed).length)) {
         const body = packFolders(doc);
         list.push({ kind: 'watchlist', name: 'folders', rev: f?.rev ?? 0, doc, body });
+      }
+    }
+    const th = this.entry('theme', 'main');
+    const theme = th?.held ? null : this.localTheme();
+    // Nobody chose one yet: nothing to send.
+    if (theme && (th?.doc || theme.t || theme.theme.id !== DEFAULT_THEME_ID)) {
+      if (!same(theme, th?.doc)) {
+        const body = packThemeDoc(theme);
+        list.push({ kind: 'theme', name: 'main', rev: th?.rev ?? 0, doc: theme, body });
       }
     }
     const { device, setupAt } = this.main;

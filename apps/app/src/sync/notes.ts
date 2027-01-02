@@ -2,6 +2,7 @@ import type { Drawing } from '@openwick/chart';
 import { readJson, writeJson } from '../lib/storage';
 import type { WatchEntry } from '../state/watchFolders';
 import type { LayoutPreset } from '../state/workspace';
+import type { ThemePack } from '../theme';
 import { MAX_TIME, same, sameItem } from './json';
 
 /**
@@ -11,7 +12,7 @@ import { MAX_TIME, same, sameItem } from './json';
 export interface Notes {
   /** Goes up with everything that is sent. If it is behind the sync state, the latest local changes were never saved to disk. */
   mark: number;
-  /** `drawings/<market>`, `watchlist`, `folders` (of the watchlist), or a kind of `Items` (layouts, scripts, projects) → id → time of the last edit. */
+  /** `drawings/<market>`, `watchlist`, `folders` (of the watchlist), `theme` (only `main`), or a kind of `Items` (layouts, scripts, projects) → id → time of the last edit. */
   t: Record<string, Record<string, number>>;
   /** The same for deletions. Contains those of the other devices as well. */
   gone: Record<string, Record<string, number>>;
@@ -42,6 +43,7 @@ export class LocalNotes {
   private layouts: readonly LayoutPreset[] | null = null;
   private watched: readonly string[] | null = null;
   private folded: readonly WatchEntry[] | null = null;
+  private themed: ThemePack | null = null;
   private readonly listeners = new Set<(what: Changed) => void>();
 
   constructor(
@@ -182,6 +184,16 @@ export class LocalNotes {
   }
   foldersApplied(list: readonly WatchEntry[]): void {
     this.folded = list;
+  }
+  /** The theme of the app as it is now. Compares with the last call. */
+  theme(now: ThemePack | null): void {
+    const before = this.themed;
+    if (!now) return;
+    this.themed = now;
+    if (before && !same(before, now)) this.edit('theme', ['main'], []);
+  }
+  themeApplied(now: ThemePack): void {
+    this.themed = now;
   }
   /** Sync itself changed the layouts: not an edit of this device. */
   presetsApplied(list: readonly LayoutPreset[]): void {

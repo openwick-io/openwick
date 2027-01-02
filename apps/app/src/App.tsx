@@ -62,7 +62,7 @@ import { mostImportant } from './cloud/status';
 import { syncStatus } from './sync/status';
 import { notes } from './sync/notes';
 import { readJson, writeJson } from './lib/storage';
-import { applyTheme, getTheme, useThemeRevision } from './theme';
+import { applyTheme, getTheme, packTheme, useThemeRevision } from './theme';
 import { useScriptDraft } from './scripts/useScriptDraft';
 import { LIBRARY_URL_KEY, resolveLibraryUrl } from './scripts/library-url';
 import { coerceParams } from './scripts/params';
@@ -285,6 +285,7 @@ export function App() {
   const themeRevision = useThemeRevision();
   useEffect(() => {
     applyTheme(getTheme(ws.theme));
+    notes.theme(packTheme(ws.theme));
   }, [ws.theme, themeRevision]);
   const dp = useDrawingPrefs(chart, ws.magnet, (on) => update({ magnet: on }));
   // Undo history belongs to the focused cell.
