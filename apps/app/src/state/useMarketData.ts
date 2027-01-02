@@ -64,6 +64,8 @@ export function useMarketData(opts: {
   const [filled, setFilled] = useState(0);
   const [older, setOlder] = useState<OlderState>(IDLE);
   const candlesRef = useRef<Candle[]>([]);
+  /** The market on the chart. Loading the same one again keeps the price scale as the user set it. */
+  const shownRef = useRef<string | null>(null);
   const bumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const scheduleBump = useCallback(() => {
@@ -93,6 +95,8 @@ export function useMarketData(opts: {
         if (ctrl.signal.aborted) return;
         if (r.candles.length === 0) throw new Error(`No data for ${symbol}`);
         candlesRef.current = r.candles.slice();
+        if (shownRef.current !== symbol) chart.resetScales();
+        shownRef.current = symbol;
         chart.setData(candlesRef.current, TIMEFRAME_MS[timeframe]);
         timeSync.loaded(chart);
         setState({ status: 'ready', source: r.source, synthetic: r.synthetic });

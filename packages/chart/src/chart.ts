@@ -457,6 +457,12 @@ export class Chart {
     this.invalidate();
   }
 
+  /** Fits the prices of every pane again, e.g. for another market: its prices are somewhere else. */
+  resetScales(): void {
+    for (const id of this.paneStates.keys()) if (id !== MAIN) this.setAutoScale(true, id);
+    this.setAutoScale(true);
+  }
+
   setVolumeVisible(v: boolean): void {
     this.showVolume = v;
     this.invalidate();
