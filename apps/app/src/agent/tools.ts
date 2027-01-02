@@ -50,6 +50,7 @@ import { addChart, canAddChart, closeChart, focusCell, setLayoutId } from '../st
 import { MAX_CELLS, isLayoutId, leaves, templateOf } from '../state/layoutTree';
 import { timeSync } from '../state/timeSync';
 import type { Cell } from '../state/useCell';
+import { MAX_COMPARES, addCompare } from '../state/compare';
 import { makeStudy, type CellConfig, type Workspace } from '../state/workspace';
 import {
   addFolder,
@@ -234,6 +235,7 @@ function chartState(h: AgentHost) {
     timeframe: ws.timeframe,
     chart_type: ws.chartType,
     scale: ws.scaleMode,
+    compared_with: ws.compare?.map((c) => c.symbol) ?? [],
     status: state.status,
     ...(state.status === 'error' ? { error: state.message } : {}),
     ...(state.status === 'ready' ? { source: state.source, invented_prices: state.synthetic } : {}),
@@ -375,6 +377,8 @@ function checkNames(params: unknown, names: string[]): Args {
       fail(`There is no setting "${k}". Available: ${names.join(', ') || 'none'}.`);
   return params;
 }
+const withValues = (def: IndicatorDef) =>
+  def.outputs.length ? def : fail(`${def.name} is only drawn on the chart, it has no values.`);
 const inputsOf = (def: IndicatorDef) => def.inputs.map((i) => i.key);
 
 function listIndicators() {
@@ -392,7 +396,7 @@ function listIndicators() {
 }
 
 async function indicatorValues(h: AgentHost, a: Args) {
-  const def = indicator(a);
+  const def = withValues(indicator(a));
   const params = sanitizeParams(def, checkNames(a.params, inputsOf(def)) as never);
   const m = market(h, a);
   const limit = clamp(num(a, 'limit') ?? 50, 1, 500);
@@ -469,12 +473,31 @@ function removeStudy(h: AgentHost, a: Args) {
 
 // ---------------------------------------------------------------- chart
 
+/** The markets to compare with, or nothing when the call does not say. */
+function compareList(a: Args): string[] | undefined {
+  const raw = a.compare;
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw) || raw.length > MAX_COMPARES)
+    return fail(`compare must be a list of at most ${MAX_COMPARES} markets.`);
+  return [
+    ...new Set(
+      raw.map((s) => {
+        const id = typeof s === 'string' ? completeSymbolInput(s) : null;
+        return id && !id.startsWith('csv:')
+          ? id
+          : fail(`"${String(s).slice(0, 40)}" cannot be compared.`);
+      }),
+    ),
+  ];
+}
+
 async function setChart(h: AgentHost, a: Args) {
   const layout = str(a, 'layout');
   if (layout !== undefined && !isLayoutId(layout)) fail('There is no such layout.');
   const type = oneOf(a, 'chart_type', CHART_TYPES as readonly ChartType[]);
   const scale = oneOf(a, 'scale', ['linear', 'log', 'percent'] as readonly ScaleMode[]);
   const focus = num(a, 'focus');
+  const compare = compareList(a);
   const from = time(num(a, 'from'), 'from');
   const to = time(num(a, 'to'), 'to');
   if ((from === undefined) !== (to === undefined) || (from ?? 0) > (to ?? 0))
@@ -519,6 +542,15 @@ async function setChart(h: AgentHost, a: Args) {
   const patch: Partial<Workspace> = {};
   if (target) Object.assign(patch, target);
   if (type) patch.chartType = type;
+  if (compare) {
+    const old = h.ws().compare ?? [];
+    const wanted = compare.filter((s) => s !== (target ?? h.ws()).symbol);
+    let list = old.filter((c) => wanted.includes(c.symbol));
+    for (const s of wanted) if (!old.some((c) => c.symbol === s)) list = addCompare(list, s);
+    patch.compare = list.length ? list : undefined;
+    if (list.length) patch.scaleMode = 'percent';
+    else if (old.length && h.ws().scaleMode === 'percent') patch.scaleMode = 'linear';
+  }
   if (scale) patch.scaleMode = scale;
   if (Object.keys(patch).length) h.patch(patch);
   await sleep(80);
@@ -733,7 +765,7 @@ function condition(h: AgentHost, raw: unknown, symbol: string): AlertCondition {
       dir: raw.dir,
     };
   } else if (raw.kind === 'indicator') {
-    const def = indicator(raw);
+    const def = withValues(indicator(raw));
     const outputs = def.outputs.map((o) => o.key);
     const output = str(raw, 'output') ?? (outputs[0] as string);
     if (!outputs.includes(output)) fail(`${def.id} has these outputs: ${outputs.join(', ')}.`);

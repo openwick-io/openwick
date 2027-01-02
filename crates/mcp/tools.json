@@ -162,6 +162,12 @@
           "description": "Bar size: 1m, 5m, 15m, 1h, 4h, 1d, 1w, 1M (month), or any other of minutes, hours or days such as 45m, 10h or 2d. Default: the focused chart's.",
           "maxLength": 8
         },
+        "compare": {
+          "type": "array",
+          "description": "Markets to compare with, as lines in percent over the chart (for example [\"ETHUSDT\", \"hyperliquid:XYZ_SP500USDC.P\"]). Replaces the ones that are there, an empty list removes them.",
+          "maxItems": 4,
+          "items": { "type": "string" }
+        },
         "chart_type": {
           "type": "string",
           "description": "How prices are drawn",

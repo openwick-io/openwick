@@ -5,7 +5,7 @@ import { isTime, same } from './json';
 import { MAX_REMOVED, type DrawingsDoc, type FoldersDoc, type WatchDoc } from './merge';
 import { marketName } from '../state/oldNames';
 import { cleanEntry, isFolder, MAX_ENTRIES, ordered, type WatchEntry } from '../state/watchFolders';
-import { cleanPreset, ITEMS, knownMarkets, okCharts, type Items } from './items';
+import { cleanPreset, ITEMS, okCharts, type Items } from './items';
 import { checkThemePack, type ThemePack } from '../theme';
 import { DEFAULT_WATCHLIST, migrateSymbolList, normalizeSymbolId } from '../data';
 

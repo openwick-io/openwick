@@ -170,6 +170,12 @@ const PATHS = {
       <rect x="16" y="7" width="4" height="9" rx="0.6" fill="currentColor" fillOpacity="0.25" />
     </>
   ),
+  compare: (
+    <>
+      <path d="M3 18l5-7 4 3 8-9" />
+      <path d="M3 9l5 3 4-2 8 7" strokeDasharray="2.5 2.5" />
+    </>
+  ),
   stepLine: <path d="M3 17h5v-6h5v3h4V6h4" />,
   baseline: (
     <>

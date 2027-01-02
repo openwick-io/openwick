@@ -2,6 +2,7 @@ import type { PlacedTrade } from './trade-lines';
 import type { Candle, ChartType, IndexRange, Marker, StudySpec, Tick } from './types';
 import type { LinearScale } from './math/scale';
 import type { YScale } from './math/price-scale';
+import type { VolumeProfile } from './math/volume-profile';
 import type { Theme } from './theme';
 import type { DrawingGeom } from './drawings';
 
@@ -45,6 +46,8 @@ export interface PaneScene {
   /** Visible studies drawn in this pane, in order. */
   studies: StudySpec[];
   tags: AxisTag[];
+  /** Volume by price of what is on screen (price pane). */
+  profiles?: { style: NonNullable<StudySpec['profile']>; data: VolumeProfile }[];
   crosshairTag: AxisTag | null;
 }
 

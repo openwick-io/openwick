@@ -18,6 +18,7 @@ export type {
   Candle,
   ChartLayout,
   ChartType,
+  CompareSpec,
   CrosshairInfo,
   DashStyle,
   Drawing,
@@ -63,6 +64,7 @@ export {
 export { niceStep, niceTicks, priceTicks, formatPrice, decimalsForStep } from './math/ticks';
 export { timeTicks, formatCrosshairTime } from './math/time-ticks';
 export { formatCompact, formatValue, pricePrecision, formatCountdown } from './math/format';
+export { volumeProfile, type VolumeProfile } from './math/volume-profile';
 export { heikinAshi } from './math/heikin-ashi';
 export { fibLevels, measure, formatDuration } from './math/geometry';
 export type { TradeChip, TradeHandlers, TradeLine } from './trade-lines';

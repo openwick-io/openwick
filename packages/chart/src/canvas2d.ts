@@ -1,6 +1,7 @@
 import type { Rect } from './renderer';
 import type { PlacedTrade } from './trade-lines';
 import type { AxisTag, MarkerGeom, PaneScene, Renderer, Scene } from './renderer';
+import type { Theme } from './theme';
 import { isCloseOnly, type Candle, type PlotSpec, type StudySpec } from './types';
 import type { DrawingGeom } from './drawings';
 import { formatValue } from './math/format';
@@ -205,6 +206,7 @@ export class Canvas2DRenderer implements Renderer {
     }
     ctx.stroke();
 
+    for (const p of pane.profiles ?? []) this.drawProfile(t, pane, p);
     if (pane.main && s.volume) this.drawVolume(s, pane);
 
     for (const study of pane.studies) this.drawStudy(s, pane, study);
@@ -775,6 +777,38 @@ export class Canvas2DRenderer implements Renderer {
       }
     }
     flush();
+  }
+
+  /** Volume by price, from the right edge to the left. The rows outside of the value area are paler. */
+  private drawProfile(
+    t: Theme,
+    pane: PaneScene,
+    p: NonNullable<PaneScene['profiles']>[number],
+  ): void {
+    const { ctx, dpr } = this;
+    const { style, data: d } = p;
+    const right = Math.round((pane.rect.x + pane.rect.w) * dpr);
+    const full = pane.rect.w * dpr * style.width;
+    const edge = (row: number) => Math.round(pane.yScale.toPx(d.min + row * d.step) * dpr);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (let r = 0; r < d.up.length; r++) {
+      const top = edge(r + 1);
+      // One pixel between the rows where there is room.
+      const h = Math.max(1, edge(r) - top - (edge(r) - top > 3 ? 1 : 0));
+      const all = Math.round((((d.up[r] as number) + (d.down[r] as number)) / d.max) * full);
+      const down = Math.round(((d.down[r] as number) / d.max) * full);
+      ctx.globalAlpha = r >= d.from && r <= d.to ? 0.42 : 0.18;
+      ctx.fillStyle = t.up;
+      ctx.fillRect(right - all, top, all - down, h);
+      ctx.fillStyle = t.down;
+      ctx.fillRect(right - down, top, down, h);
+    }
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = '#ffa94d';
+    const y = Math.round(pane.yScale.toPx(d.min + (d.poc + 0.5) * d.step) * dpr);
+    ctx.fillRect(Math.round(pane.rect.x * dpr), y, right - Math.round(pane.rect.x * dpr), 1);
+    ctx.restore();
   }
 
   private drawVolume(s: Scene, pane: PaneScene): void {

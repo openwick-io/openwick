@@ -28,7 +28,18 @@ export interface OutputDef {
 }
 
 export type IndicatorId =
-  'sma' | 'ema' | 'wma' | 'bb' | 'vwap' | 'rsi' | 'macd' | 'stoch' | 'atr' | 'obv' | 'volma';
+  | 'sma'
+  | 'ema'
+  | 'wma'
+  | 'bb'
+  | 'vwap'
+  | 'rsi'
+  | 'macd'
+  | 'stoch'
+  | 'atr'
+  | 'obv'
+  | 'volma'
+  | 'vpvr';
 
 export interface IndicatorDef {
   id: IndicatorId;
@@ -46,6 +57,8 @@ export interface IndicatorDef {
   range?: { min: number; max: number };
   /** 'price' = use symbol price precision; 'volume' = compact (K/M); number = fixed decimals. */
   precision: 'price' | 'volume' | number;
+  /** Volume by price of what is on screen. The chart counts it, so there are no outputs. */
+  profile?: true;
   compute(bars: readonly BarLike[], params: Params): Record<string, Float64Array>;
 }
 
@@ -280,6 +293,24 @@ export const INDICATORS: readonly IndicatorDef[] = [
       return { volume: v, ma: sma(v, num(p, 'length')) };
     },
   },
+  {
+    id: 'vpvr',
+    name: 'Volume Profile',
+    shortName: 'Volume Profile',
+    description:
+      'Volume at each price, for the candles on screen. Marks the price with the most volume.',
+    category: 'Volume',
+    pane: 'price',
+    inputs: [
+      { key: 'rows', label: 'Rows', type: 'int', default: 24, min: 5, max: 200, step: 1 },
+      { key: 'area', label: 'Value area (%)', type: 'int', default: 70, min: 1, max: 100, step: 1 },
+      { key: 'width', label: 'Width (%)', type: 'int', default: 30, min: 5, max: 100, step: 1 },
+    ],
+    outputs: [],
+    precision: 'price',
+    profile: true,
+    compute: () => ({}),
+  },
 ];
 
 export function getIndicator(id: string): IndicatorDef | undefined {
@@ -313,6 +344,7 @@ export function sanitizeParams(def: IndicatorDef, p: Partial<Params> | undefined
 
 /** Short legend title, e.g. "SMA 20 close" or "MACD 12 26 9 close". */
 export function studyTitle(def: IndicatorDef, p: Params): string {
+  if (def.profile) return def.shortName;
   const parts: string[] = [def.shortName];
   for (const i of def.inputs) {
     const v = p[i.key] ?? i.default;

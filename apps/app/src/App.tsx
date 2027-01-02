@@ -16,7 +16,7 @@ import { alertStore } from './alerts/store';
 import { useAlerts } from './alerts/useAlerts';
 import { useAgentHost } from './agent/useAgentHost';
 import { BottomPanel, SignalsLog } from './components/BottomPanel';
-import { useSearchSettings } from './components/DataSourceSearch';
+import { SymbolSearch, useSearchSettings } from './components/DataSourceSearch';
 import { PanelResizer } from './components/PanelResizer';
 import { PhoneShell } from './components/phone/PhoneShell';
 import { PhoneDrawingBar } from './components/phone/PhoneDrawingBar';
@@ -43,6 +43,9 @@ import {
   isTimeframe,
   tfMs,
   coerceTimeframe,
+  hasTimeframe,
+  tfLong,
+  unsupportedReason,
   createFallbackProvider,
   createPrimaryProvider,
   normalizeSymbolId,
@@ -92,6 +95,7 @@ import { useTrading } from './trade/useTrading';
 import { History } from './state/history';
 import { useChartExport } from './state/useChartExport';
 import { useReplayKeys, useShortcuts } from './state/useKeys';
+import { MAX_COMPARES, addCompare, comparedSymbol } from './state/compare';
 import { useCells, type Cell, type UseCellOpts } from './state/useCell';
 import { useMarketplace } from './state/useMarketplace';
 import {
@@ -422,7 +426,10 @@ export function App() {
     [market.studies, hiddenMarket],
   );
   const scriptRun = useMemo(() => ({ ...fc.scriptRun, runs: fc.runs }), [fc.scriptRun, fc.runs]);
-  const allStudies = useMemo(() => [...fc.studies, ...marketStudies], [fc.studies, marketStudies]);
+  const allStudies = useMemo(
+    () => [...fc.compares, ...fc.studies, ...marketStudies],
+    [fc.compares, fc.studies, marketStudies],
+  );
   // Marketplace overlays are drawn on the focused cell only.
   useEffect(() => {
     setMarketExtras({
@@ -603,8 +610,42 @@ export function App() {
     toast,
   );
 
+  const toggleCompare = useCallback(
+    (symbol: string) => {
+      const { compare = [], timeframe, scaleMode, symbol: own } = wsRef.current;
+      if (compare.some((c) => c.symbol === symbol)) {
+        const left = compare.filter((c) => c.symbol !== symbol);
+        update({
+          compare: left.length ? left : undefined,
+          // Percent was only there to compare.
+          ...(!left.length && scaleMode === 'percent' && { scaleMode: 'linear' }),
+        });
+        return;
+      }
+      const no =
+        symbol === own
+          ? 'This market is already on the chart.'
+          : compare.length >= MAX_COMPARES
+            ? `A chart can compare ${MAX_COMPARES} markets.`
+            : hasTimeframe(symbol, timeframe)
+              ? null
+              : `${tfLong(timeframe)}: ${unsupportedReason(symbol, timeframe)}`;
+      if (no) return toast({ tone: 'error', title: no });
+      update({ compare: addCompare(compare, symbol), scaleMode: 'percent' });
+    },
+    [toast, update],
+  );
   const toggleStudy = useCallback(
     (id: string) => {
+      const other = comparedSymbol(id);
+      if (other) {
+        update({
+          compare: wsRef.current.compare?.map((c) =>
+            c.symbol === other ? { ...c, visible: !c.visible } : c,
+          ),
+        });
+        return;
+      }
       if (id.startsWith('mk:')) {
         setHiddenMarket((h) => ({ ...h, [id]: !h[id] }));
         return;
@@ -626,6 +667,8 @@ export function App() {
   );
   const removeStudy = useCallback(
     (id: string) => {
+      const other = comparedSymbol(id);
+      if (other) return toggleCompare(other);
       if (id.startsWith('sc:')) {
         removeScript(id.split(':')[1] ?? '');
         return;
@@ -637,7 +680,7 @@ export function App() {
       }
       setStudies(wsRef.current.studies.filter((s) => s.id !== id));
     },
-    [setStudies, update, removeScript],
+    [setStudies, update, removeScript, toggleCompare],
   );
   const studySettings = useCallback(
     (id: string) =>
@@ -852,7 +895,7 @@ export function App() {
                   />
                 )
               }
-              legendStudies={isFocus ? allStudies : c.studies}
+              legendStudies={isFocus ? allStudies : [...c.compares, ...c.studies]}
               syncCrosshair={ws.sync.crosshair}
               onFocus={() => setWs((w) => focusCell(w, i))}
               onToggle={toggleStudy}
@@ -904,6 +947,14 @@ export function App() {
     />
   );
   const live = ready && !fc.replay.active ? data.live : 'offline';
+  const compareButton = (
+    <SymbolSearch
+      compare
+      symbol={ws.symbol}
+      onSelect={toggleCompare}
+      watchlist={ws.compare?.map((c) => c.symbol)}
+    />
+  );
 
   return (
     <div className={`app${phone ? ' app-phone' : ''}`}>
@@ -920,8 +971,10 @@ export function App() {
           onTimeframe={(timeframe) => update({ timeframe })}
           onFavourites={(favouriteTimeframes) => update({ favouriteTimeframes })}
           onChartType={(chartType) => update({ chartType })}
+          compareButton={compareButton}
           onIndicators={() => setDialog({ kind: 'indicators' })}
           onChart={ws.studies.length + ws.scripts.length}
+          compared={ws.compare?.length ?? 0}
           onAlert={() => setDialog({ kind: 'alert' })}
           canUndo={history.current.canUndo}
           canRedo={history.current.canRedo}
@@ -1017,6 +1070,7 @@ export function App() {
             onTimeframe={(timeframe) => update({ timeframe })}
             onFavourites={(favouriteTimeframes) => update({ favouriteTimeframes })}
             onChartType={(chartType) => update({ chartType })}
+            compareButton={compareButton}
             onIndicators={() => setDialog({ kind: 'indicators' })}
             onAlert={() => setDialog({ kind: 'alert' })}
             onUndo={undo}

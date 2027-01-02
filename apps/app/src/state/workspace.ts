@@ -61,6 +61,13 @@ export interface ScriptStudyConfig {
   visible: boolean;
 }
 
+/** Another market, drawn over the chart as a line. */
+export interface CompareConfig {
+  symbol: string;
+  color: string;
+  visible: boolean;
+}
+
 /** Per-chart settings. Every layout cell owns one; the focused cell is mirrored into the top-level Workspace fields. */
 export interface CellConfig {
   symbol: string;
@@ -70,6 +77,8 @@ export interface CellConfig {
   studies: StudyConfig[];
   scripts: ScriptStudyConfig[];
   paneWeights: Record<string, number>;
+  /** Missing when nothing is compared, so that layouts without it stay as they were. */
+  compare?: CompareConfig[];
 }
 export const CELL_KEYS = [
   'symbol',
@@ -79,6 +88,7 @@ export const CELL_KEYS = [
   'studies',
   'scripts',
   'paneWeights',
+  'compare',
 ] as const satisfies readonly (keyof CellConfig)[];
 
 export interface LayoutSync {
@@ -117,6 +127,7 @@ export interface Workspace {
   studies: StudyConfig[];
   scripts: ScriptStudyConfig[];
   paneWeights: Record<string, number>;
+  compare?: CompareConfig[];
   watchlist: string[];
   /** Folders of the watchlist, and what is in them (watchFolders.ts). */
   watchFolders: WatchEntry[];
@@ -214,6 +225,7 @@ export const cellOf = (w: CellConfig): CellConfig => ({
   studies: w.studies,
   scripts: w.scripts,
   paneWeights: w.paneWeights,
+  compare: w.compare,
 });
 
 /** A fresh cell for slot `i`, based on cell 0 (same timeframe, no indicators). */
@@ -291,6 +303,20 @@ function sanitizeStudies(raw: unknown): StudyConfig[] | null {
   return studies;
 }
 
+function sanitizeCompare(raw: unknown): CompareConfig[] {
+  const out: CompareConfig[] = [];
+  for (const c of Array.isArray(raw) ? raw : []) {
+    const symbol = isObj(c) ? normalizeSymbolId(c.symbol) : null;
+    // Imported files are only on this device.
+    if (!symbol || symbol.startsWith('csv:') || out.some((x) => x.symbol === symbol)) continue;
+    const { color, visible } = c as Record<string, unknown>;
+    if (typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color)) continue;
+    out.push({ symbol, color, visible: visible !== false });
+    if (out.length === 4) break;
+  }
+  return out;
+}
+
 /** Validate one chart's settings (also used for the legacy top-level workspace fields), falling back to `fb`. */
 export function sanitizeCell(raw: unknown, fb: CellConfig): CellConfig {
   if (!isObj(raw)) return fb;
@@ -299,6 +325,7 @@ export function sanitizeCell(raw: unknown, fb: CellConfig): CellConfig {
   const tf = raw.timeframe;
   const ct = raw.chartType as ChartType;
   const sm = raw.scaleMode;
+  const compare = sanitizeCompare(raw.compare);
   const weights: Record<string, number> = {};
   if (isObj(raw.paneWeights))
     for (const [k, v] of Object.entries(raw.paneWeights))
@@ -311,6 +338,7 @@ export function sanitizeCell(raw: unknown, fb: CellConfig): CellConfig {
     studies: sanitizeStudies(raw.studies) ?? fb.studies,
     scripts: Array.isArray(raw.scripts) ? sanitizeScriptStudies(raw.scripts) : fb.scripts,
     paneWeights: weights,
+    ...(compare.length && { compare }),
   };
 }
 

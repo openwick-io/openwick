@@ -117,6 +117,9 @@ export interface PhoneShellProps {
   onAuto(): void;
   layoutMenu: ReactNode;
   replayButton: ReactNode;
+  compareButton: ReactNode;
+  /** How many markets the chart is compared with. */
+  compared: number;
   onScreenshot(): void;
   onExportCsv(): void;
   onSettings(section: SettingsSection): void;
@@ -163,6 +166,14 @@ export function PhoneShell(p: PhoneShellProps) {
     setTab('chart');
     setPage(null);
   }, [p.onChart]);
+
+  // Another market to compare with was picked in the menu: show it.
+  const compared = useRef(p.compared);
+  useEffect(() => {
+    const more = p.compared > compared.current;
+    compared.current = p.compared;
+    if (more) setTab('chart');
+  }, [p.compared]);
 
   const go = (t: PhoneTab) => {
     fromMarket.current = false;
@@ -456,6 +467,7 @@ function MenuList(p: PhoneShellProps & { onPage(pg: MenuPage): void }) {
       <div className="ph-inline-tools">
         {p.layoutMenu}
         {p.replayButton}
+        {p.compareButton}
         <button
           type="button"
           className="icon-btn"

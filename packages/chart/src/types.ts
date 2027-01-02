@@ -83,6 +83,23 @@ export interface StudySpec {
   /** Fixed value range for the pane (e.g. RSI 0..100). */
   range?: { min: number; max: number };
   precision?: Precision;
+  /** Volume by price of the candles on screen, at the right edge of the price pane. The chart counts it itself. */
+  profile?: {
+    rows: number;
+    /** Part of all volume that the value area holds. */
+    share: number;
+    /** Of the longest row, as a part of the pane. */
+    width: number;
+  };
+}
+
+/** Another market in the price pane. It is moved so that both start at the same height at the left edge. */
+export interface CompareSpec {
+  id: string;
+  color: string;
+  visible: boolean;
+  /** Its price at every candle of the chart. NaN = none. */
+  values: ArrayLike<number>;
 }
 
 /** Every drawing tool. The behaviour of each lives in `drawings/` (one registry entry per type). */

@@ -31,7 +31,20 @@ describe('registry', () => {
     const ids = INDICATORS.map((d) => d.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.sort()).toEqual(
-      ['atr', 'bb', 'ema', 'macd', 'obv', 'rsi', 'sma', 'stoch', 'volma', 'vwap', 'wma'].sort(),
+      [
+        'atr',
+        'bb',
+        'ema',
+        'macd',
+        'obv',
+        'rsi',
+        'sma',
+        'stoch',
+        'volma',
+        'vpvr',
+        'vwap',
+        'wma',
+      ].sort(),
     );
     expect(getIndicator('rsi')?.shortName).toBe('RSI');
     expect(getIndicator('nope')).toBeUndefined();

@@ -89,6 +89,7 @@ export function SymbolSearch({
   watchlist = [],
   onToggleWatch,
   add = false,
+  compare = false,
   into,
 }: {
   symbol: string;
@@ -97,6 +98,8 @@ export function SymbolSearch({
   onToggleWatch?: (id: string) => void;
   /** The + of the watchlist: a click adds or removes, the search stays open and the chart stays as it is. */
   add?: boolean;
+  /** Picks markets to compare the chart with. `watchlist` are those that are on it; a click adds or removes. */
+  compare?: boolean;
   /** With `add`: the folder it adds to. `watchlist` is what that one contains. */
   into?: string;
 }) {
@@ -120,7 +123,7 @@ export function SymbolSearch({
   const nicknameOf = useNicknameOf();
 
   useEffect(() => {
-    if (add) return;
+    if (add || compare) return;
     const show = (e: Event) => {
       setQ(String((e as CustomEvent).detail));
       setFilter('all');
@@ -129,7 +132,7 @@ export function SymbolSearch({
     };
     window.addEventListener(SEARCH, show);
     return () => window.removeEventListener(SEARCH, show);
-  }, [add]);
+  }, [add, compare]);
 
   useEffect(() => subscribeCsv(() => setCsvTick((t) => t + 1)), []);
 
@@ -178,7 +181,7 @@ export function SymbolSearch({
     active === 'all'
       ? [
           ...sources.filter((s) => s === 'binance'),
-          'csv',
+          ...(compare ? [] : (['csv'] as const)),
           ...sources.filter((s) => s !== 'binance' && s !== 'csv'),
         ]
       : [active];
@@ -256,13 +259,14 @@ export function SymbolSearch({
   };
 
   const state = active === 'all' ? undefined : stateOf(active);
-  const chips: Filter[] = ['all', ...sources.filter((s) => !add || s !== 'csv')];
+  const chips: Filter[] = ['all', ...sources.filter((s) => !(add || compare) || s !== 'csv')];
   const waiting =
     typed && (active === 'all' ? sources.some(loading) : active === 'binance' && loading(active));
   const toggle = () => {
     const b = ref.current?.getBoundingClientRect();
     // The sidebar cuts off what hangs over its edge, so this one is placed on the window.
-    if (add && b)
+    if (compare && b) setAt({ top: b.bottom + 6, left: Math.min(b.left, window.innerWidth - 436) });
+    else if (add && b)
       setAt({ top: b.bottom + 6, right: Math.max(8, window.innerWidth - b.right), left: 'auto' });
     setOpen((o) => !o);
     setHi(0);
@@ -271,7 +275,7 @@ export function SymbolSearch({
   const popover = () => (
     <div
       ref={pop}
-      className={`popover symbol-pop source-pop${add ? ' source-pop-add' : ''}${dragOver ? ' source-dragover' : ''}`}
+      className={`popover symbol-pop source-pop${add || compare ? ' source-pop-add' : ''}${dragOver ? ' source-dragover' : ''}`}
       style={at}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
@@ -296,7 +300,13 @@ export function SymbolSearch({
         <input
           autoFocus
           placeholder={
-            into ? `Add to ${into}` : add ? 'Add SOL, gold, nasdaq' : 'Search SOL, gold, nasdaq'
+            into
+              ? `Add to ${into}`
+              : compare
+                ? 'Compare with ETH, gold, nasdaq'
+                : add
+                  ? 'Add SOL, gold, nasdaq'
+                  : 'Search SOL, gold, nasdaq'
           }
           value={q}
           spellCheck={false}
@@ -398,6 +408,7 @@ export function SymbolSearch({
                 <small>{it.nick ? `${it.nick.name} · ${displaySymbol(it.id)}` : it.name}</small>
               </span>
               <SourceTag id={it.id} perp={!!it.nick} />
+              {compare && watching && <Icon name="check" size={16} />}
               {canWatch(it.id) && (
                 <button
                   type="button"
@@ -471,7 +482,21 @@ export function SymbolSearch({
   return (
     <>
       <div className="popover-anchor" ref={ref}>
-        {add ? (
+        {compare ? (
+          <button
+            type="button"
+            className={`text-btn${open || watchlist.length > 0 ? ' active' : ''}`}
+            aria-label="Compare markets"
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            data-tip="Compare markets"
+            data-testid="compare-open"
+            onClick={toggle}
+          >
+            <Icon name="compare" />
+            <span>Compare</span>
+          </button>
+        ) : add ? (
           <button
             type="button"
             className="icon-btn"
@@ -501,7 +526,7 @@ export function SymbolSearch({
             <SourceTag id={symbol} />
           </button>
         )}
-        {open && (add ? createPortal(popover(), document.body) : popover())}
+        {open && (add || compare ? createPortal(popover(), document.body) : popover())}
       </div>
       {csvOpen && (
         <CsvImportDialog

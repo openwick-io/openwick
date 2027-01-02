@@ -109,7 +109,13 @@ export function addChart(ws: Workspace, at: number, side: Side): Workspace {
   const slot = closed.find(plain) ?? closed[0];
   const from = ws.cells[at];
   if (slot === undefined || !from || !open.includes(at)) return ws;
-  const cell: CellConfig = { ...cellOf(from), studies: [], scripts: [], paneWeights: {} };
+  const cell: CellConfig = {
+    ...cellOf(from),
+    studies: [],
+    scripts: [],
+    paneWeights: {},
+    compare: undefined,
+  };
   return mirror({
     ...ws,
     tree: splitLeaf(ws.tree, at, side, slot),

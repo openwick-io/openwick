@@ -79,3 +79,19 @@ describe('applyUrlParams', () => {
     expect(ws.timeframe).toBe('1h');
   });
 });
+
+describe('compared markets', () => {
+  const eth = { symbol: 'binance:ETHUSDT', color: '#4f8cff', visible: true };
+  const load = (compare: unknown) => sanitizeWorkspace({ compare }).compare;
+  it('keeps valid ones, once each, at most four', () => {
+    expect(load([eth, eth, { ...eth, symbol: 'csv:x' }, { ...eth, symbol: 'new:X' }, 3])).toEqual([
+      eth,
+    ]);
+    const many = ['A', 'B', 'C', 'D', 'E'].map((s) => ({ ...eth, symbol: `binance:${s}USDT` }));
+    expect(load(many)).toHaveLength(4);
+  });
+  it('leaves nothing behind in a layout that compares nothing', () => {
+    expect(load(undefined)).toBeUndefined();
+    expect(JSON.stringify(sanitizeWorkspace({ compare: [] }).cells)).not.toContain('compare');
+  });
+});

@@ -74,6 +74,21 @@ export function autoDomain(p: {
   return [t0 - span * padBottom, t1 + span * pad];
 }
 
+/** What a compared market is multiplied with, so that it starts where the chart does. Null: nothing of it is on screen. */
+export function compareFactor(
+  values: ArrayLike<number>,
+  candles: readonly Candle[],
+  visible: IndexRange,
+  base: number,
+): number | null {
+  const end = Math.min(visible.end, values.length, candles.length);
+  for (let i = visible.start; i < end; i++) {
+    const v = values[i] as number;
+    if (v > 0 && Number.isFinite(v)) return base / v;
+  }
+  return null;
+}
+
 /** The newest value of every line of the studies in a pane. */
 export function studyTags(
   studies: readonly StudySpec[],

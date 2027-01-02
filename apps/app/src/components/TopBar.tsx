@@ -382,6 +382,7 @@ export interface TopBarProps {
   onFavourites(f: Timeframe[]): void;
   onChartType(t: ChartType): void;
   onIndicators(): void;
+  compareButton: ReactNode;
   /** Opens the create-alert dialog. */
   onAlert?(): void;
   onUndo(): void;
@@ -416,6 +417,7 @@ export function TopBar(p: TopBarProps) {
       />
       <span className="sep" />
       <ChartTypeMenu value={p.chartType} onChange={p.onChartType} />
+      {p.compareButton}
       <button
         type="button"
         className="text-btn"

@@ -8,6 +8,10 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
 - **Charting:** own Canvas2D engine; candles, hollow, volume candles, bars, high-low, line,
   step line, area, baseline, columns, Heikin-Ashi; log/percent scales;
   panes for indicators; light and dark themes and installable [custom themes](THEMES.md); PNG snapshots.
+- **Any interval:** type minutes, hours or days (`45m`, `10h`, `2d`); built from the exchange's smaller bars, in UTC.
+- **Compare:** up to four other markets as lines in percent over the chart.
+- **Volume profile:** volume by price of the candles on screen, with point of control and value area. Up and down volume is
+  estimated from the candles.
 - **Markets:** Binance public data (REST + WebSocket), synthetic demo data offline. More exchanges later via `DataProvider`.
 - **Timeframes:** everything Binance offers: 1s 1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d 3d 1w 1M, with
   user-pinned favourites.
