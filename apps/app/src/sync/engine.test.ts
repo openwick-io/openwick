@@ -47,10 +47,11 @@ import {
   readWatch,
   type Kept,
 } from './records';
+import type { ThemePack } from '../theme';
 import { LocalNotes, NO_NOTES, type Notes } from './notes';
 
 class Crash extends Error {}
-const PLUS = ['drawings', 'layout', 'setup', 'kept', 'watchlist', 'paper'];
+const PLUS = ['drawings', 'layout', 'setup', 'kept', 'watchlist', 'paper', 'theme'];
 const PRO = [...PLUS, 'script', 'installed', 'project'];
 const DEFAULTS = migrateSymbolList(DEFAULT_WATCHLIST);
 const ALL: Decision = {
@@ -166,6 +167,7 @@ class Device implements Host, Store, Server {
     this.notes.presets(this.readLayouts());
     this.notes.watchlist(this.readWatchlist());
     this.notes.folders(this.readFolders());
+    this.notes.theme(this.readTheme());
     this.engine = new Engine(this, this, this, this.notes, () => this.clock() + this.time);
     return this.notes;
   }
@@ -234,6 +236,18 @@ class Device implements Host, Store, Server {
     this.disk.set('folders', JSON.stringify(l));
     return true;
   };
+  readTheme = () => JSON.parse(this.disk.get('theme') ?? '{"id":"dark"}') as ThemePack;
+  writeTheme = (t: ThemePack) => {
+    if (this.diskFull) return false;
+    this.notes.themeApplied(t);
+    this.disk.set('theme', JSON.stringify(t));
+    return true;
+  };
+  /** The user chooses a theme. */
+  pick(t: ThemePack) {
+    this.notes.theme(t);
+    this.disk.set('theme', JSON.stringify(t));
+  }
   /** Changes the list and its folders, as the app does. */
   sort(change: (w: Watch) => Watch) {
     const w = change({ watchlist: this.readWatchlist(), watchFolders: this.readFolders() });
@@ -1080,6 +1094,99 @@ describe('the watchlist', () => {
       expect(c.shown()).toEqual(a.shown());
       expect(c.readWatchlist()).not.toContain(DEFAULTS[1]);
     }
+  });
+
+  describe('the theme', () => {
+    const own: ThemePack = {
+      id: 'mine',
+      source: 'file',
+      toml: `format = 1\n[meta]\nid = "mine"\nname = "Mine"\nbase = "dark"\n[ui]\nbg = "#000000"\nsurface = "#101010"\ntext = "#ffffff"\naccent = "#ffaa00"\nup = "#00ff00"\ndown = "#ff0000"`,
+    };
+    const light: ThemePack = { id: 'light' };
+    const dark: ThemePack = { id: 'dark' };
+
+    it('goes to the other devices with its file, and nothing is sent again after that', async () => {
+      const { all, cloud } = devices('pc', 'phone');
+      const [a, b] = all as [Device, Device];
+      await settle(all);
+      expect(cloud.items.has('theme/main')).toBe(false); // nobody chose one
+      a.pick(own);
+      await settle(all);
+      expect(b.readTheme()).toEqual(own);
+      const { pushes } = cloud;
+      b.start();
+      await settle(all);
+      expect(cloud.pushes).toBe(pushes);
+      b.pick(dark); // also back to the default
+      await settle(all);
+      expect(a.readTheme()).toEqual(dark);
+    });
+
+    it('a device that joins takes over that of the account, also if it had another one', async () => {
+      const { all } = devices('pc', 'phone');
+      const [a, b] = all as [Device, Device];
+      a.writeTheme(own); // before sync was on, so without notes
+      b.writeTheme(light);
+      await a.sync();
+      await settle(all);
+      for (const d of all) expect(d.readTheme()).toEqual(own);
+    });
+
+    it('two devices chose one: the later one counts', async () => {
+      const { all } = devices('pc', 'phone');
+      const [a, b] = all as [Device, Device];
+      a.pick(own);
+      await settle(all);
+      a.time = 50_000;
+      a.pick(light);
+      b.pick(dark);
+      await b.sync();
+      await settle(all);
+      for (const d of all) expect(d.readTheme()).toEqual(light);
+    });
+
+    it('a server that does not know it gets everything else', async () => {
+      const { all, cloud } = devices('pc', 'phone');
+      const [a, b] = all as [Device, Device];
+      for (const d of all) d.plan(PLUS.filter((k) => k !== 'theme'));
+      a.pick(own);
+      a.watch(() => mine);
+      await settle(all);
+      expect(b.readWatchlist()).toEqual(mine);
+      expect(cloud.items.has('theme/main')).toBe(false);
+      for (const d of all) d.plan(PLUS); // and after its update also this
+      await settle(all);
+      expect(b.readTheme()).toEqual(own);
+    });
+
+    it('one that cannot be used here is left alone', async () => {
+      const { all, cloud } = devices('pc', 'phone');
+      const [a, b] = all as [Device, Device];
+      a.pick(own);
+      await settle(all);
+      const item = cloud.items.get('theme/main')!;
+      const data = await compress({ v: 1, t: 9e9, theme: { ...own, toml: 'colour = "new"' } });
+      cloud.items.set('theme/main', { ...item, rev: item.rev + 1, seq: ++cloud.seq, data });
+      expect((await b.sync()).held).toBe(1);
+      expect(b.readTheme()).toEqual(own);
+      b.pick(light);
+      await b.sync();
+      expect(cloud.items.get('theme/main')!.data).toBe(data);
+    });
+
+    it('does not go to another account, and the backup brings it back', async () => {
+      const { all } = devices('pc');
+      const [a] = all as [Device];
+      a.pick(own);
+      a.watch(() => mine);
+      await backUp(a, a, 'account');
+      await clearDevice(a, a.notes, true);
+      expect(a.readTheme()).toEqual(dark);
+      expect(a.notes.get()!.t.theme).toBeUndefined();
+      const [b] = await backups(a);
+      await restoreBackup(a, a, a.notes, b!.id);
+      expect(a.readTheme()).toEqual(own);
+    });
   });
 
   it('folders: an app that does not know them leaves them as they are', async () => {

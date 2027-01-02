@@ -15,7 +15,13 @@ import type { StudyConfig, Workspace } from '../state/workspace';
 import { addProjectToStore } from '../studio/store';
 import { AlertDialog } from './AlertDialog';
 import { AuthDialog } from './AuthDialog';
-import { ScriptSettingsDialog, SettingsDialog, StudySettingsDialog, TextDialog } from './Dialogs';
+import {
+  ScriptSettingsDialog,
+  SettingsDialog,
+  StudySettingsDialog,
+  TextDialog,
+  type SettingsSection,
+} from './Dialogs';
 import type { AddScriptSpec } from './Library';
 import type { CloudStatus } from '../cloud/status';
 import { AccountSettings } from './SyncSection';
@@ -29,7 +35,7 @@ export type AppDialog =
   | { kind: 'indicators' }
   | { kind: 'study'; id: string }
   | { kind: 'script'; id: string }
-  | { kind: 'settings'; market?: boolean; agents?: boolean; search?: boolean }
+  | { kind: 'settings'; section?: SettingsSection }
   | { kind: 'auth' }
   | { kind: 'text'; id: string; text: string }
   | { kind: 'alert'; alertId?: string; price?: number; drawingId?: string };
@@ -60,6 +66,7 @@ interface Props {
   library: { url: string; setting: string; locked: boolean; onSetting: (url: string) => void };
   mock: boolean;
   embedded: boolean;
+  phone: boolean;
   auth: ReturnType<typeof createAuthSession> | null;
   authState: ReturnType<typeof useAuth>;
   sync: SyncUi;
@@ -95,6 +102,7 @@ export function AppDialogs({
   library,
   mock,
   embedded,
+  phone,
   auth,
   authState,
   sync,
@@ -229,9 +237,9 @@ export function AppDialogs({
             }
             return n !== null;
           }}
-          focusMarket={dialog.market === true}
-          focusAgents={dialog.agents === true}
-          focusSearch={dialog.search === true}
+          key={dialog.section}
+          section={dialog.section}
+          page={phone}
           libraryUrl={library.setting}
           libraryUrlLocked={library.locked}
           onLibraryUrl={(u) => {

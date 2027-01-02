@@ -4,10 +4,7 @@ import type { ResolveCtx } from './core';
 import { resolveDrawing } from './index';
 import { toolDef } from './tools';
 
-/**
- * Toolbar icons are generated from the tools themselves: each tool is resolved on a tiny 24x24 chart with
- * representative anchors and its shapes are written out as SVG. A new tool gets a matching icon for free.
- */
+/** Each tool is resolved on a tiny 24x24 chart with representative anchors, to see what it paints. */
 const SIZE = 24;
 const candles: Candle[] = Array.from({ length: 25 }, (_, i) => {
   const c = 12 + Math.sin(i / 3) * 5 + i * 0.1;
@@ -115,45 +112,6 @@ function sample(type: DrawingType): Anchor[] {
   let a = pts.map(([x, y]) => ({ time: x, price: SIZE - y }));
   if (def.complete) a = def.complete(a);
   return a;
-}
-
-const r = (v: number) => String(Math.round(v * 10) / 10);
-
-const cache = new Map<string, string>();
-
-/** Inner SVG markup (24x24 viewBox, stroke/fill = currentColor) for a drawing tool. */
-export function toolIconSvg(type: DrawingType): string {
-  const hit = cache.get(type);
-  if (hit) return hit;
-  const d: Drawing = { id: 'icon', type, points: sample(type), color: 'currentColor', text: 'T' };
-  const g = resolveDrawing(d, ctx, false, false);
-  const out: string[] = [];
-  for (const s of g.shapes) {
-    const op = s.alpha ?? 1;
-    if (s.k === 'line') {
-      out.push(`<path d="M${r(s.a.x)} ${r(s.a.y)}L${r(s.b.x)} ${r(s.b.y)}" opacity="${op}"/>`);
-    } else if (s.k === 'poly') {
-      if (s.pts.length === 0) continue;
-      const path =
-        s.pts.map((p, i) => `${i ? 'L' : 'M'}${r(p.x)} ${r(p.y)}`).join('') + (s.closed ? 'Z' : '');
-      const fill = s.fill ? Math.max(0.18, Math.min(0.55, s.fill * 2)) : 0;
-      out.push(
-        `<path d="${path}" fill="${fill ? 'currentColor' : 'none'}" fill-opacity="${fill}"${
-          s.noStroke ? ' stroke="none"' : ''
-        }${s.width && s.width > 6 ? ' stroke-width="5"' : ''} opacity="${op}"/>`,
-      );
-    } else if (s.box) {
-      // text pills become a short bar so the icon stays legible at 20px
-      const cx = s.box.x + s.box.w / 2;
-      const cy = s.box.y + s.box.h / 2;
-      out.push(
-        `<path d="M${r(cx - 3)} ${r(cy)}L${r(cx + 3)} ${r(cy)}" stroke-width="2" opacity="0.8"/>`,
-      );
-    }
-  }
-  const svg = out.join('');
-  cache.set(type, svg);
-  return svg;
 }
 
 const fillCache = new Map<string, boolean>();

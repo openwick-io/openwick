@@ -2,6 +2,7 @@ import type { Drawing } from '@openwick/chart';
 import { DEFAULT_WATCHLIST, migrateSymbolList } from '../data';
 import { marketName } from '../state/oldNames';
 import { sanitizeEntries, type WatchEntry } from '../state/watchFolders';
+import { DEFAULT_THEME_ID, type ThemePack } from '../theme';
 import { canSync, isUnusedPaper, parsePaper, type Kept, type PaperAccount } from './records';
 import { compress, decompress } from './codec';
 import {
@@ -42,6 +43,8 @@ interface Content {
   /** Folders of the watchlist. Not in backups of older versions. */
   folders?: WatchEntry[];
   paper?: PaperAccount | null;
+  /** Only before another account takes over this device. */
+  theme?: ThemePack | null;
 }
 type Saved = Omit<Backup, 'id'> & { data: Uint8Array };
 
@@ -87,6 +90,7 @@ export async function backUp(
   const used = parsePaper(host.readPaper());
   const paper = used && !isUnusedPaper(used) ? used : null;
   const content: Content = { drawings, items, watchlist, folders, paper };
+  if (why === 'account') content.theme = host.readTheme();
   const count = Object.values(drawings).reduce((n, l) => n + l.length, 0);
   if (
     !count &&
@@ -131,7 +135,7 @@ export async function restoreBackup(
   const saved = (await backups(store)).find((b) => b.id === id);
   if (!saved) throw new Error('This backup is not there any more.');
   const content = (await decompress(saved.data, MAX_SIZE)) as Content;
-  const { drawings, items, watchlist, folders = [], paper } = content;
+  const { drawings, items, watchlist, folders = [], paper, theme } = content;
   await backUp(store, host, 'restore', owner);
   const add = <T extends { id: string }>(now: T[], old: T[]): T[] => {
     const back = new Map(old.map((x) => [x.id, x]));
@@ -161,6 +165,12 @@ export async function restoreBackup(
     notes.foldersApplied(sorted);
     notes.folders(nextFolders);
     if (!host.writeFolders(nextFolders)) throw new StorageFull();
+  }
+  const themed = host.readTheme();
+  if (theme && !same(themed, theme)) {
+    if (themed) notes.themeApplied(themed);
+    notes.theme(theme);
+    if (!host.writeTheme(theme)) throw new StorageFull();
   }
   const bring = <K extends ItemKind>(kind: K) => {
     const now = host.readItems(kind);
@@ -221,5 +231,6 @@ export async function clearDevice(
   if (!host.writeWatchlist([...migrateSymbolList(DEFAULT_WATCHLIST), ...files]))
     throw new StorageFull();
   if (!host.writeFolders([])) throw new StorageFull();
+  if (!host.writeTheme({ id: DEFAULT_THEME_ID })) throw new StorageFull();
   if (!host.resetSetup()) throw new StorageFull();
 }

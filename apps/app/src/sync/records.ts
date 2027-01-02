@@ -6,6 +6,7 @@ import { MAX_REMOVED, type DrawingsDoc, type FoldersDoc, type WatchDoc } from '.
 import { marketName } from '../state/oldNames';
 import { cleanEntry, isFolder, MAX_ENTRIES, ordered, type WatchEntry } from '../state/watchFolders';
 import { cleanPreset, ITEMS, okCharts, type Items } from './items';
+import { checkThemePack, type ThemePack } from '../theme';
 import { DEFAULT_WATCHLIST, migrateSymbolList, normalizeSymbolId } from '../data';
 
 /**
@@ -109,6 +110,18 @@ export function readFolders(raw: unknown): FoldersDoc | null {
   }
   if (new Set(items.map((e) => e.id)).size !== items.length) return null;
   return { items: ordered(items), t, removed };
+}
+
+/** The theme of the app, with its file: the other device may not have it. `t`: when it was chosen, 0 if before sync. */
+export interface ThemeDoc {
+  theme: ThemePack;
+  t: number;
+}
+export const packThemeDoc = (d: ThemeDoc): object => ({ v: VERSION, ...d });
+export function readThemeDoc(raw: unknown): ThemeDoc | null {
+  if (!isObj(raw) || raw.v !== VERSION || !isTime(raw.t)) return null;
+  const theme = checkThemePack(raw.theme);
+  return theme && { theme, t: raw.t };
 }
 
 /** The paper trading account and the device that runs it: only that one fills its orders. */

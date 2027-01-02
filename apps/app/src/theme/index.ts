@@ -87,6 +87,37 @@ export function installTheme(
   return loaded;
 }
 
+/** A theme as it travels to another device: by its id, and with its file unless it is a built-in one. */
+export interface ThemePack {
+  id: string;
+  toml?: string;
+  source?: ThemeSource;
+}
+/** Null: this theme is not on this device (any more). */
+export function packTheme(id: string): ThemePack | null {
+  if (builtin.has(id)) return { id };
+  const own = installed.has(id) ? readStored()[id] : undefined;
+  return own ? { id, toml: own.toml, source: own.source === 'file' ? 'file' : 'catalogue' } : null;
+}
+/** What another device sent. Null: made for a newer app, or not in order. */
+export function checkThemePack(raw: unknown): ThemePack | null {
+  const { id, toml, source } = (raw ?? {}) as Record<string, unknown>;
+  if (typeof id !== 'string') return null;
+  if (builtin.has(id)) return { id };
+  if (typeof toml !== 'string' || (source !== 'file' && source !== 'catalogue')) return null;
+  try {
+    return loadTheme(toml).theme.meta.id === id ? { id, toml, source } : null;
+  } catch {
+    return null;
+  }
+}
+/** False when there is no room for it. */
+export function unpackTheme({ id, toml, source }: ThemePack): boolean {
+  if (toml === undefined || readStored()[id]?.toml === toml) return true;
+  installTheme(toml, source ?? 'catalogue');
+  return readStored()[id]?.toml === toml;
+}
+
 export function removeTheme(id: string): void {
   if (!installed.delete(id)) return;
   const stored = readStored();

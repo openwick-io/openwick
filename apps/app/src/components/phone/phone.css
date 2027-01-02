@@ -190,8 +190,8 @@
   z-index: 30;
   display: flex;
   flex-direction: column;
+  /* No fading in: the chart behind it would flash up when one page replaces another. */
   background: var(--bg);
-  animation: ph-fade 0.14s var(--ease, ease-out);
 }
 .ph-page-head {
   flex: none;
@@ -593,6 +593,34 @@
   width: 40px;
   height: 40px;
 }
+/* A section of the settings looks like the other pages of the menu. */
+[data-form='phone'] .modal.page {
+  height: 100%;
+  max-height: 100%;
+  padding-top: env(safe-area-inset-top);
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+  animation: none;
+}
+[data-form='phone'] .modal.page .modal-head {
+  justify-content: flex-start;
+  gap: 4px;
+  height: 52px;
+  padding: 0 12px;
+  background: var(--surface);
+}
+[data-form='phone'] .modal.page .modal-head h2 {
+  font-size: 18px;
+}
+.ph-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 50px;
+  padding: 0 16px;
+  font-size: 15px;
+}
 /* The Marketplace uses the whole screen: sections as a strip, then the list, then the details. */
 [data-form='phone'] .modal-backdrop:has(.lib-layout) {
   padding: 0;
@@ -603,6 +631,7 @@
   padding-top: env(safe-area-inset-top);
   border-radius: 0;
   border: 0;
+  animation: none; /* a tab like the others */
 }
 [data-form='phone'] .modal:has(.lib-layout) .modal-body {
   flex: 1;

@@ -1,3 +1,4 @@
+import { packTheme, reloadInstalledThemes, unpackTheme } from '../theme';
 import {
   useEffect,
   useMemo,
@@ -93,9 +94,12 @@ export function useSync(o: {
     const ws = () => now.current.ws.current as Workspace;
     // Another window of the app may have saved other layouts or markets, by the user or by sync.
     const adopt = () => {
-      const saved = readJson<{ presets?: unknown; watchlist?: unknown; watchFolders?: unknown }>(
-        WORKSPACE_KEY,
-      );
+      const saved = readJson<{
+        presets?: unknown;
+        watchlist?: unknown;
+        watchFolders?: unknown;
+        theme?: unknown;
+      }>(WORKSPACE_KEY);
       if (!saved) return;
       const presets = sanitizePresets(saved.presets);
       if (!same(presets, sanitizePresets(JSON.parse(JSON.stringify(ws().presets))))) {
@@ -111,6 +115,14 @@ export function useSync(o: {
       if (!same(watchFolders, ws().watchFolders)) {
         notes.foldersApplied(watchFolders);
         flushSync(() => setWs((w) => ({ ...w, watchFolders })));
+      }
+      if (typeof saved.theme === 'string' && saved.theme !== ws().theme) {
+        flushSync(reloadInstalledThemes);
+        const theme = packTheme(saved.theme);
+        if (theme) {
+          notes.themeApplied(theme);
+          flushSync(() => setWs((w) => ({ ...w, theme: theme.id })));
+        }
       }
     };
     const readers: { [K in ItemKind]: () => Items[K][] } = {
@@ -183,6 +195,26 @@ export function useSync(o: {
         if (storageState().saving === 'ok') return true;
         notes.foldersApplied(before);
         flushSync(() => setWs((w) => ({ ...w, watchFolders: before })));
+        return false;
+      },
+      readTheme: () => {
+        flushSync(() => setWs((w) => w));
+        adopt();
+        return packTheme(ws().theme);
+      },
+      writeTheme: (theme) => {
+        const before = ws().theme;
+        notes.themeApplied(theme);
+        let room = true;
+        // Both at once, so that nothing in between looks like an edit.
+        flushSync(() => {
+          room = unpackTheme(theme);
+          if (room) setWs((w) => ({ ...w, theme: theme.id }));
+        });
+        if (room && storageState().saving === 'ok') return true;
+        const old = packTheme(before);
+        if (old) notes.themeApplied(old);
+        flushSync(() => setWs((w) => ({ ...w, theme: before })));
         return false;
       },
       setup: () => ({ tree: ws().tree, cells: ws().cells, sync: ws().sync }),

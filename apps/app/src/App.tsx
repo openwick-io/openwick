@@ -62,7 +62,7 @@ import { mostImportant } from './cloud/status';
 import { syncStatus } from './sync/status';
 import { notes } from './sync/notes';
 import { readJson, writeJson } from './lib/storage';
-import { applyTheme, getTheme, useThemeRevision } from './theme';
+import { applyTheme, getTheme, packTheme, useThemeRevision } from './theme';
 import { useScriptDraft } from './scripts/useScriptDraft';
 import { LIBRARY_URL_KEY, resolveLibraryUrl } from './scripts/library-url';
 import { coerceParams } from './scripts/params';
@@ -285,6 +285,7 @@ export function App() {
   const themeRevision = useThemeRevision();
   useEffect(() => {
     applyTheme(getTheme(ws.theme));
+    notes.theme(packTheme(ws.theme));
   }, [ws.theme, themeRevision]);
   const dp = useDrawingPrefs(chart, ws.magnet, (on) => update({ magnet: on }));
   // Undo history belongs to the focused cell.
@@ -325,7 +326,7 @@ export function App() {
     cells,
     toast,
     dismiss,
-    openSettings: () => setDialog({ kind: 'settings', market: true }),
+    openSettings: () => setDialog({ kind: 'settings', section: 'Account' }),
   });
   const syncState =
     !auth || init.embedded || forceDemo
@@ -333,8 +334,8 @@ export function App() {
       : syncStatus(sync.view, authState.status, authState.offline);
   // Every part of the cloud goes in here, and as a card into the account settings.
   const cloud = mostImportant([syncState]);
-  useSearchSettings(() => setDialog({ kind: 'settings', search: true }));
-  const openAccount = () => setDialog({ kind: 'settings', market: true });
+  useSearchSettings(() => setDialog({ kind: 'settings', section: 'Search' }));
+  const openAccount = () => setDialog({ kind: 'settings', section: 'Account' });
   // A sign-in that failed while the page was away (tampered state, denied) must be visible.
   useEffect(() => {
     if (authState.status === 'error' && !authState.offline) setDialog({ kind: 'auth' });
@@ -921,6 +922,7 @@ export function App() {
           onFavourites={(favouriteTimeframes) => update({ favouriteTimeframes })}
           onChartType={(chartType) => update({ chartType })}
           onIndicators={() => setDialog({ kind: 'indicators' })}
+          onChart={ws.studies.length + ws.scripts.length}
           onAlert={() => setDialog({ kind: 'alert' })}
           canUndo={history.current.canUndo}
           canRedo={history.current.canRedo}
@@ -976,7 +978,9 @@ export function App() {
           replayButton={<ReplayButton cell={fc} />}
           onScreenshot={screenshot}
           onExportCsv={exportCsv}
-          onSettings={() => setDialog({ kind: 'settings' })}
+          onSettings={(section) => setDialog({ kind: 'settings', section })}
+          showVolume={ws.showVolume}
+          onVolume={(showVolume) => update({ showVolume })}
           cloud={cloud}
           plan={syncState && sync.view.plan}
           onCloud={openAccount}
@@ -1084,6 +1088,7 @@ export function App() {
       )}
 
       <AppDialogs
+        phone={phone}
         onPublish={publish}
         dialog={dialog}
         setDialog={setDialog}

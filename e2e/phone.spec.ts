@@ -190,9 +190,18 @@ test.describe('phone layout', () => {
     }
     // The exit question is for the Android app only: a browser's back button never shows it.
     await expect(page.getByTestId('exit-confirm')).toHaveCount(0);
-    await page.getByTestId('ph-menu-settings').tap();
-    await expect(page.getByRole('dialog')).toBeVisible();
-    await page.getByRole('button', { name: 'About', exact: true }).tap();
+    // The settings are in the same menu: every section is one tap away, and back returns to it.
+    for (const s of ['Appearance', 'Search', 'Alerts', 'AI agents', 'Advanced']) {
+      await page.getByTestId(`ph-menu-settings-${s}`).tap();
+      await expect(
+        page.getByRole('dialog').getByRole('heading', { name: s, level: 2 }),
+      ).toBeVisible();
+      await expect(page.locator('.settings-nav')).toHaveCount(0);
+      await page.getByRole('dialog').getByRole('button', { name: 'Back' }).tap();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(page.getByTestId('ph-page-menu')).toBeVisible();
+    }
+    await page.getByTestId('ph-menu-settings-About').tap();
     // Settings shows the installed version, so people can tell which build they run.
     const { version } = JSON.parse(readFileSync('apps/app/package.json', 'utf8')) as {
       version: string;
@@ -207,6 +216,62 @@ test.describe('phone layout', () => {
     await page.getByTestId('ph-tab-alerts').tap();
     await expect(page.getByTestId('ph-page-alerts')).toBeVisible();
     await page.getByTestId('ph-tab-chart').tap();
+    await expect(page.getByTestId('ph-page-alerts')).toHaveCount(0);
+  });
+
+  test('the chart never shows up between two tabs', async ({ page }) => {
+    await openPhone(page);
+    await page.getByTestId('ph-tab-market').tap(); // loaded once
+    await page.locator('.lib-layout').waitFor();
+    await page.getByTestId('library-dialog').getByRole('button', { name: 'Close' }).first().tap();
+    await page.getByTestId('ph-tab-watchlist').tap();
+    await expect(page.getByTestId('ph-page-watchlist')).toBeVisible();
+    // Every frame: is the middle of the screen covered by something that is not see-through?
+    await page.evaluate(() => {
+      const w = window as unknown as { seen: string[]; frames: number };
+      w.seen = [];
+      w.frames = 0;
+      const look = () => {
+        w.frames++;
+        const top = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+        const cover = top?.closest('.ph-page, .modal:has(.lib-layout)');
+        if (!cover) w.seen.push(top?.className.toString() ?? 'nothing');
+        else {
+          const s = getComputedStyle(cover);
+          const box = cover.getBoundingClientRect();
+          if (s.opacity !== '1' || box.top > 60) w.seen.push(`${s.opacity} ${box.top}`);
+        }
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    for (const tab of ['alerts', 'menu', 'watchlist', 'market']) {
+      await page.getByTestId(`ph-tab-${tab}`).tap();
+      await page.waitForTimeout(300);
+    }
+    await page.getByTestId('library-dialog').getByRole('button', { name: 'Close' }).first().tap();
+    await page.waitForTimeout(200);
+    const r = await page.evaluate(() => {
+      const { seen, frames } = window as unknown as { seen: string[]; frames: number };
+      return { seen, frames };
+    });
+    expect(r.frames).toBeGreaterThan(20);
+    expect(r.seen).toEqual([]);
+    await expect(page.getByTestId('ph-page-watchlist')).toBeVisible(); // where it was opened
+  });
+
+  test('what is added in the Marketplace is shown on the chart', async ({ page }) => {
+    await openPhone(page);
+    await page.getByTestId('ph-tab-alerts').tap();
+    await page.getByTestId('ph-tab-market').tap();
+    const dialog = page.getByTestId('library-dialog');
+    await dialog
+      .getByRole('button', { name: /built-in/i })
+      .first()
+      .tap();
+    await dialog.locator('.lib-list li button').first().tap();
+    await dialog.getByRole('button', { name: /^add/i }).first().tap();
+    if (await dialog.count()) await dialog.getByRole('button', { name: 'Close' }).first().tap();
     await expect(page.getByTestId('ph-page-alerts')).toHaveCount(0);
   });
 

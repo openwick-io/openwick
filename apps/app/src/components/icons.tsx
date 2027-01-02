@@ -293,6 +293,33 @@ const PATHS = {
   stepForward: <path d="M7 6v12M9 12l8-6v12z" />,
   play: <path d="M8 5.5v13l11-6.5z" fill="currentColor" />,
   pause: <path d="M8 5.5v13M16 5.5v13" strokeWidth="3" />,
+  palette: (
+    <>
+      <path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 1.9-.9 1.6-2-.4-1.4.4-2.5 1.9-2.5h2c1.9 0 3-1.3 3-3.3C20.5 7.3 16.6 3.5 12 3.5z" />
+      <path d="M8 12h.01M10 8h.01M14.5 8h.01" strokeWidth="2.4" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 11v5M12 8h.01" />
+    </>
+  ),
+  agent: (
+    <>
+      <rect x="4.5" y="8" width="15" height="11" rx="2.5" />
+      <path d="M12 8V4.5M2.5 12.5v2.5M21.5 12.5v2.5" />
+      <path d="M9 13.5h.01M15 13.5h.01" strokeWidth="2.4" />
+    </>
+  ),
+  menu: (
+    <>
+      <rect x="4" y="4" width="6.5" height="6.5" rx="1.8" />
+      <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8" />
+      <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8" />
+      <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8" />
+    </>
+  ),
   more: <path d="M6 12h.01M12 12h.01M18 12h.01" strokeWidth="2.6" />,
   folder: (
     <path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5V17a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 17z" />

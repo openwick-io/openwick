@@ -89,6 +89,7 @@ export function Modal({
   testId,
   backClose = true,
   outside = true,
+  page = false,
 }: {
   title: ReactNode;
   onClose: () => void;
@@ -100,6 +101,8 @@ export function Modal({
   backClose?: boolean;
   /** A click next to the dialog closes it. Not where something typed would be lost. */
   outside?: boolean;
+  /** Fills a phone like the pages of its menu, with a way back instead of a cross. */
+  page?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
@@ -119,22 +122,35 @@ export function Modal({
     <div className="modal-backdrop" ref={backdrop}>
       <div
         ref={ref}
-        className="modal"
+        className={`modal${page ? ' page' : ''}`}
         role="dialog"
         aria-modal="true"
         data-testid={testId}
         style={{ width }}
       >
         <div className="modal-head">
+          {page && (
+            <button
+              type="button"
+              className="modal-close icon-btn"
+              aria-label="Back"
+              data-autofocus
+              onClick={onClose}
+            >
+              <Icon name="chevronRight" size={20} className="ph-back" />
+            </button>
+          )}
           <h2>{title}</h2>
-          <button
-            type="button"
-            className="modal-close icon-btn"
-            aria-label="Close"
-            onClick={onClose}
-          >
-            <Icon name="close" />
-          </button>
+          {!page && (
+            <button
+              type="button"
+              className="modal-close icon-btn"
+              aria-label="Close"
+              onClick={onClose}
+            >
+              <Icon name="close" />
+            </button>
+          )}
         </div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}

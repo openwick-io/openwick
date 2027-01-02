@@ -1,6 +1,6 @@
 import { toolIconSvg, type DrawingType } from '@openwick/chart';
 
-/** Icon for a drawing tool, generated from the tool's own geometry (see packages/chart/src/drawings/icon.ts). */
+/** Icon for a drawing tool, see packages/chart/src/drawings/toolIcons.ts. */
 export function ToolIcon({ type, size = 20 }: { type: DrawingType; size?: number }) {
   return (
     <svg
@@ -13,7 +13,7 @@ export function ToolIcon({ type, size = 20 }: { type: DrawingType; size?: number
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
-      // markup is produced from numbers by our own generator, never from user input
+      // our own fixed markup, never from user input
       dangerouslySetInnerHTML={{ __html: toolIconSvg(type) }}
     />
   );
