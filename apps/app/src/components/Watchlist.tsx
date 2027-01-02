@@ -24,7 +24,7 @@ import {
   type Watch,
   type WatchEntry,
 } from '../state/watchFolders';
-import { nicknameOf } from '../data/nicknames';
+import { useNicknameOf } from '../state/nicknames';
 import { SymbolSearch } from './DataSourceSearch';
 import { Icon, type IconName } from './icons';
 import { Row, Sheet } from './phone/Sheet';
@@ -65,6 +65,7 @@ export function Watchlist(p: {
 }) {
   const { ticks, flash } = useTickers(p.symbols, p.demo);
   const { folders, loose } = useMemo(() => group(p.symbols, p.folders), [p.symbols, p.folders]);
+  const nicknameOf = useNicknameOf();
   const [naming, setNaming] = useState<Naming | null>(null);
   const [menu, setMenu] = useState<(Item & { x: number; y: number }) | null>(null);
   const body = useRef<HTMLTableSectionElement>(null);

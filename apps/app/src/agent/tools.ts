@@ -58,6 +58,7 @@ import {
   type Watch,
 } from '../state/watchFolders';
 import { searchMarkets } from '../data/search';
+import { searchOptions, searchPrefs } from '../state/nicknames';
 import definitions from '../../../../crates/mcp/tools.json';
 import { loadHistory } from './history';
 import { agentStore, type AgentRunner, type ToolInfo } from './store';
@@ -301,7 +302,7 @@ async function searchSymbols(a: Args) {
       }),
     ),
   );
-  const hits = searchMarkets(lists.flat(), q);
+  const hits = searchMarkets(lists.flat(), q, undefined, searchOptions(searchPrefs()));
   return {
     found: hits.length,
     markets: hits.slice(0, 40).map((s) => ({

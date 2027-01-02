@@ -41,14 +41,25 @@ function target(
   n: Nickname,
   byId: Map<string, SourceSymbol>,
   waiting: (s: SourceId) => boolean,
+  prefer: SourceId | null,
 ): SourceSymbol | undefined {
-  for (const id of n.ids) {
+  const liked = (id: string) => parseSymbolId(id).source === prefer;
+  for (const id of [...n.ids.filter(liked), ...n.ids.filter((x) => !liked(x))]) {
     const m = byId.get(id);
     if (m) return m;
     if (waiting(parseSymbolId(id).source)) return undefined;
   }
   return undefined;
 }
+
+export interface SearchOptions {
+  nicknames: readonly Nickname[];
+  /** Tickers of stocks and funds as nicknames. */
+  stocks: boolean;
+  /** The exchange a nickname opens when it has the market. */
+  prefer: SourceId | null;
+}
+const USUAL: SearchOptions = { nicknames: NICKNAMES, stocks: true, prefer: null };
 
 /**
  * The markets that fit, best first; of the same rank in the order given. What a nickname stands for comes first, then
@@ -58,6 +69,7 @@ export function searchMarkets(
   list: SourceSymbol[],
   text: string,
   waiting: (s: SourceId) => boolean = () => false,
+  { nicknames, stocks, prefer }: SearchOptions = USUAL,
 ): Found[] {
   const query = text.trim().toUpperCase();
   if (!query) return list;
@@ -79,27 +91,29 @@ export function searchMarkets(
   const add = (n: Nickname, how: 1 | 2, stock: boolean) => {
     // The markets of a stock are only known from the lists, so every exchange before its first one has to be there.
     const first = SOURCE_IDS.indexOf(parseSymbolId(n.ids[0] as string).source);
-    const early = stock && SOURCE_IDS.slice(0, first).some(waiting);
-    const m = early ? undefined : target(n, byId, waiting);
-    if (m) {
-      nicks.set(m.id, { ticker: n.ticker, name: n.name });
+    const before = prefer ? [prefer, ...SOURCE_IDS.slice(0, first)] : SOURCE_IDS.slice(0, first);
+    const early = stock && before.some(waiting);
+    const m = early ? undefined : target(n, byId, waiting, prefer);
+    // Two names for one market: the first is the one of the user.
+    if (m && !nicks.has(m.id)) {
+      nicks.set(m.id, { ticker: n.ticker, name: n.name || (m.title ?? m.name) });
       // `T` is AT&T and a coin: a stock does not go before the coin.
       const coinFirst = stock && n.ticker === query && direct.length > 0;
       (how === 2 && !coinFirst ? exact : begun).push(m);
     }
     if (how === 1 || stock) return;
     (n.coin ? coins : same).push(
-      ...n.ids.flatMap((id) => byId.get(id) ?? []),
+      ...[...n.ids, ...(n.others ?? [])].flatMap((id) => byId.get(id) ?? []),
       ...n.related.flatMap((b) =>
         list.filter((x) => isPerp(x.symbol) && plain(x.base.toUpperCase()) === b),
       ),
     );
   };
-  for (const n of NICKNAMES) {
+  for (const n of nicknames) {
     const how = fits(n, query);
     if (how) add(n, how, false);
   }
-  for (const n of stockNicknames(list)) {
+  for (const n of stocks ? stockNicknames(list) : []) {
     const how = fits(n, query);
     if (how) add(n, how, true);
   }

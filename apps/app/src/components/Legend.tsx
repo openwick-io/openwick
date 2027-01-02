@@ -9,7 +9,7 @@ import {
 import { useCrosshairIndex } from '../state/crosshair';
 import type { ComputedStudy } from '../studies/build';
 import { displaySymbol, sourceOf, SOURCES } from '../data';
-import { nicknameOf } from '../data/nicknames';
+import { useNicknameOf } from '../state/nicknames';
 import { Icon } from './icons';
 
 export function fmt(v: number | undefined, precision: Precision, pricePrec: number): string {
@@ -98,6 +98,7 @@ export function Legend(p: {
   onRemove(id: string): void;
 }) {
   const hoverIndex = useCrosshairIndex(p.cell ?? 0);
+  const nicknameOf = useNicknameOf();
   const candles = p.candlesRef.current;
   if (!p.layout || candles.length === 0) return null;
   const index = hoverIndex ?? candles.length - 1;
@@ -113,7 +114,7 @@ export function Legend(p: {
       {main && (
         <div className="legend" style={{ top: main.top + 6, maxWidth: p.layout.plotWidth - 16 }}>
           <div className="legend-row head">
-            {nick && <span className="legend-symbol-name">{nick.name}</span>}
+            {nick && <span className="legend-symbol-name">{nick.name || nick.ticker}</span>}
             <span className="legend-symbol">{displaySymbol(p.symbol)}</span>
             <span className="source-tag">{SOURCES[sourceOf(p.symbol)].short}</span>
             <span className="legend-dot">·</span>

@@ -91,6 +91,53 @@ test('a chart without a market says so and searches for its own chart', async ({
   await expect(page.getByTestId('cell-1').locator('.err-title')).toHaveCount(0);
 });
 
+test('nicknames can be added, renamed and turned off', async ({ page }) => {
+  await fakeBinance(page);
+  await page.goto('/?symbol=BTCUSDT&tf=1h');
+  const open = async () => {
+    await page.locator('.symbol-btn').click();
+    await page.getByTestId('search-settings-open').click();
+  };
+  const box = page.getByLabel('Search symbol');
+  await open();
+  const form = page.getByTestId('nick-form');
+  await page.getByTestId('nick-add').click();
+  await form.getByLabel('Nickname').fill('nasdaq');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form.getByRole('alert')).toHaveText('Pick a market.');
+  await form.getByLabel('Search a market').fill('qqq');
+  await page.getByTestId('nick-hit-binance:QQQUSDT.P').click();
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByTestId('nick-own:NASDAQ')).toContainText('QQQUSDT.P');
+  await page.getByTestId('nick-BTC').click();
+  await form.getByLabel('Nickname').fill('NASDAQ');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form.getByRole('alert')).toHaveText('NASDAQ is already a nickname.');
+  await form.getByLabel('Nickname').fill('King');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByTestId('nick-BTC')).toContainText('KING');
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('.symbol-btn')).toContainText('KING');
+
+  await page.reload(); // saved
+  await page.locator('.symbol-btn').click();
+  await box.fill('nasdaq');
+  await expect(page.getByRole('option').first()).toContainText('NASDAQ');
+  await box.press('Enter');
+  await expect(page.locator('.legend-symbol')).toHaveText('QQQUSDT.P');
+  await expect(page.locator('.symbol-btn')).toContainText('NASDAQ');
+
+  await open();
+  await page.getByTestId('nick-BTC').click();
+  await form.getByRole('button', { name: 'Reset' }).click();
+  await expect(page.getByTestId('nick-BTC')).toContainText('Bitcoin');
+  await page.getByTestId('nick-own:NASDAQ').click();
+  await form.getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByTestId('nick-own:NASDAQ')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('.symbol-btn')).toContainText('QQQUSDT.P');
+});
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   test('the button opens the search as well', async ({ page }) => {

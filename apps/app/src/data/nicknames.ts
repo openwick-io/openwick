@@ -13,6 +13,8 @@ export interface Nickname {
   words: string[];
   /** The same thing on different exchanges, best first: by trading volume and history, looked up 2027-01-02. */
   ids: string[];
+  /** The same thing, but not to be opened instead. */
+  others?: string[];
   /** Close, but with another price (a fund, a token): listed below and never opened instead. */
   related: string[];
   coin?: boolean;
@@ -65,15 +67,13 @@ const COINS: Nickname[] = CURATED_SYMBOLS.map(({ base, name }) => ({
 }));
 export const NICKNAMES: readonly Nickname[] = [...REAL, ...COINS];
 
-const byId = new Map(REAL.flatMap((n) => n.ids.map((id) => [id, n] as const)));
-/** The nickname of a market that is no coin: nobody reads gold in `XAUUSDT.P`. Coins are known by their own name. */
-export const nicknameOf = (id: string): Nickname | undefined => byId.get(id);
+const known = new Set(REAL.flatMap((n) => n.ids));
 
 /** Stocks and funds need no table: the exchanges say which they are, and their ticker is the nickname. */
 export function stockNicknames(markets: SourceSymbol[]): Nickname[] {
   const out = new Map<string, Nickname>();
   for (const m of markets) {
-    if (!m.title || m.quote !== 'USDT' || !m.symbol.endsWith('.P') || byId.has(m.id)) continue;
+    if (!m.title || m.quote !== 'USDT' || !m.symbol.endsWith('.P') || known.has(m.id)) continue;
     const ticker = plain(m.base);
     const n = out.get(ticker);
     if (n) n.ids.push(m.id);

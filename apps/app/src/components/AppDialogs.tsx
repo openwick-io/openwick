@@ -29,7 +29,7 @@ export type AppDialog =
   | { kind: 'indicators' }
   | { kind: 'study'; id: string }
   | { kind: 'script'; id: string }
-  | { kind: 'settings'; market?: boolean; agents?: boolean }
+  | { kind: 'settings'; market?: boolean; agents?: boolean; search?: boolean }
   | { kind: 'auth' }
   | { kind: 'text'; id: string; text: string }
   | { kind: 'alert'; alertId?: string; price?: number; drawingId?: string };
@@ -231,6 +231,7 @@ export function AppDialogs({
           }}
           focusMarket={dialog.market === true}
           focusAgents={dialog.agents === true}
+          focusSearch={dialog.search === true}
           libraryUrl={library.setting}
           libraryUrlLocked={library.locked}
           onLibraryUrl={(u) => {
