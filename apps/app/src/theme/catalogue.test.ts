@@ -120,6 +120,17 @@ describe('loadThemeCatalogue', () => {
     await expect(cat.download(cat.entries[0] as ThemeEntry)).rejects.toThrow(/does not match/);
   });
 
+  it('uses the bundled copy when the index and the files of the CDN do not fit', async () => {
+    // An index from before an update, and the file from after it.
+    const old = NORD.replace('version = "1.0.0"', 'version = "0.9.0"');
+    const index = JSON.stringify({ format: 1, themes: [await entryFor('nord', old, '0.9.0')] });
+    const fetcher = serve({ 'index.json': index, 'themes/nord.toml': NORD + '# newer\n' });
+    const cat = await loadThemeCatalogue({ baseUrl: BASE, loadSnapshot, fetcher });
+    expect(await cat.download(cat.entries[0] as ThemeEntry)).toBe(NORD);
+    // And neither comes from the browser's own cache without asking.
+    for (const [, init] of vi.mocked(fetcher).mock.calls) expect(init?.cache).toBe('no-cache');
+  });
+
   it('does not use a bundled file that differs from the live index', async () => {
     const newer = NORD.replace('version = "1.0.0"', 'version = "1.1.0"');
     const index = JSON.stringify({ format: 1, themes: [await entryFor('nord', newer, '1.1.0')] });

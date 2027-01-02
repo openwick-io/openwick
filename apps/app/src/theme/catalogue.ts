@@ -82,7 +82,12 @@ export async function sha256Hex(text: string): Promise<string> {
 }
 
 async function get(url: string, fetcher: typeof fetch, as: 'json' | 'text'): Promise<unknown> {
-  const res = await fetcher(url, { signal: AbortSignal.timeout(8000), credentials: 'omit' });
+  const res = await fetcher(url, {
+    signal: AbortSignal.timeout(8000),
+    credentials: 'omit',
+    // The CDN lets browsers keep files for a week: an old index does not fit newer files.
+    cache: 'no-cache',
+  });
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   return as === 'json' ? res.json() : res.text();
 }
@@ -118,11 +123,21 @@ export async function loadThemeCatalogue(o: {
     live,
     async download(entry) {
       // the bundled copy needs no network when it is the version the index lists
-      const local = await verified(entry, (await bundled().catch(() => null))?.sources[entry.id]);
+      const own = await bundled().catch(() => null);
+      const local = await verified(entry, own?.sources[entry.id]);
       if (local) return local;
-      const remote = await verified(entry, await get(`${base}/${entry.path}`, fetcher, 'text'));
-      if (!remote) throw new Error(`${entry.name}: the download does not match the index`);
-      return remote;
+      try {
+        const remote = await verified(entry, await get(`${base}/${entry.path}`, fetcher, 'text'));
+        if (remote) return remote;
+        throw new Error(`${entry.name}: the download does not match the index`);
+      } catch (e) {
+        // For some hours after an update the CDN can serve an index and files that do not fit. The copy that came with
+        // the app is a good one, checked against its own index.
+        const mine = own && parseIndex(own.index).find((t) => t.id === entry.id);
+        const safe = mine && (await verified(mine, own.sources[mine.id]));
+        if (safe) return safe;
+        throw e;
+      }
     },
   };
 }

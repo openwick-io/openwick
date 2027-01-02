@@ -325,7 +325,7 @@ export function App() {
     cells,
     toast,
     dismiss,
-    openSettings: () => setDialog({ kind: 'settings', market: true }),
+    openSettings: () => setDialog({ kind: 'settings', section: 'Account' }),
   });
   const syncState =
     !auth || init.embedded || forceDemo
@@ -333,8 +333,8 @@ export function App() {
       : syncStatus(sync.view, authState.status, authState.offline);
   // Every part of the cloud goes in here, and as a card into the account settings.
   const cloud = mostImportant([syncState]);
-  useSearchSettings(() => setDialog({ kind: 'settings', search: true }));
-  const openAccount = () => setDialog({ kind: 'settings', market: true });
+  useSearchSettings(() => setDialog({ kind: 'settings', section: 'Search' }));
+  const openAccount = () => setDialog({ kind: 'settings', section: 'Account' });
   // A sign-in that failed while the page was away (tampered state, denied) must be visible.
   useEffect(() => {
     if (authState.status === 'error' && !authState.offline) setDialog({ kind: 'auth' });
@@ -977,7 +977,9 @@ export function App() {
           replayButton={<ReplayButton cell={fc} />}
           onScreenshot={screenshot}
           onExportCsv={exportCsv}
-          onSettings={() => setDialog({ kind: 'settings' })}
+          onSettings={(section) => setDialog({ kind: 'settings', section })}
+          showVolume={ws.showVolume}
+          onVolume={(showVolume) => update({ showVolume })}
           cloud={cloud}
           plan={syncState && sync.view.plan}
           onCloud={openAccount}
@@ -1085,6 +1087,7 @@ export function App() {
       )}
 
       <AppDialogs
+        phone={phone}
         onPublish={publish}
         dialog={dialog}
         setDialog={setDialog}

@@ -24,6 +24,8 @@ import { SymbolSearch } from '../DataSourceSearch';
 import { Icon, type IconName } from '../icons';
 import { ToolIcon } from '../ToolIcon';
 import { Account, CHART_TYPE_META } from '../TopBar';
+import type { SettingsSection } from '../Dialogs';
+import { Switch } from '../ui';
 import { Row, Sheet, useBackClose } from './Sheet';
 import './phone.css';
 
@@ -34,6 +36,16 @@ type SheetId = null | 'timeframe' | 'chartType' | 'draw';
 const GROUPS = toolGroups();
 const LABEL = new Map(GROUPS.flatMap((g) => g.tools.map((t) => [t.type, t.label] as const)));
 const isDrawing = (t: DrawingTool): t is DrawingType => t !== 'cursor' && t !== 'crosshair';
+
+/** The settings are part of the menu. The account is at its top, and the chart has its own group. */
+const SETTINGS: [SettingsSection, IconName][] = [
+  ['Appearance', 'palette'],
+  ['Search', 'search'],
+  ['Alerts', 'bell'],
+  ['AI agents', 'agent'],
+  ['Advanced', 'settings'],
+  ['About', 'info'],
+];
 
 const PAGE_TITLE: Record<MenuPage, string> = {
   trade: 'Trade',
@@ -107,7 +119,9 @@ export interface PhoneShellProps {
   replayButton: ReactNode;
   onScreenshot(): void;
   onExportCsv(): void;
-  onSettings(): void;
+  onSettings(section: SettingsSection): void;
+  showVolume: boolean;
+  onVolume(v: boolean): void;
 
   market: MarketState;
   marketMode: 'web' | 'token' | 'mock' | null;
@@ -414,16 +428,17 @@ function MenuList(p: PhoneShellProps & { onPage(pg: MenuPage): void }) {
         />
       </div>
 
-      {p.cloud && (
-        <Row
-          icon={<CloudIcon kind={p.cloud.kind} size={20} />}
-          chevron
-          onClick={p.onCloud}
-          testId="ph-menu-cloud"
-        >
-          {p.cloud.text}
-        </Row>
-      )}
+      <Row
+        icon={
+          p.cloud ? <CloudIcon kind={p.cloud.kind} size={20} /> : <Icon name="user" size={20} />
+        }
+        detail={p.cloud?.text}
+        chevron
+        onClick={() => p.onSettings('Account')}
+        testId="ph-menu-account"
+      >
+        Account and sync
+      </Row>
 
       <h3 className="ph-section">Chart</h3>
       <div className="ph-seg" role="group" aria-label="Price scale">
@@ -452,6 +467,10 @@ function MenuList(p: PhoneShellProps & { onPage(pg: MenuPage): void }) {
           <Icon name="redo" size={20} />
         </button>
       </div>
+      <label className="ph-setting">
+        <span>Volume</span>
+        <Switch checked={p.showVolume} onChange={p.onVolume} label="Show volume" />
+      </label>
       <Row icon={<Icon name="camera" size={20} />} onClick={p.onScreenshot}>
         Save a snapshot (PNG)
       </Row>
@@ -518,14 +537,18 @@ function MenuList(p: PhoneShellProps & { onPage(pg: MenuPage): void }) {
         Data window
       </Row>
 
-      <h3 className="ph-section">App</h3>
-      <Row
-        icon={<Icon name="settings" size={20} />}
-        onClick={p.onSettings}
-        testId="ph-menu-settings"
-      >
-        Settings
-      </Row>
+      <h3 className="ph-section">Settings</h3>
+      {SETTINGS.map(([section, icon]) => (
+        <Row
+          key={section}
+          icon={<Icon name={icon} size={20} />}
+          chevron
+          onClick={() => p.onSettings(section)}
+          testId={`ph-menu-settings-${section}`}
+        >
+          {section}
+        </Row>
+      ))}
     </div>
   );
 }

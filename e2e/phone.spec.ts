@@ -190,9 +190,18 @@ test.describe('phone layout', () => {
     }
     // The exit question is for the Android app only: a browser's back button never shows it.
     await expect(page.getByTestId('exit-confirm')).toHaveCount(0);
-    await page.getByTestId('ph-menu-settings').tap();
-    await expect(page.getByRole('dialog')).toBeVisible();
-    await page.getByRole('button', { name: 'About', exact: true }).tap();
+    // The settings are in the same menu: every section is one tap away, and back returns to it.
+    for (const s of ['Appearance', 'Search', 'Alerts', 'AI agents', 'Advanced']) {
+      await page.getByTestId(`ph-menu-settings-${s}`).tap();
+      await expect(
+        page.getByRole('dialog').getByRole('heading', { name: s, level: 2 }),
+      ).toBeVisible();
+      await expect(page.locator('.settings-nav')).toHaveCount(0);
+      await page.getByRole('dialog').getByRole('button', { name: 'Back' }).tap();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(page.getByTestId('ph-page-menu')).toBeVisible();
+    }
+    await page.getByTestId('ph-menu-settings-About').tap();
     // Settings shows the installed version, so people can tell which build they run.
     const { version } = JSON.parse(readFileSync('apps/app/package.json', 'utf8')) as {
       version: string;

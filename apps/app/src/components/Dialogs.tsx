@@ -264,7 +264,7 @@ const SETTINGS_SECTIONS = [
   'Advanced',
   'About',
 ] as const;
-type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function SettingsDialog(p: {
   theme: ThemeName;
@@ -276,9 +276,9 @@ export function SettingsDialog(p: {
   platformUrl: string;
   /** Returns false when the URL is invalid. */
   onPlatformUrl(url: string): boolean;
-  focusMarket: boolean;
-  focusAgents: boolean;
-  focusSearch: boolean;
+  section?: SettingsSection;
+  /** On a phone the menu lists the sections, and each is a page of its own. */
+  page: boolean;
   libraryUrl: string;
   libraryUrlLocked: boolean;
   onLibraryUrl(url: string): void;
@@ -287,34 +287,28 @@ export function SettingsDialog(p: {
   onDisconnect(): void;
   onClose(): void;
 }) {
-  const [section, setSection] = useState<SettingsSection>(
-    p.focusMarket
-      ? 'Account'
-      : p.focusAgents
-        ? 'AI agents'
-        : p.focusSearch
-          ? 'Search'
-          : 'Appearance',
-  );
+  const [section, setSection] = useState<SettingsSection>(p.section ?? 'Appearance');
   const [platform, setPlatform] = useState(p.platformUrl);
   const [platformError, setPlatformError] = useState(false);
   const [libUrl, setLibUrl] = useState(p.libraryUrl);
   return (
-    <Modal title="Settings" onClose={p.onClose} width={780}>
+    <Modal title={p.page ? section : 'Settings'} onClose={p.onClose} width={780} page={p.page}>
       <div className="settings settings-layout">
-        <nav className="settings-nav" aria-label="Settings sections">
-          {SETTINGS_SECTIONS.map((name) => (
-            <button
-              key={name}
-              type="button"
-              className={section === name ? 'active' : ''}
-              aria-current={section === name ? 'page' : undefined}
-              onClick={() => setSection(name)}
-            >
-              {name}
-            </button>
-          ))}
-        </nav>
+        {!p.page && (
+          <nav className="settings-nav" aria-label="Settings sections">
+            {SETTINGS_SECTIONS.map((name) => (
+              <button
+                key={name}
+                type="button"
+                className={section === name ? 'active' : ''}
+                aria-current={section === name ? 'page' : undefined}
+                onClick={() => setSection(name)}
+              >
+                {name}
+              </button>
+            ))}
+          </nav>
+        )}
         <div className="settings-page" key={section}>
           {section === 'Appearance' && <ThemePicker theme={p.theme} onTheme={p.onTheme} />}
           {section === 'Chart' && (

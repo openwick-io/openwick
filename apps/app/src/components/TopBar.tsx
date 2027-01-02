@@ -267,7 +267,7 @@ export function Account({
               rel="noreferrer"
               data-testid="auth-manage"
             >
-              <Icon name="settings" size={18} />
+              <Icon name="user" size={18} />
               <span>Manage account</span>
             </a>
             {mode !== 'mock' && (

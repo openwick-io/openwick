@@ -23,7 +23,7 @@ export function useAgentHost(
           agentStore.get().mode === 'control'
             ? 'It can see and change your charts, scripts and alerts.'
             : 'It can see your charts, scripts and alerts.',
-        onClick: () => setDialog({ kind: 'settings', agents: true }),
+        onClick: () => setDialog({ kind: 'settings', section: 'AI agents' }),
       });
     void import('./tools').then(({ TOOL_INFO, createRunner }) => {
       if (!live) return;
