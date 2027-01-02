@@ -16,6 +16,7 @@ import { alertStore } from './alerts/store';
 import { useAlerts } from './alerts/useAlerts';
 import { useAgentHost } from './agent/useAgentHost';
 import { BottomPanel, SignalsLog } from './components/BottomPanel';
+import { useSearchSettings } from './components/DataSourceSearch';
 import { PhoneShell } from './components/phone/PhoneShell';
 import { PhoneDrawingBar } from './components/phone/PhoneDrawingBar';
 import { useFormFactor } from './lib/formFactor';
@@ -332,6 +333,7 @@ export function App() {
       : syncStatus(sync.view, authState.status, authState.offline);
   // Every part of the cloud goes in here, and as a card into the account settings.
   const cloud = mostImportant([syncState]);
+  useSearchSettings(() => setDialog({ kind: 'settings', search: true }));
   const openAccount = () => setDialog({ kind: 'settings', market: true });
   // A sign-in that failed while the page was away (tampered state, denied) must be visible.
   useEffect(() => {

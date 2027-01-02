@@ -13,6 +13,7 @@ import { DEFAULT_LIBRARY_URL } from '../scripts/library-url';
 import { coerceParams, paramFields } from '../scripts/params';
 import type { ParamValue } from '../scripts/types';
 import { DEFAULT_SITE_URL } from '../market';
+import { SearchSettings } from './SearchSettings';
 import { AlertsCloudCard, BackgroundAlerts } from './BackgroundAlerts';
 import { Modal, Switch } from './ui';
 import { version as APP_VERSION } from '../../package.json';
@@ -256,6 +257,7 @@ export function TextDialog({
 const SETTINGS_SECTIONS = [
   'Appearance',
   'Chart',
+  'Search',
   'Alerts',
   'AI agents',
   'Account',
@@ -276,6 +278,7 @@ export function SettingsDialog(p: {
   onPlatformUrl(url: string): boolean;
   focusMarket: boolean;
   focusAgents: boolean;
+  focusSearch: boolean;
   libraryUrl: string;
   libraryUrlLocked: boolean;
   onLibraryUrl(url: string): void;
@@ -285,7 +288,13 @@ export function SettingsDialog(p: {
   onClose(): void;
 }) {
   const [section, setSection] = useState<SettingsSection>(
-    p.focusMarket ? 'Account' : p.focusAgents ? 'AI agents' : 'Appearance',
+    p.focusMarket
+      ? 'Account'
+      : p.focusAgents
+        ? 'AI agents'
+        : p.focusSearch
+          ? 'Search'
+          : 'Appearance',
   );
   const [platform, setPlatform] = useState(p.platformUrl);
   const [platformError, setPlatformError] = useState(false);
@@ -316,6 +325,7 @@ export function SettingsDialog(p: {
               </label>
             </section>
           )}
+          {section === 'Search' && <SearchSettings />}
           {section === 'Alerts' && (
             <section>
               <BackgroundAlerts />

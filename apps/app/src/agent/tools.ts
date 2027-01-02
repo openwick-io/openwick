@@ -57,6 +57,8 @@ import {
   renameFolder,
   type Watch,
 } from '../state/watchFolders';
+import { searchMarkets } from '../data/search';
+import { searchOptions, searchPrefs } from '../state/nicknames';
 import definitions from '../../../../crates/mcp/tools.json';
 import { loadHistory } from './history';
 import { agentStore, type AgentRunner, type ToolInfo } from './store';
@@ -286,8 +288,12 @@ function screenshot(h: AgentHost) {
 // ---------------------------------------------------------------- market data
 
 async function searchSymbols(a: Args) {
-  const q = need(str(a, 'query'), 'query').trim().toLowerCase();
-  const only = oneOf(a, 'source', SOURCE_IDS);
+  const typed = need(str(a, 'query'), 'query').trim();
+  // `bybit:gold`
+  const at = typed.indexOf(':');
+  const prefix = SOURCE_IDS.find((s) => s === typed.slice(0, Math.max(0, at)).toLowerCase());
+  const q = prefix ? typed.slice(at + 1) : typed;
+  const only = prefix ?? oneOf(a, 'source', SOURCE_IDS);
   const lists = await Promise.all(
     (only ? [only] : availableSources()).map((s) =>
       listSourceSymbols(s).catch((): SourceSymbol[] => {
@@ -296,16 +302,16 @@ async function searchSymbols(a: Args) {
       }),
     ),
   );
-  const hits = lists
-    .flat()
-    .filter((s) => `${s.id} ${s.base}/${s.quote} ${s.name ?? ''}`.toLowerCase().includes(q));
-  // `eth` should find ETH before everything that merely contains it.
-  hits.sort((x, y) => Number(y.base.toLowerCase() === q) - Number(x.base.toLowerCase() === q));
+  const hits = searchMarkets(lists.flat(), q, undefined, searchOptions(searchPrefs()));
   return {
     found: hits.length,
-    markets: hits
-      .slice(0, 40)
-      .map((s) => ({ symbol: s.id, base: s.base, quote: s.quote, name: s.name })),
+    markets: hits.slice(0, 40).map((s) => ({
+      symbol: s.id,
+      base: s.base,
+      quote: s.quote,
+      name: s.name,
+      ...(s.nick ? { nickname: s.nick.ticker } : {}),
+    })),
   };
 }
 

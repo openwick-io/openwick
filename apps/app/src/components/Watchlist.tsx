@@ -24,7 +24,9 @@ import {
   type Watch,
   type WatchEntry,
 } from '../state/watchFolders';
+import { useNicknameOf } from '../state/nicknames';
 import { SymbolSearch } from './DataSourceSearch';
+import { SymbolLogo } from './SymbolLogo';
 import { Icon, type IconName } from './icons';
 import { Row, Sheet } from './phone/Sheet';
 import { Panel } from './Sidebar';
@@ -64,6 +66,7 @@ export function Watchlist(p: {
 }) {
   const { ticks, flash } = useTickers(p.symbols, p.demo);
   const { folders, loose } = useMemo(() => group(p.symbols, p.folders), [p.symbols, p.folders]);
+  const nicknameOf = useNicknameOf();
   const [naming, setNaming] = useState<Naming | null>(null);
   const [menu, setMenu] = useState<(Item & { x: number; y: number }) | null>(null);
   const body = useRef<HTMLTableSectionElement>(null);
@@ -73,7 +76,9 @@ export function Watchlist(p: {
   const toggle = (id: string) => setOpen(id, p.closed.includes(id));
   const blockOf = (id: string) => folders.find((f) => f.id === id);
   const labelOf = (x: Item) =>
-    x.kind === 'folder' ? (blockOf(x.id)?.name ?? '') : symbolParts(x.id).base;
+    x.kind === 'folder'
+      ? (blockOf(x.id)?.name ?? '')
+      : (nicknameOf(x.id)?.ticker ?? symbolParts(x.id).base);
 
   /** Where it lands when it is dropped here. */
   const dropAt = (item: Item, x: number, y: number): Drop | null => {
@@ -152,7 +157,8 @@ export function Watchlist(p: {
   const symbolRow = (s: string, folder: string) => {
     const t = ticks[s];
     const dir = t ? (t.changePct >= 0 ? 'up' : 'down') : '';
-    const { base, quote } = symbolParts(s);
+    const nick = nicknameOf(s);
+    const { base, quote } = nick ? { base: nick.ticker, quote: '' } : symbolParts(s);
     return (
       <tr
         key={s}
@@ -164,7 +170,7 @@ export function Watchlist(p: {
         {...gestures({ kind: 'symbol', id: s })}
       >
         <td>
-          <span className="coin-dot" style={{ background: `hsl(${hue(s)} 65% 55%)` }} />
+          <SymbolLogo id={s} size={22} />
           {base}
           {quote && <small>/{quote}</small>}
           <span className="wl-ex" data-testid="source-tag">
@@ -641,10 +647,4 @@ function RowMenu(p: {
     </div>,
     document.body,
   );
-}
-
-function hue(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
-  return h;
 }

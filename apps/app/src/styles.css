@@ -790,17 +790,43 @@ button.link {
   color: var(--muted);
   font-size: 11.5px;
 }
-.coin-badge {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
+.symbol-logo {
+  position: relative;
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
+}
+.symbol-logo img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+/* Two currencies: the first one in front. */
+.symbol-logo.two img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 68%;
+  height: 68%;
+}
+.symbol-logo.two img + img {
+  top: auto;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  z-index: 0;
+}
+.symbol-logo.text {
+  border-radius: 50%;
   background: var(--surface-3);
-  font-size: 10px;
-  font-weight: 700;
   color: var(--text);
+  font-weight: 700;
+  line-height: 1;
+}
+.symbol-logo.colour {
+  color: #fff;
 }
 
 /* ---------------------------------------------------------------- drawing toolbar */
@@ -960,7 +986,7 @@ table {
 }
 .wl-ex {
   display: block;
-  margin: 1px 0 0 16px;
+  margin: 1px 0 0;
   color: var(--muted);
   font-size: 11px;
   font-weight: 400;
@@ -988,13 +1014,9 @@ table {
   width: 28px;
   padding: 0 6px 0 0;
 }
-.coin-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-right: 8px;
-  vertical-align: 1px;
+.wl .symbol-logo {
+  float: left;
+  margin: 5px 8px 0 0;
 }
 .row-remove {
   display: inline-flex;
@@ -1467,6 +1489,10 @@ table {
   overflow: hidden;
   font-size: 13px;
   pointer-events: none;
+}
+.legend-symbol-name {
+  font-weight: 600;
+  color: var(--text);
 }
 .legend-symbol {
   font-weight: 700;

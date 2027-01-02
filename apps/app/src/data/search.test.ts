@@ -4,7 +4,10 @@ import { parseBitgetSymbols } from './bitget';
 import { parseBitunixSymbols } from './bitunix';
 import { parseBybitSymbols } from './bybit';
 import { parseKrakenPerps } from './kraken';
+import { sourceSymbol, type SourceSymbol } from './exchange-common';
+import { NICKNAMES } from './nicknames';
 import { searchMarkets } from './search';
+import { normalizeSymbolId } from './sources';
 
 const bn = (symbol: string, contractType?: string, status = 'TRADING') => ({
   symbol,
@@ -127,6 +130,75 @@ describe('the symbol search', () => {
     expect(find('nasdaqusdt')).toEqual([]);
     expect(find('OLD')).toEqual([]);
     expect(find('')).toHaveLength(all.length);
+  });
+});
+
+describe('nicknames', () => {
+  const perp = (source: string, base: string, title?: string) =>
+    sourceSymbol(source, `${base}USDT`, base, 'USDT', true, undefined, title);
+  const gold = [
+    perp('bitget', 'XAU', 'Gold'),
+    perp('bybit', 'XAU', 'Gold'),
+    perp('binance', 'PAXG', 'PAX Gold'),
+    perp('binance', 'XAU', 'Gold'),
+  ];
+  const ids = (list: SourceSymbol[], q: string) => searchMarkets(list, q).map((s) => s.id);
+  const top = (list: SourceSymbol[], q: string) => {
+    const s = searchMarkets(list, q)[0];
+    return s && [s.id, s.nick?.ticker];
+  };
+
+  it('opens one real market and lists the same on other exchanges, then what is only close', () => {
+    for (const q of ['gold', 'XAUUSD', 'xau'])
+      expect(ids(gold, q)).toEqual([
+        'binance:XAUUSDT.P',
+        'bybit:XAUUSDT.P',
+        'bitget:XAUUSDT.P',
+        'binance:PAXGUSDT.P',
+      ]);
+    expect(searchMarkets(gold, 'gold').map((s) => s.nick?.ticker)).toEqual([
+      'GOLD',
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(top(gold, 'gol')).toEqual(['binance:XAUUSDT.P', 'GOLD']);
+  });
+  it('uses the next exchange when one has it not, never another price', () => {
+    expect(top(gold.slice(0, 2), 'gold')).toEqual(['bybit:XAUUSDT.P', 'GOLD']);
+    expect(top([perp('binance', 'PAXG', 'PAX Gold')], 'gold')).toEqual([
+      'binance:PAXGUSDT.P',
+      undefined,
+    ]);
+  });
+  it('waits for a better exchange that has not answered', () => {
+    const some = gold.slice(0, 2);
+    expect(searchMarkets(some, 'gold', (s) => s === 'binance').some((s) => s.nick)).toBe(false);
+    expect(searchMarkets(some, 'gold', (s) => s === 'kraken')[0]?.nick?.ticker).toBe('GOLD');
+  });
+  it('knows indexes by their usual names', () => {
+    for (const q of ['nas100', 'US100', 'ndx', 'nasdaq 100'])
+      expect(top(all, q)).toEqual(['bitget:NDX100USDT.P', 'NAS100']);
+    for (const q of ['us500', 'spx500', 's&p']) expect(top(all, q)?.[1]).toBe('SPX500');
+    // SPX is a coin too, and still found.
+    expect(top(all, 'spx')?.[1]).toBe('SPX500');
+    expect(find('spx')).toContain('binance:SPXUSDT');
+  });
+  it('puts Bitcoin before the funds with its name', () => {
+    const list = [perp('binance', 'BITO', 'ProShares Bitcoin ETF'), ...all];
+    expect(top(list, 'bitcoin')).toEqual(['binance:BTCUSDT', 'BTC']);
+    expect(top(all, 'btcusd')).toEqual(['binance:BTCUSDT', 'BTC']);
+  });
+  it('gives a stock its ticker, but not the place of a coin', () => {
+    expect(top(all, 'tesla')).toEqual(['binance:TSLAUSDT.P', 'TSLA']);
+    const t = [...all, perp('bitget', 'TSTOCK', 'AT&T')];
+    expect(ids(t, 't').slice(0, 1)).toEqual(['binance:TUSDT']);
+    expect(top(t, 'at&t')).toEqual(['bitget:TSTOCKUSDT.P', 'T']);
+  });
+  it('has every name once and only ids the app accepts', () => {
+    const tickers = NICKNAMES.map((n) => n.ticker);
+    expect(new Set(tickers).size).toBe(tickers.length);
+    for (const id of NICKNAMES.flatMap((n) => n.ids)) expect(normalizeSymbolId(id)).toBe(id);
   });
 });
 

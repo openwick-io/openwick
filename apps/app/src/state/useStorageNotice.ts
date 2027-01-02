@@ -8,6 +8,7 @@ const NAMES: [prefix: string, name: string][] = [
   ['openwick.workspace.', 'charts and layouts'],
   ['openwick.drawings.', 'drawings'],
   ['openwick.drawprefs', 'drawing settings'],
+  ['openwick.nicknames', 'nicknames'],
   ['openwick.scripts.', 'scripts'],
   ['openwick.studio.', 'Studio projects'],
   ['openwick.alerts.', 'alerts'],

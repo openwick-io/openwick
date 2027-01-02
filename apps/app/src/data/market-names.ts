@@ -387,7 +387,7 @@ const names = new Map(
 const bitunix = new Set(BITUNIX.trim().split(/\s+/));
 
 /** `NOKSTOCK` is what some call NOK, because a coin has that name. */
-const plain = (ticker: string) => ticker.replace(/STOCK$/, '');
+export const plain = (ticker: string) => ticker.replace(/STOCK$/, '');
 
 /** `given`: what the exchange calls it, used when we have no name of our own. */
 export const marketName = (ticker: string, given?: unknown): string | undefined =>

@@ -9,7 +9,6 @@ import {
 } from 'react';
 import {
   SOURCES,
-  availableSources,
   completeSymbolInput,
   curatedBinanceSymbols,
   deleteCsv,
@@ -26,10 +25,12 @@ import {
   type SourceId,
   type SourceSymbol,
 } from '../data';
-import { searchMarkets } from '../data/search';
+import { searchMarkets, type Found } from '../data/search';
+import { searchOptions, searchSources, useNicknameOf, useSearchPrefs } from '../state/nicknames';
 import { createPortal } from 'react-dom';
 import { CsvImportDialog } from './CsvImportDialog';
 import { Icon } from './icons';
+import { SymbolLogo } from './SymbolLogo';
 import { useDismiss } from './ui';
 import './datasource.css';
 
@@ -51,11 +52,32 @@ export function SourceTag({ id, perp }: { id: string; perp?: boolean }) {
   );
 }
 
+/** Up to four letters for the round badge: `NAS` for NAS100, `EUR` for EURUSD. */
+const badge = (it: Found): string => {
+  const t = it.nick?.ticker.replace(/\d+$/, '');
+  if (t) return t.length > 4 ? t.slice(0, 3) : t;
+  return (it.base || it.symbol).replace(/USDT(\.P)?$/, '').slice(0, 4);
+};
+
 const SEARCH = 'openwick:search';
 /** Opens the symbol search with this text. */
 export const openSymbolSearch = (text: string): void => {
   window.dispatchEvent(new CustomEvent(SEARCH, { detail: text }));
 };
+
+const SETTINGS = 'openwick:search-settings';
+/** The search is in several places; the app opens its settings. */
+export function useSearchSettings(open: () => void): void {
+  const latest = useRef(open);
+  useEffect(() => {
+    latest.current = open;
+  });
+  useEffect(() => {
+    const show = () => latest.current();
+    window.addEventListener(SETTINGS, show);
+    return () => window.removeEventListener(SETTINGS, show);
+  }, []);
+}
 
 /**
  * Symbol search with a source filter: chips for All / each exchange / Imported, per-source symbol
@@ -92,6 +114,10 @@ export function SymbolSearch({
   const ref = useRef<HTMLDivElement>(null);
   const pop = useRef<HTMLDivElement>(null);
   useDismiss(ref, () => setOpen(false), open, pop);
+  const prefs = useSearchPrefs();
+  const sources = useMemo(() => searchSources(prefs), [prefs]);
+  const options = useMemo(() => searchOptions(prefs), [prefs]);
+  const nicknameOf = useNicknameOf();
 
   useEffect(() => {
     if (add) return;
@@ -114,15 +140,14 @@ export function SymbolSearch({
       return { text: m[2]!, forced: m[1]!.toLowerCase() as SourceId };
     return { text: q.trim(), forced: null };
   }, [q]);
-  const active: Filter = forced ?? filter;
+  // A chip that was hidden in the settings in the meantime.
+  const active: Filter = forced ?? (filter === 'all' || sources.includes(filter) ? filter : 'all');
 
   // Every exchange is asked as soon as something is typed, before that only the one that is picked.
   const typed = text !== '';
   useEffect(() => {
     if (!open) return;
-    const want = (active === 'all' ? (typed ? availableSources() : []) : [active]).filter(
-      (s) => s !== 'csv',
-    );
+    const want = (active === 'all' ? (typed ? sources : []) : [active]).filter((s) => s !== 'csv');
     const ctrl = new AbortController();
     for (const s of want) {
       setLists((prev) => (prev[s] ? prev : { ...prev, [s]: { status: 'loading' } }));
@@ -138,7 +163,7 @@ export function SymbolSearch({
       );
     }
     return () => ctrl.abort();
-  }, [open, active, typed, retryKey]);
+  }, [open, active, typed, retryKey, sources]);
 
   // Imported datasets come from the synchronous local index, so they are always fresh.
   const stateOf = (s: SourceId): ListState | undefined =>
@@ -151,7 +176,11 @@ export function SymbolSearch({
   const loading = (s: SourceId) => lists[s]?.status === 'loading';
   const shown: SourceId[] =
     active === 'all'
-      ? ['binance', 'csv', ...availableSources().filter((s) => s !== 'binance' && s !== 'csv')]
+      ? [
+          ...sources.filter((s) => s === 'binance'),
+          'csv',
+          ...sources.filter((s) => s !== 'binance' && s !== 'csv'),
+        ]
       : [active];
 
   const items = (() => {
@@ -159,14 +188,19 @@ export function SymbolSearch({
       const st = stateOf(s);
       return st?.status === 'ready' ? st.list : [];
     });
-    const out: (SourceSymbol & { custom?: boolean })[] = searchMarkets(all, text);
+    const out: (Found & { custom?: boolean })[] = searchMarkets(
+      all,
+      text,
+      (s) => shown.includes(s) && s !== 'csv' && !settled(s),
+      options,
+    );
     const total = out.length;
     // `btc.p` or `sol-usd`: a name that is complete only with what the app adds to it.
     const id =
       text && active !== 'csv'
         ? completeSymbolInput(
             forced ? `${forced}:${text}` : text,
-            active === 'all' ? 'binance' : active,
+            active === 'all' ? (sources.includes('binance') ? 'binance' : sources[0]!) : active,
           )
         : null;
     if (id && !out.some((o) => o.id === id)) {
@@ -222,10 +256,9 @@ export function SymbolSearch({
   };
 
   const state = active === 'all' ? undefined : stateOf(active);
-  const chips: Filter[] = ['all', ...availableSources().filter((s) => !add || s !== 'csv')];
+  const chips: Filter[] = ['all', ...sources.filter((s) => !add || s !== 'csv')];
   const waiting =
-    typed &&
-    (active === 'all' ? availableSources().some(loading) : active === 'binance' && loading(active));
+    typed && (active === 'all' ? sources.some(loading) : active === 'binance' && loading(active));
   const toggle = () => {
     const b = ref.current?.getBoundingClientRect();
     // The sidebar cuts off what hangs over its edge, so this one is placed on the window.
@@ -263,7 +296,7 @@ export function SymbolSearch({
         <input
           autoFocus
           placeholder={
-            into ? `Add to ${into}` : add ? 'Add symbol, e.g. SOL' : 'Search symbol, e.g. SOL'
+            into ? `Add to ${into}` : add ? 'Add SOL, gold, nasdaq' : 'Search SOL, gold, nasdaq'
           }
           value={q}
           spellCheck={false}
@@ -274,6 +307,19 @@ export function SymbolSearch({
           onKeyDown={onKey}
           aria-label="Search symbol"
         />
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Search settings"
+          data-tip="Search settings"
+          data-testid="search-settings-open"
+          onClick={() => {
+            setOpen(false);
+            window.dispatchEvent(new CustomEvent(SETTINGS));
+          }}
+        >
+          <Icon name="settings" size={16} />
+        </button>
       </div>
       <div className="source-chips" role="group" aria-label="Data source">
         {chips.map((c) => (
@@ -341,14 +387,17 @@ export function SymbolSearch({
               onMouseEnter={() => setHi(i)}
               onClick={() => choose(it.id)}
             >
-              <span className="coin-badge">
-                {(it.base || it.symbol).replace(/USDT(\.P)?$/, '').slice(0, 4)}
-              </span>
+              <SymbolLogo
+                id={it.id}
+                size={34}
+                title={it.custom ? undefined : (it.title ?? null)}
+                letters={badge(it)}
+              />
               <span className="symbol-row-main">
-                <b>{it.symbol}</b>
-                <small>{it.name}</small>
+                <b>{it.nick?.ticker ?? it.symbol}</b>
+                <small>{it.nick ? `${it.nick.name} · ${it.symbol}` : it.name}</small>
               </span>
-              <SourceTag id={it.id} />
+              <SourceTag id={it.id} perp={!!it.nick} />
               {canWatch(it.id) && (
                 <button
                   type="button"
@@ -446,7 +495,9 @@ export function SymbolSearch({
             data-tip="Symbol search"
           >
             <Icon name="search" size={16} />
-            <span className="symbol-name">{displaySymbol(symbol)}</span>
+            <span className="symbol-name">
+              {nicknameOf(symbol)?.ticker ?? displaySymbol(symbol)}
+            </span>
             <SourceTag id={symbol} />
           </button>
         )}

@@ -13,6 +13,7 @@ export {
   createPrimaryProvider,
   createFallbackProvider,
   createStreamingProvider,
+  knownTitle,
   listSourceSymbols,
   priceStep,
   availableSources,

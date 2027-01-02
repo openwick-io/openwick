@@ -194,3 +194,87 @@
   font-size: 12px;
   align-self: center;
 }
+/* Settings → Search */
+.search-settings .source-chips {
+  margin-top: 4px;
+}
+.nick-group {
+  display: flex;
+  flex-direction: column;
+}
+.nick-row,
+.nick-hit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 6px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.nick-row > .icon {
+  color: var(--faint);
+}
+.nick-row:hover,
+.nick-hit:hover,
+.nick-hit.on {
+  background: var(--surface-2);
+}
+.nick-row b {
+  flex: none;
+  min-width: 84px;
+  font-weight: 600;
+}
+.nick-row small,
+.nick-hit small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nick-market {
+  color: var(--muted);
+  font-size: 12px;
+}
+.nick-row.off {
+  opacity: 0.55;
+}
+.nick-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 6px 0;
+  padding: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+}
+.nick-chosen {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+}
+.nick-picker {
+  display: flex;
+  flex-direction: column;
+}
+.nick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.nick-space {
+  flex: 1;
+}
+@media (max-width: 640px) {
+  .nick-market {
+    display: none;
+  }
+}
