@@ -1,5 +1,12 @@
 import type { Candle } from '@openwick/chart';
-import { tfMs, type DataProvider, type StreamingProvider, type Timeframe } from '../data';
+import { loadHistory } from '../agent/history';
+import {
+  baseTimeframe,
+  tfMs,
+  type DataProvider,
+  type StreamingProvider,
+  type Timeframe,
+} from '../data';
 import { evaluate, type EvalCtx } from './evaluate';
 import { conditionsOf, isBarAlert, type Alert, type AlertFire } from './types';
 
@@ -327,8 +334,15 @@ export class AlertEngine {
           limit: HISTORY_BARS,
           signal: abort.signal,
         });
-        if (abort.signal.aborted || this.destroyed) return;
         feed.candles = r.candles.slice();
+        // Put together from smaller bars, one request can bring too few for a long average.
+        const first = feed.candles[0];
+        const missing = HISTORY_BARS - feed.candles.length;
+        if (first && missing > 0 && !r.synthetic && baseTimeframe(symbol, tf)) {
+          const older = await loadHistory(this.deps.provider, symbol, tf, missing, first.time);
+          feed.candles.unshift(...older.candles);
+        }
+        if (abort.signal.aborted || this.destroyed) return;
         feed.ready = true;
         feed.stop = this.deps.stream.subscribeKlines(
           symbol,

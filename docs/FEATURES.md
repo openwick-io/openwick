@@ -8,13 +8,12 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
 - **Charting:** own Canvas2D engine; candles, hollow, volume candles, bars, high-low, line,
   step line, area, baseline, columns, Heikin-Ashi; log/percent scales;
   panes for indicators; light and dark themes and installable [custom themes](THEMES.md); PNG snapshots.
-- **Any interval:** type minutes, hours or days (`45m`, `10h`, `2d`); built from the exchange's smaller bars, in UTC.
 - **Compare:** up to four other markets as lines in percent over the chart.
 - **Volume profile:** volume by price of the candles on screen, with point of control and value area. Up and down volume is
   estimated from the candles.
 - **Markets:** Binance public data (REST + WebSocket), synthetic demo data offline. More exchanges later via `DataProvider`.
-- **Timeframes:** everything Binance offers: 1s 1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d 3d 1w 1M, with
-  user-pinned favourites.
+- **Timeframes:** everything the exchange offers, plus any interval in minutes, hours or days (`45m`, `10h`, `2d`) built from
+  its smaller bars and counted in UTC; user-pinned favourites.
 - **Drawing tools** (everything TradingView lets you draw, as a registry in `packages/chart/src/drawings/`):
   lines · channels & regression · pitchforks (Andrews, Schiff, modified Schiff, inside) · Fibonacci
   (retracement, extension, channel, time zones, trend-based time, speed fan, circles, spiral, arcs, wedge) ·
@@ -52,7 +51,7 @@ never have to pay for. It runs in the browser and as a desktop app. No account, 
   My scripts. Today the site only serves free open-source listings.
 - **Local alerts** (device only, no server, run while the app is open or, on desktop, in the system tray): price crossing a level (up/down/either),
   entering/exiting a range, % move over N minutes, crossing a trend line / ray / horizontal line / fib level of a
-  drawing (sloped lines projected to the current time), RSI above/below, EMA/SMA cross. Once / every time /
+  drawing (sloped lines projected to the current time), RSI above/below, EMA/SMA cross; up to five conditions in one alert, which fires when all are true. Once / every time /
   once per bar close, expiry, message, sound. Delivery: toast, alert log tab with unseen badge, WebAudio beep,
   browser Notification (when permitted; the desktop webview uses the same API). Alert levels show as dashed
   lines with a bell tag on the price axis. Create from the top-bar bell, price-axis right-click / long-press, or

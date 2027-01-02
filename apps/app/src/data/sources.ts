@@ -1,4 +1,4 @@
-import { TIMEFRAMES, tfMs, type Timeframe } from './types';
+import { isUsual, TIMEFRAMES, tfMs, type Timeframe } from './types';
 import { getCsvMeta } from './csv-store';
 import { baseOf } from './derived';
 
@@ -248,11 +248,14 @@ function offered(id: string): readonly Timeframe[] {
   return (isPerp(symbol) && SOURCES[source].perps) || SOURCES[source].timeframes;
 }
 
+const MIN_DERIVED = 10;
 /** The smaller bars `t` is put together from, or null when the source has it, or cannot have it. */
 export function baseTimeframe(id: string, t: Timeframe): Timeframe | null {
   if (sourceOf(id) === 'csv' || t === '1M' || t === '1w') return null;
   const own = offered(id);
-  return own.includes(t) ? null : baseOf(own, t);
+  const base = own.includes(t) ? null : baseOf(own, t);
+  // One request has to bring several whole bars: 1441m would need 1441 small ones for each.
+  return base && (tfMs(t) / tfMs(base)) * MIN_DERIVED <= olderBars(id) ? base : null;
 }
 
 /** Can a chart of this market have bars of this size? */
@@ -274,10 +277,12 @@ export const timeframesFor = (id: string): readonly Timeframe[] =>
   TIMEFRAMES.filter((t) => hasTimeframe(id, t));
 
 /** Why a timeframe is greyed out for this symbol (tooltip text). */
-export function unsupportedReason(id: string, _t?: Timeframe): string {
+export function unsupportedReason(id: string, t?: Timeframe): string {
   const { source } = parseSymbolId(id);
   if (source === 'csv')
     return 'Not available: a finer or non-multiple bar size than the imported file';
+  if (t && !isUsual(t))
+    return `Not possible with the data of ${SOURCES[source].label}. Try a rounder one, like 45m or 10h.`;
   return `Not offered by ${SOURCES[source].label}`;
 }
 

@@ -28,6 +28,15 @@ export function baseOf(offered: readonly Timeframe[], tf: Timeframe): Timeframe 
   return best;
 }
 
+/**
+ * Small bars put together. The oldest bar is left out when it does not begin with its first small bar: the rest of it may be
+ * in the part that was not loaded. The next page brings it whole.
+ */
+export function together(small: Candle[], tf: Timeframe): Candle[] {
+  const out = resample(small, tfMs(tf));
+  return out.length > 1 && small[0]?.time !== out[0]?.time ? out.slice(1) : out;
+}
+
 /** `max`: small bars to ask for at once. Fewer bars than wanted are fine, the rest is loaded when the chart needs it. */
 export async function derivedKlines(
   p: DataProvider,
@@ -37,13 +46,10 @@ export async function derivedKlines(
 ): Promise<KlinesResult> {
   const ms = tfMs(req.timeframe);
   const want = Math.min(((req.limit ?? 500) + 1) * (ms / tfMs(base)), max);
-  const r = await p.getKlines({ ...req, timeframe: base, limit: want });
-  const out = resample(r.candles, ms);
-  // The oldest bar may have begun before the first small one.
-  const first = r.candles[0];
-  if (first && out.length > 1 && first.time !== out[0]?.time && r.candles.length >= want - 1)
-    out.shift();
-  return { ...r, candles: out.slice(-(req.limit ?? 500)) };
+  // A bar that begins before `before` is wanted whole.
+  const before = req.before === undefined ? undefined : Math.ceil(req.before / ms) * ms;
+  const r = await p.getKlines({ ...req, timeframe: base, limit: want, before });
+  return { ...r, candles: together(r.candles, req.timeframe).slice(-(req.limit ?? 500)) };
 }
 
 const RETRY_MS = 5000;

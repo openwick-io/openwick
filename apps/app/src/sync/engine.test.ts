@@ -1282,6 +1282,26 @@ describe('the watchlist', () => {
   });
 });
 
+describe('open charts for older apps', () => {
+  it('say version 2 only when 0.10.0 would show something else', () => {
+    const { tree, cells, sync } = layout('x', 'X');
+    const v = (patch: object) => {
+      const wire = JSON.parse(
+        JSON.stringify(packSetup({ tree, sync, cells: cells.map((c) => ({ ...c, ...patch })) })),
+      ) as { v: number };
+      expect(readSetup(wire)).not.toBeNull();
+      return wire.v;
+    };
+    expect(v({})).toBe(1);
+    expect(v({ timeframe: '45m' })).toBe(2);
+    expect(v({ chartType: 'baseline' })).toBe(2);
+    expect(v({ symbol: 'hyperliquid:BTCUSDC.P' })).toBe(2);
+    expect(v({ compare: [{ symbol: 'binance:SOLUSDT', color: '#4f8cff', visible: true }] })).toBe(
+      2,
+    );
+  });
+});
+
 describe('another device deleted a lot', () => {
   const many = Array.from({ length: 30 }, (_, i) => `m${i}`);
   async function wiped() {

@@ -127,6 +127,14 @@ interface Snapshot {
   drawings: Drawing[];
   studies: StudyConfig[];
   scripts: ScriptStudyConfig[];
+  compare: Workspace['compare'];
+}
+
+/** Compared markets of an earlier state, with the scale they need: percent is only there to compare. */
+function compareOf({ compare }: Snapshot, now: Workspace): Partial<Workspace> {
+  if (!compare?.length === !now.compare?.length) return { compare };
+  if (compare?.length) return { compare, scaleMode: 'percent' };
+  return { compare, ...(now.scaleMode === 'percent' && { scaleMode: 'linear' }) };
 }
 
 function boot() {
@@ -195,6 +203,7 @@ export function App() {
       drawings: drawingsRef.current,
       studies: wsRef.current.studies,
       scripts: wsRef.current.scripts,
+      compare: wsRef.current.compare,
     });
     setHistoryTick((t) => t + 1);
   }, []);
@@ -472,11 +481,12 @@ export function App() {
       drawings: drawingsRef.current,
       studies: wsRef.current.studies,
       scripts: wsRef.current.scripts,
+      compare: wsRef.current.compare,
     });
     if (!snap) return;
     chart?.setDrawings(snap.drawings);
     persistDrawings(snap.drawings);
-    update({ studies: snap.studies, scripts: snap.scripts });
+    update({ studies: snap.studies, scripts: snap.scripts, ...compareOf(snap, wsRef.current) });
     setHistoryTick((t) => t + 1);
   }, [chart, persistDrawings, update]);
   const redo = useCallback(() => {
@@ -484,11 +494,12 @@ export function App() {
       drawings: drawingsRef.current,
       studies: wsRef.current.studies,
       scripts: wsRef.current.scripts,
+      compare: wsRef.current.compare,
     });
     if (!snap) return;
     chart?.setDrawings(snap.drawings);
     persistDrawings(snap.drawings);
-    update({ studies: snap.studies, scripts: snap.scripts });
+    update({ studies: snap.studies, scripts: snap.scripts, ...compareOf(snap, wsRef.current) });
     setHistoryTick((t) => t + 1);
   }, [chart, persistDrawings, update]);
 
@@ -615,6 +626,7 @@ export function App() {
       const { compare = [], timeframe, scaleMode, symbol: own } = wsRef.current;
       if (compare.some((c) => c.symbol === symbol)) {
         const left = compare.filter((c) => c.symbol !== symbol);
+        pushHistory();
         update({
           compare: left.length ? left : undefined,
           // Percent was only there to compare.
@@ -631,9 +643,10 @@ export function App() {
               ? null
               : `${tfLong(timeframe)}: ${unsupportedReason(symbol, timeframe)}`;
       if (no) return toast({ tone: 'error', title: no });
+      pushHistory();
       update({ compare: addCompare(compare, symbol), scaleMode: 'percent' });
     },
-    [toast, update],
+    [pushHistory, toast, update],
   );
   const toggleStudy = useCallback(
     (id: string) => {

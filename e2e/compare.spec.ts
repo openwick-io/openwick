@@ -22,6 +22,12 @@ test('another market can be compared, hidden and removed, and stays after a relo
   await row.getByRole('button', { name: 'Remove' }).click();
   await expect(row).toHaveCount(0);
   await expect.poll(scale).toBe('linear');
+  await page.keyboard.press('Control+z');
+  await expect(row).toHaveCount(1);
+  await expect.poll(scale).toBe('percent');
+  await page.keyboard.press('Control+y');
+  await expect(row).toHaveCount(0);
+  await expect.poll(scale).toBe('linear');
 });
 
 test('the market of the chart itself is not compared', async ({ page }) => {

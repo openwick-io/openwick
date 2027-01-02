@@ -1,6 +1,8 @@
 import type { Candle } from '@openwick/chart';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { baseOf, derivedKlines, derivedStream } from './derived';
+import { baseTimeframe, hasTimeframe } from './sources';
+import { loadHistory } from '../agent/history';
 import type { KlineHandlers, StreamingProvider } from './stream';
 import { parseTimeframe, tfLabel, tfLong, tfMs, type DataProvider } from './types';
 
@@ -48,6 +50,45 @@ describe('bar sizes of the user', () => {
     expect(baseOf(['1m', '5m', '15m', '1h'], tf('45m'))).toBe('15m');
     expect(baseOf(['1m', '5m', '15m', '1h'], tf('7m'))).toBe('1m');
     expect(baseOf(['5m', '1h'], tf('7m'))).toBeNull();
+  });
+});
+
+describe('long intervals', () => {
+  it('needs several whole bars in one request', () => {
+    expect(hasTimeframe('binance:BTCUSDT', tf('1441m'))).toBe(false);
+    expect(hasTimeframe('binance:BTCUSDT', tf('45m'))).toBe(true);
+  });
+  // Every minute, without the quiet ones: as exchanges do that leave out bars without trades.
+  const now = 400_000 * MIN;
+  const ask = (quiet: (minute: number) => boolean): DataProvider => ({
+    id: 'p',
+    label: 'p',
+    getKlines: async (r) => {
+      const derived = baseTimeframe(r.symbol, r.timeframe);
+      // Few small bars at once, so that pages of large bars are short.
+      if (derived) return derivedKlines(provider, r, derived, 1500);
+      const step = tfMs(r.timeframe);
+      const candles: Candle[] = [];
+      let t = Math.ceil(Math.min(r.before ?? now, now) / step) * step - step;
+      for (; t > 0 && candles.length < Math.min(r.limit!, 1000); t -= step)
+        if (!quiet(t / MIN)) candles.unshift(bar(t / MIN, 100));
+      return { candles, source: 'p', synthetic: false };
+    },
+  });
+  let provider: DataProvider;
+  it('history has no holes and no half bars, also with quiet minutes at the page edges', async () => {
+    for (const quiet of [() => false, (m: number) => m % 7 === 0 || m % 11 === 3]) {
+      provider = ask(quiet);
+      const seven = tf('7m');
+      const r = await loadHistory(provider, 'binance:BTCUSDT', seven, 3000, undefined, now);
+      expect(r.candles).toHaveLength(3000);
+      r.candles.forEach((c, i) => {
+        const from = c.time / MIN;
+        const loud = Array.from({ length: 7 }, (_, k) => from + k).filter((m) => !quiet(m));
+        expect(c.volume).toBe(loud.length);
+        if (i) expect(c.time - r.candles[i - 1]!.time).toBe(7 * MIN);
+      });
+    }
   });
 });
 
