@@ -313,15 +313,12 @@ test.describe('exchanges (faked)', () => {
     page,
   }) => {
     await fakeExchanges(page);
-    await page.goto('/?symbol=coinbase:BTC-USD&tf=4h');
+    await page.goto('/?symbol=coinbase:BTC-USD&tf=1s');
     await expect(page.getByTestId('drawbar')).toBeVisible();
-    // 4h does not exist on Coinbase Exchange: URL tf is coerced to the closest (6h)
-    await expect(page.getByTestId('tf-6h')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('tf-4h')).toHaveAttribute('aria-disabled', 'true');
-    await expect(page.getByTestId('tf-4h')).toHaveAttribute(
-      'data-tip',
-      /Not offered by Coinbase Exchange/,
-    );
+    // Coinbase Exchange has no seconds: the URL's interval moves to the closest one
+    await expect(page.getByTestId('tf-1m')).toHaveAttribute('aria-pressed', 'true');
+    // 4h is put together from its 1h bars
+    await expect(page.getByTestId('tf-4h')).not.toHaveAttribute('aria-disabled', 'true');
     await page.getByTestId('tf-menu-button').click();
     await expect(page.getByTestId('tf-menu-item-1s')).toHaveAttribute('aria-disabled', 'true');
     await expect(page.getByTestId('tf-menu-item-1s')).toHaveAttribute(
@@ -329,8 +326,8 @@ test.describe('exchanges (faked)', () => {
       /Not offered by Coinbase/,
     );
     await expect(page.getByTestId('tf-menu-item-1h')).not.toHaveAttribute('aria-disabled', 'true');
-    await page.getByTestId('tf-menu-item-3d').click({ force: true });
-    await expect(page.getByTestId('tf-6h')).toHaveAttribute('aria-pressed', 'true'); // click ignored
+    await page.getByTestId('tf-menu-item-1w').click({ force: true });
+    await expect(page.getByTestId('tf-1m')).toHaveAttribute('aria-pressed', 'true'); // click ignored
   });
 
   test('spot and perpetual of one exchange are two charts', async ({ page }) => {

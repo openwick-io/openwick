@@ -1,3 +1,4 @@
+import { volumeProfile } from '../math/volume-profile';
 import { formatValue } from '../math/format';
 import { formatDuration, measure } from '../math/geometry';
 import type { Anchor } from '../types';
@@ -340,22 +341,10 @@ export const PROJECTION_TOOLS: ToolDef[] = [
       const hi = Math.max(e.pts[0]!.time, e.pts[1]!.time);
       const cs = e.ctx.candles.filter((c) => c.time >= lo && c.time <= hi);
       if (cs.length === 0) return { shapes: [] };
-      let pMin = Infinity;
-      let pMax = -Infinity;
-      for (const c of cs) {
-        pMin = Math.min(pMin, c.low);
-        pMax = Math.max(pMax, c.high);
-      }
-      const rows = 24;
-      const step = (pMax - pMin) / rows || 1;
-      const vol = new Array<number>(rows).fill(0);
-      for (const c of cs) {
-        const tp = (c.high + c.low + c.close) / 3;
-        const i = Math.min(rows - 1, Math.max(0, Math.floor((tp - pMin) / step)));
-        vol[i] = (vol[i] ?? 0) + c.volume;
-      }
-      const vMax = Math.max(...vol, 1e-9);
-      const poc = vol.indexOf(vMax);
+      const p = volumeProfile(cs, { start: 0, end: cs.length }, 24);
+      if (!p) return { shapes: [] };
+      const { min: pMin, step, poc, max: vMax } = p;
+      const vol = Array.from(p.up, (v, i) => v + p.down[i]!);
       const x0 = Math.min(e.px[0]!.x, e.px[1]!.x);
       const x1 = Math.max(e.px[0]!.x, e.px[1]!.x);
       const maxW = Math.max(30, (x1 - x0) * 0.8);

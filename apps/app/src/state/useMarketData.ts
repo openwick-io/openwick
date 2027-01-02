@@ -5,7 +5,7 @@ import { loadOlder, type OlderState } from './older';
 import { fillMissed } from './missed';
 import { timeSync } from './timeSync';
 import {
-  TIMEFRAME_MS,
+  tfMs,
   createFallbackProvider,
   createPrimaryProvider,
   createStreamingProvider,
@@ -97,14 +97,14 @@ export function useMarketData(opts: {
         candlesRef.current = r.candles.slice();
         if (shownRef.current !== symbol) chart.resetScales();
         shownRef.current = symbol;
-        chart.setData(candlesRef.current, TIMEFRAME_MS[timeframe]);
+        chart.setData(candlesRef.current, tfMs(timeframe));
         timeSync.loaded(chart);
         setState({ status: 'ready', source: r.source, synthetic: r.synthetic });
         setVersion((v) => v + 1);
         setBarCount(r.candles.length);
         stopOlder = loadOlder({
           chart,
-          interval: TIMEFRAME_MS[timeframe],
+          interval: tfMs(timeframe),
           candles: () => candlesRef.current,
           size: olderBars(symbol),
           fetch: async (limit, before, signal) =>
@@ -123,7 +123,7 @@ export function useMarketData(opts: {
           onState: setOlder,
         });
         const missed = fillMissed({
-          interval: TIMEFRAME_MS[timeframe],
+          interval: tfMs(timeframe),
           candles: () => candlesRef.current,
           fetch: async (limit, signal) =>
             (await provider.getKlines({ symbol, timeframe, limit, signal })).candles,
@@ -157,7 +157,7 @@ export function useMarketData(opts: {
               const arr = candlesRef.current;
               const last = arr[arr.length - 1];
               if (last && c.time < last.time) return;
-              const hole = last && c.time > last.time + TIMEFRAME_MS[timeframe] * 1.5;
+              const hole = last && c.time > last.time + tfMs(timeframe) * 1.5;
               if (last && !demo && (broken || hole)) {
                 broken = false;
                 missed.since(last.time);

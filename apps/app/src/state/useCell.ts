@@ -10,7 +10,7 @@ import {
   type DrawingTool,
   type Marker,
 } from '@openwick/chart';
-import { TIMEFRAME_MS } from '../data';
+import { tfMs } from '../data';
 import { readJson, writeJson } from '../lib/storage';
 import { ReplayEngine, indexAtTime, type ReplayView } from '../replay/engine';
 import {
@@ -21,6 +21,7 @@ import {
 } from '../studies/build';
 import { IN_PLACE_BARS, IndicatorCalc, calcAvailable } from '../studies/calc';
 import { getTheme, useThemeRevision } from '../theme';
+import { useCompare } from './compare';
 import { setCrosshair } from './crosshair';
 import { MAX_CELLS } from './layoutTree';
 import { timeSync } from './timeSync';
@@ -130,7 +131,7 @@ export function useCell(o: UseCellOpts) {
   const barCount = replay ? replay.count : data.barCount;
   const cutoff = replay && engineRef.current ? engineRef.current.cutoffTime() : null;
 
-  const interval = TIMEFRAME_MS[cfg.timeframe];
+  const interval = tfMs(cfg.timeframe);
   const feed = useCallback(
     (prev: number, v: ReplayView) => {
       const e = engineRef.current;
@@ -405,6 +406,26 @@ export function useCell(o: UseCellOpts) {
   }, [scriptRun.runs, replay]);
 
   const studies = useMemo(() => [...builtin, ...scriptRun.studies], [builtin, scriptRun.studies]);
+  const compares = useCompare({
+    list: cfg.compare,
+    symbol: cfg.symbol,
+    timeframe: cfg.timeframe,
+    demo,
+    ready: ready && chart !== null,
+    candlesRef,
+    version,
+  });
+  useEffect(() => {
+    chart?.setCompares(
+      compares.map(({ id, visible, outputs: [line] }) => ({
+        id,
+        visible,
+        color: line!.color,
+        values: line!.values,
+      })),
+    );
+  }, [chart, compares]);
+
   const extras = o.extras;
   useEffect(() => {
     chart?.setStudies([...studies, ...(extras?.studies ?? [])].map((s) => s.spec));
@@ -441,6 +462,7 @@ export function useCell(o: UseCellOpts) {
     version,
     barCount,
     studies,
+    compares,
     runs,
     scriptRun,
     pricePrec,

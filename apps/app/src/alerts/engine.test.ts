@@ -103,6 +103,62 @@ describe('AlertEngine', () => {
     expect(s.alerts[0]?.status).toBe('fired');
   });
 
+  it('checks several conditions on closed bars when one of them needs bars, with live prices for a % move', () => {
+    const s = setup([
+      createAlert({
+        symbol: 'X',
+        condition: cross(100),
+        more: [
+          { kind: 'ma-cross', ma: 'sma', fast: 1, slow: 2, dir: 'up' },
+          { kind: 'pctmove', pct: 1, minutes: 1, dir: 'up' },
+        ],
+        timeframe: '1m',
+      }),
+    ]);
+    s.engine.sync(null);
+    expect(s.tickerSubs()).toEqual([['X']]);
+    s.engine.sync({ symbol: 'X', tf: '1m' });
+    const bars = [candle(0, 90)];
+    s.engine.chartTick('X', '1m', bars[0]!, true, bars);
+    for (const [i, close] of [95, 99, 104].entries()) {
+      s.advance(60_000);
+      bars.push(candle((i + 1) * 60_000, close));
+      s.engine.chartTick('X', '1m', bars.at(-1)!, false, bars);
+      expect(s.fires).toHaveLength(0);
+      s.engine.chartTick('X', '1m', bars.at(-1)!, true, bars);
+    }
+    expect(s.fires.map((x) => x.f.text)).toEqual([
+      'Price above 100 and SMA 1 above 2 and +1% in 1 min · 1m',
+    ]);
+  });
+
+  it('takes the next bar as the end of the last one where the exchange does not say it', () => {
+    const s = setup([
+      createAlert({ symbol: 'X', condition: cross(100), frequency: 'bar-close', timeframe: '1m' }),
+    ]);
+    s.engine.sync({ symbol: 'X', tf: '1m' });
+    const m = 60_000;
+    const a = candle(0, 99);
+    s.engine.chartTick('X', '1m', a, false, [a]);
+    const b = candle(m, 101);
+    s.engine.chartTick('X', '1m', b, false, [a, b]);
+    expect(s.fires).toHaveLength(0);
+    const c = candle(2 * m, 50);
+    s.engine.chartTick('X', '1m', c, false, [a, b, c]);
+    expect(s.fires).toHaveLength(1);
+    // After a break nobody knows how the last bar ended: 50 is not taken.
+    const d = candle(9 * m, 150);
+    s.engine.chartTick('X', '1m', d, false, [a, b, c, d]);
+    const e = candle(10 * m, 50);
+    s.engine.chartTick('X', '1m', e, false, [a, b, c, d, e]);
+    expect(s.fires).toHaveLength(1);
+    const f = candle(11 * m, 150);
+    s.engine.chartTick('X', '1m', f, false, [a, b, c, d, e, f]);
+    const g = candle(12 * m, 150);
+    s.engine.chartTick('X', '1m', g, false, [a, b, c, d, e, f, g]);
+    expect(s.fires).toHaveLength(2);
+  });
+
   it('does not subscribe a ticker for the chart symbol and uses the chart feed', () => {
     const s = setup([createAlert({ symbol: 'BTCUSDT', condition: cross(100) })]);
     s.engine.sync({ symbol: 'BTCUSDT', tf: '1m' });

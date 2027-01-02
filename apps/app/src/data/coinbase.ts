@@ -14,7 +14,7 @@ import { ReconnectingSocket } from './socket';
 import type { KlineHandlers, StreamStatus, StreamingProvider, Ticker } from './stream';
 import {
   DataError,
-  TIMEFRAME_MS,
+  tfMs,
   type DataProvider,
   type KlinesRequest,
   type KlinesResult,
@@ -174,7 +174,7 @@ export class CoinbaseStream implements StreamingProvider {
       h.onStatus?.('offline');
       return () => {};
     }
-    const builder = new CandleBuilder(TIMEFRAME_MS[tf], seed);
+    const builder = new CandleBuilder(tfMs(tf), seed);
     const sock = this.open(
       [product],
       (data) => {

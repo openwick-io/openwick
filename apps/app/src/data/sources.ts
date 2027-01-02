@@ -1,5 +1,6 @@
-import { TIMEFRAMES, TIMEFRAME_MS, type Timeframe } from './types';
+import { isUsual, TIMEFRAMES, tfMs, type Timeframe } from './types';
 import { getCsvMeta } from './csv-store';
+import { baseOf } from './derived';
 
 /** Data sources the app can read candles from. `csv` = datasets imported by the user. */
 export const SOURCE_IDS = [
@@ -241,41 +242,58 @@ const OLDER: Record<SourceId, number> = {
 };
 export const olderBars = (id: string): number => OLDER[parseSymbolId(id).source];
 
-/** Timeframes the symbol's source can serve (CSV: the file's own bar size and its multiples). */
-export function timeframesFor(id: string): readonly Timeframe[] {
+/** Bar sizes the exchange itself has. */
+function offered(id: string): readonly Timeframe[] {
   const { source, symbol } = parseSymbolId(id);
-  if (source !== 'csv')
-    return (isPerp(symbol) && SOURCES[source].perps) || SOURCES[source].timeframes;
+  return (isPerp(symbol) && SOURCES[source].perps) || SOURCES[source].timeframes;
+}
+
+const MIN_DERIVED = 10;
+/** The smaller bars `t` is put together from, or null when the source has it, or cannot have it. */
+export function baseTimeframe(id: string, t: Timeframe): Timeframe | null {
+  if (sourceOf(id) === 'csv' || t === '1M' || t === '1w') return null;
+  const own = offered(id);
+  const base = own.includes(t) ? null : baseOf(own, t);
+  // One request has to bring several whole bars: 1441m would need 1441 small ones for each.
+  return base && (tfMs(t) / tfMs(base)) * MIN_DERIVED <= olderBars(id) ? base : null;
+}
+
+/** Can a chart of this market have bars of this size? */
+export function hasTimeframe(id: string, t: Timeframe): boolean {
+  const { source, symbol } = parseSymbolId(id);
+  if (source !== 'csv') return offered(id).includes(t) || baseTimeframe(id, t) !== null;
   const meta = getCsvMeta(symbol);
-  if (!meta) return TIMEFRAMES;
-  return TIMEFRAMES.filter(
-    (t) =>
-      t === meta.timeframe ||
-      (meta.timeframe !== '1M' &&
-        t !== '1M' &&
-        TIMEFRAME_MS[t] >= meta.intervalMs &&
-        TIMEFRAME_MS[t] % meta.intervalMs === 0),
+  if (!meta || t === meta.timeframe) return true;
+  return (
+    meta.timeframe !== '1M' &&
+    t !== '1M' &&
+    tfMs(t) >= meta.intervalMs &&
+    tfMs(t) % meta.intervalMs === 0
   );
 }
 
+/** The usual bar sizes of a market. */
+export const timeframesFor = (id: string): readonly Timeframe[] =>
+  TIMEFRAMES.filter((t) => hasTimeframe(id, t));
+
 /** Why a timeframe is greyed out for this symbol (tooltip text). */
-export function unsupportedReason(id: string, _t?: Timeframe): string {
+export function unsupportedReason(id: string, t?: Timeframe): string {
   const { source } = parseSymbolId(id);
   if (source === 'csv')
     return 'Not available: a finer or non-multiple bar size than the imported file';
+  if (t && !isUsual(t))
+    return `Not possible with the data of ${SOURCES[source].label}. Try a rounder one, like 45m or 10h.`;
   return `Not offered by ${SOURCES[source].label}`;
 }
 
 /** Keep `t` when supported, otherwise the closest supported bar size. */
 export function coerceTimeframe(id: string, t: Timeframe): Timeframe {
+  if (hasTimeframe(id, t)) return t;
   const ok = timeframesFor(id);
-  if (ok.includes(t)) return t;
   if (ok.length === 0) return t;
-  const target = TIMEFRAME_MS[t];
+  const target = tfMs(t);
   return ok.reduce((best, c) =>
-    Math.abs(Math.log(TIMEFRAME_MS[c] / target)) < Math.abs(Math.log(TIMEFRAME_MS[best] / target))
-      ? c
-      : best,
+    Math.abs(Math.log(tfMs(c) / target)) < Math.abs(Math.log(tfMs(best) / target)) ? c : best,
   );
 }
 

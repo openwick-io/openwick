@@ -10,10 +10,11 @@ import {
   type ScaleMode,
 } from '@openwick/chart';
 import {
-  TF_LABEL,
-  TF_LONG,
+  tfLabel,
+  tfLong,
   TIMEFRAME_GROUPS,
   sanitizeFavourites,
+  hasTimeframe,
   unsupportedReason,
   withoutPerp,
   type Timeframe,
@@ -23,7 +24,7 @@ import type { MarketState } from '../../state/useMarketplace';
 import { SymbolSearch } from '../DataSourceSearch';
 import { Icon, type IconName } from '../icons';
 import { ToolIcon } from '../ToolIcon';
-import { Account, CHART_TYPE_META } from '../TopBar';
+import { Account, CHART_TYPE_META, OwnInterval, ownGroup } from '../TopBar';
 import type { SettingsSection } from '../Dialogs';
 import { Switch } from '../ui';
 import { Row, Sheet, useBackClose } from './Sheet';
@@ -61,7 +62,6 @@ export interface PhoneShellProps {
   symbol: string;
   timeframe: Timeframe;
   favourites: Timeframe[];
-  supportedTimeframes?: readonly Timeframe[];
   chartType: ChartType;
   live: string;
   watchlist: string[];
@@ -117,6 +117,9 @@ export interface PhoneShellProps {
   onAuto(): void;
   layoutMenu: ReactNode;
   replayButton: ReactNode;
+  compareButton: ReactNode;
+  /** How many markets the chart is compared with. */
+  compared: number;
   onScreenshot(): void;
   onExportCsv(): void;
   onSettings(section: SettingsSection): void;
@@ -164,6 +167,14 @@ export function PhoneShell(p: PhoneShellProps) {
     setPage(null);
   }, [p.onChart]);
 
+  // Another market to compare with was picked in the menu: show it.
+  const compared = useRef(p.compared);
+  useEffect(() => {
+    const more = p.compared > compared.current;
+    compared.current = p.compared;
+    if (more) setTab('chart');
+  }, [p.compared]);
+
   const go = (t: PhoneTab) => {
     fromMarket.current = false;
     setPage(null);
@@ -192,10 +203,10 @@ export function PhoneShell(p: PhoneShellProps) {
           type="button"
           className="ph-chip"
           onClick={() => setSheet('timeframe')}
-          aria-label={`Interval: ${TF_LONG[p.timeframe]}`}
+          aria-label={`Interval: ${tfLong(p.timeframe)}`}
           data-testid="ph-timeframe"
         >
-          {TF_LABEL[p.timeframe]}
+          {tfLabel(p.timeframe)}
         </button>
         <button
           type="button"
@@ -330,7 +341,6 @@ export function PhoneShell(p: PhoneShellProps) {
         <TimeframeSheet
           value={p.timeframe}
           favourites={p.favourites}
-          supported={p.supportedTimeframes}
           symbol={p.symbol}
           onChange={(t) => {
             p.onTimeframe(t);
@@ -457,6 +467,7 @@ function MenuList(p: PhoneShellProps & { onPage(pg: MenuPage): void }) {
       <div className="ph-inline-tools">
         {p.layoutMenu}
         {p.replayButton}
+        {p.compareButton}
         <button
           type="button"
           className="icon-btn"
@@ -556,13 +567,12 @@ function MenuList(p: PhoneShellProps & { onPage(pg: MenuPage): void }) {
 function TimeframeSheet(p: {
   value: Timeframe;
   favourites: Timeframe[];
-  supported?: readonly Timeframe[];
   symbol: string;
   onChange(t: Timeframe): void;
   onFavourites(f: Timeframe[]): void;
   onClose(): void;
 }) {
-  const off = (tf: Timeframe) => !!p.supported && !p.supported.includes(tf);
+  const off = (tf: Timeframe) => !hasTimeframe(p.symbol, tf);
   const toggleStar = (tf: Timeframe) =>
     p.onFavourites(
       p.favourites.includes(tf)
@@ -581,12 +591,12 @@ function TimeframeSheet(p: {
               onClick={() => !off(tf) && p.onChange(tf)}
               disabled={off(tf)}
             >
-              {TF_LABEL[tf]}
+              {tfLabel(tf)}
             </button>
           ))}
         </div>
       )}
-      {TIMEFRAME_GROUPS.map((g) => (
+      {[...TIMEFRAME_GROUPS, ...ownGroup(p.favourites, p.value)].map((g) => (
         <div key={g.title}>
           <h3 className="ph-section">{g.title}</h3>
           {g.items.map((tf) => {
@@ -599,13 +609,13 @@ function TimeframeSheet(p: {
                   detail={off(tf) ? unsupportedReason(p.symbol, tf) : undefined}
                   testId={`ph-tf-${tf}`}
                 >
-                  {TF_LONG[tf]}
+                  {tfLong(tf)}
                 </Row>
                 <button
                   type="button"
                   className={`icon-btn ph-star${starred ? ' on' : ''}`}
                   aria-pressed={starred}
-                  aria-label={`${starred ? 'Remove' : 'Add'} ${TF_LONG[tf]} ${starred ? 'from' : 'to'} favourites`}
+                  aria-label={`${starred ? 'Remove' : 'Add'} ${tfLong(tf)} ${starred ? 'from' : 'to'} favourites`}
                   onClick={() => toggleStar(tf)}
                 >
                   <Icon name="star" size={18} />
@@ -615,6 +625,13 @@ function TimeframeSheet(p: {
           })}
         </div>
       ))}
+      <OwnInterval
+        symbol={p.symbol}
+        onAdd={(tf) => {
+          p.onFavourites(sanitizeFavourites([...p.favourites, tf]));
+          p.onChange(tf);
+        }}
+      />
     </Sheet>
   );
 }

@@ -96,7 +96,7 @@ export function StudySettingsDialog({
             )}
           </label>
         ))}
-        <h4>Style</h4>
+        {def.outputs.length > 0 && <h4>Style</h4>}
         {def.outputs.map((o) => (
           <label key={o.key} className="field">
             <span>{o.label}</span>

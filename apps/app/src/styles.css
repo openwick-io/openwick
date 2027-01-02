@@ -695,6 +695,37 @@ button.link {
   flex: 1;
   width: auto;
 }
+/* stays in view under the long list; covers the padding of the list too */
+.tf-own {
+  position: sticky;
+  bottom: -6px;
+  margin-bottom: -6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.tf-own input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--surface-2);
+  outline: 0;
+}
+.tf-own input:focus {
+  border-color: var(--accent-text);
+}
+.tf-own-error {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  color: var(--down);
+}
 .tf-star {
   display: inline-flex;
   align-items: center;
@@ -3789,6 +3820,38 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.alert-part {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.alert-part.boxed {
+  padding: 12px 34px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.alert-and {
+  position: absolute;
+  top: -15px;
+  left: 50%;
+  padding: 0 8px;
+  transform: translateX(-50%);
+  background: var(--surface);
+  font-size: 11px;
+  color: var(--muted);
+}
+.alert-part.boxed + .alert-part.boxed {
+  margin-top: 6px;
+}
+.alert-part-x {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+}
+.alert-add {
+  align-self: flex-start;
 }
 .alert-axis-menu {
   position: fixed;

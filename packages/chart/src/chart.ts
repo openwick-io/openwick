@@ -10,14 +10,17 @@ import type {
   Candle,
   ChartLayout,
   ChartType,
+  CompareSpec,
   CrosshairInfo,
   Drawing,
   DrawingStyle,
   DrawingTool,
   DrawingType,
   MagnetMode,
+  IndexRange,
   Marker,
   PaneLayout,
+  PlotSpec,
   StudySpec,
   TimeRange,
 } from './types';
@@ -38,6 +41,7 @@ import {
 import { formatCrosshairTime, timeTicks } from './math/time-ticks';
 import { formatCompact, formatCountdown, formatValue, pricePrecision } from './math/format';
 import { heikinAshi, heikinAshiBar } from './math/heikin-ashi';
+import { volumeProfile, type VolumeProfile } from './math/volume-profile';
 import type { Pt } from './math/geometry';
 import {
   toolDef,
@@ -48,7 +52,14 @@ import {
   type DrawingHit,
 } from './drawings';
 import { attachInput, type PointerInfo } from './input';
-import { autoDomain, placeMarkers, priceTags, studyFormatter, studyTags } from './scene';
+import {
+  autoDomain,
+  compareFactor,
+  placeMarkers,
+  priceTags,
+  studyFormatter,
+  studyTags,
+} from './scene';
 
 /** Drawing copied with `copyDrawing` (shared by all charts in the page). */
 let drawingClipboard: Drawing | null = null;
@@ -160,6 +171,10 @@ export class Chart {
   private axisW = 64;
 
   private candles: Candle[] = [];
+  private compares: (CompareSpec & { moved: Float64Array })[] = [];
+  /** Counts how often the bars were replaced. */
+  private dataRev = 0;
+  private profileCache = new Map<string, { key: string; value: VolumeProfile | null }>();
   private ha: Candle[] | null = null;
   private interval = 60_000;
   private moreHistory = false;
@@ -314,6 +329,7 @@ export class Chart {
   /** Replace the dataset (must be sorted ascending by time) and fit it to the view. */
   setData(candles: readonly Candle[], intervalMs?: number): void {
     this.candles = candles.slice();
+    this.dataRev++;
     this.ha = null;
     this.interval = intervalMs && intervalMs > 0 ? intervalMs : detectInterval(candles) || 60_000;
     this.creating = null;
@@ -361,6 +377,7 @@ export class Chart {
     const following = this.view.to >= before.time + this.interval * 0.5;
     const dt = following ? Math.max(0, last.time - before.time) : 0;
     this.candles = candles.slice();
+    this.dataRev++;
     this.ha = null;
     this.view = { from: this.view.from + dt, to: this.view.to + dt };
     this.emitCrosshair();
@@ -380,6 +397,7 @@ export class Chart {
       ...s,
       plots: s.plots.map((p) => ({ ...p, values: padFront(p.values, n) })),
     }));
+    this.compares = this.compares.map((c) => ({ ...c, values: padFront(c.values, n) }));
     this.emitCrosshair();
     this.invalidate();
   }
@@ -485,6 +503,12 @@ export class Chart {
     for (const s of studies) {
       if (s.pane === 'own' && !this.paneWeights.has(s.id)) this.paneWeights.set(s.id, 1);
     }
+    this.invalidate();
+  }
+
+  /** Other markets, drawn as lines over the price. */
+  setCompares(list: CompareSpec[]): void {
+    this.compares = list.map((c) => ({ ...c, moved: new Float64Array(0) }));
     this.invalidate();
   }
 
@@ -1096,6 +1120,7 @@ export class Chart {
         const first = candles[visible.start] ?? candles[candles.length - 1];
         base = first ? first.close : 1;
       }
+      const compared = main ? this.movedCompares(visible, base) : [];
       if (st.auto) {
         [st.t0, st.t1] = autoDomain({
           main,
@@ -1103,7 +1128,7 @@ export class Chart {
           visible,
           chartType: this.chartType,
           showVolume: this.showVolume,
-          studies,
+          studies: compared.length ? [...studies, ...compared.map((c) => c.study)] : studies,
           own,
           mode,
           base,
@@ -1117,6 +1142,15 @@ export class Chart {
       const lastIdx = raw.length - 1;
       const tags = studyTags(studies, yScale, lastIdx, main ? 'price' : prec, precision);
       if (main) {
+        for (const { spec, study, last } of compared) {
+          const y = yScale.toPx((study.plots[0] as PlotSpec).values[lastIdx] as number);
+          if (!Number.isFinite(y)) continue;
+          const text =
+            mode === 'percent'
+              ? formatPercent(toScaleSpace(yScale.fromPx(y), 'percent', base))
+              : formatValue(last, pricePrecision(last));
+          tags.push({ y, text, bg: spec.color, fg: '#ffffff' });
+        }
         tags.push(
           ...priceTags({
             last: raw[lastIdx],
@@ -1148,8 +1182,9 @@ export class Chart {
         rect,
         yScale,
         ticks,
-        studies,
+        studies: compared.length ? [...studies, ...compared.map((c) => c.study)] : studies,
         tags,
+        ...(studies.some((s) => s.profile) && { profiles: this.profiles(studies, visible) }),
         crosshairTag: null,
       });
     }
@@ -1261,6 +1296,55 @@ export class Chart {
     this.applyCrosshair(scene);
     this.scene = scene;
     return scene;
+  }
+
+  /** The compared markets as lines. Only what is on screen is calculated, and the newest value for the tag. */
+  private movedCompares(
+    visible: IndexRange,
+    base: number,
+  ): { spec: CompareSpec; study: StudySpec; last: number }[] {
+    const n = this.candles.length;
+    const out: { spec: CompareSpec; study: StudySpec; last: number }[] = [];
+    for (const c of this.compares) {
+      const f = c.visible ? compareFactor(c.values, this.candles, visible, base) : null;
+      if (f === null) continue;
+      if (c.moved.length !== n) c.moved = new Float64Array(n);
+      // Between two updates of the host the chart may already have a newer bar.
+      const last = c.values[Math.min(n, c.values.length) - 1] as number;
+      const at = (i: number) => (i < c.values.length ? (c.values[i] as number) : last) * f;
+      for (let i = Math.max(0, visible.start - 1); i < Math.min(n, visible.end + 1); i++)
+        c.moved[i] = at(i);
+      c.moved[n - 1] = at(n - 1);
+      const plot: PlotSpec = { key: 'v', label: '', kind: 'line', values: c.moved, color: c.color };
+      out.push({
+        spec: c,
+        study: { id: c.id, title: '', pane: 'price', visible: true, plots: [plot] },
+        last,
+      });
+    }
+    return out;
+  }
+
+  private profiles(studies: readonly StudySpec[], visible: IndexRange): PaneScene['profiles'] {
+    const newest = this.candles[this.candles.length - 1];
+    const out: NonNullable<PaneScene['profiles']> = [];
+    for (const s of studies) {
+      if (!s.profile) continue;
+      const { rows, share } = s.profile;
+      const first = this.candles[visible.start];
+      const live = visible.end === this.candles.length ? newest : undefined;
+      const key = [
+        ...[this.dataRev, this.candles.length, visible.start, visible.end, first?.time],
+        ...[live?.volume, live?.high, live?.low, live?.close, rows, share],
+      ].join();
+      let hit = this.profileCache.get(s.id);
+      if (hit?.key !== key) {
+        hit = { key, value: volumeProfile(this.candles, visible, rows, share) };
+        this.profileCache.set(s.id, hit);
+      }
+      if (hit.value) out.push({ style: s.profile, data: hit.value });
+    }
+    return out;
   }
 
   /** (Re)compute the crosshair and its axis tags on `s` from the current pointer. */

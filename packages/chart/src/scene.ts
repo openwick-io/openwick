@@ -1,14 +1,15 @@
 /** The computing parts of a frame: what belongs where. Nothing here keeps or changes any state of the chart. */
 import type { TradeLine } from './trade-lines';
 import type { AxisTag, MarkerGeom, OverlayLine } from './renderer';
-import type {
-  Candle,
-  ChartType,
-  IndexRange,
-  Marker,
-  PriceRange,
-  StudySpec,
-  TimeRange,
+import {
+  isCloseOnly,
+  type Candle,
+  type ChartType,
+  type IndexRange,
+  type Marker,
+  type PriceRange,
+  type StudySpec,
+  type TimeRange,
 } from './types';
 import type { LinearScale } from './math/scale';
 import { candleExtent, indexAtTime, mergeExtent, seriesExtent } from './math/range';
@@ -42,8 +43,7 @@ export function autoDomain(p: {
   let ext: PriceRange | null = null;
   let pad = 0.1;
   if (main) {
-    const closeOnly = p.chartType === 'line' || p.chartType === 'area';
-    ext = candleExtent(p.candles, visible, closeOnly);
+    ext = candleExtent(p.candles, visible, isCloseOnly(p.chartType));
     for (const s of studies)
       for (const l of s.plots)
         if (l.kind === 'line')
@@ -72,6 +72,21 @@ export function autoDomain(p: {
   const span = t1 - t0;
   const padBottom = main && p.showVolume ? 0.16 : pad;
   return [t0 - span * padBottom, t1 + span * pad];
+}
+
+/** What a compared market is multiplied with, so that it starts where the chart does. Null: nothing of it is on screen. */
+export function compareFactor(
+  values: ArrayLike<number>,
+  candles: readonly Candle[],
+  visible: IndexRange,
+  base: number,
+): number | null {
+  const end = Math.min(visible.end, values.length, candles.length);
+  for (let i = visible.start; i < end; i++) {
+    const v = values[i] as number;
+    if (v > 0 && Number.isFinite(v)) return base / v;
+  }
+  return null;
 }
 
 /** The newest value of every line of the studies in a pane. */

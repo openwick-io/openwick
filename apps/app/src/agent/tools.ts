@@ -15,16 +15,23 @@ import { INDICATORS, getIndicator, sanitizeParams, type IndicatorDef } from '@op
 import { backgroundStore } from '../alerts/background';
 import { describeCondition, isAlertableDrawing, isFibDrawing } from '../alerts/evaluate';
 import { MAX_ALERTS, alertStore, createAlert, sanitizeCondition } from '../alerts/store';
-import type { Alert, AlertCondition, AlertFrequency } from '../alerts/types';
+import {
+  MAX_CONDITIONS,
+  fitsWithOthers,
+  type Alert,
+  type AlertCondition,
+  type AlertFrequency,
+} from '../alerts/types';
 import {
   SOURCE_IDS,
   availableSources,
-  TF_LABEL,
+  tfLabel,
   completeSymbolInput,
   createFallbackProvider,
   createPrimaryProvider,
   displaySymbol,
-  isTimeframe,
+  hasTimeframe,
+  parseTimeframe,
   listSourceSymbols,
   parseSymbolId,
   timeframesFor,
@@ -43,6 +50,7 @@ import { addChart, canAddChart, closeChart, focusCell, setLayoutId } from '../st
 import { MAX_CELLS, isLayoutId, leaves, templateOf } from '../state/layoutTree';
 import { timeSync } from '../state/timeSync';
 import type { Cell } from '../state/useCell';
+import { MAX_COMPARES, addCompare } from '../state/compare';
 import { makeStudy, type CellConfig, type Workspace } from '../state/workspace';
 import {
   addFolder,
@@ -150,10 +158,12 @@ function market(h: AgentHost, a: Args): { symbol: string; timeframe: Timeframe }
   if (parsed.source === 'csv' && !getCsvMeta(parsed.symbol))
     fail(`There is no imported file "${parsed.symbol}".`);
   const tf = str(a, 'timeframe');
-  if (tf !== undefined && !isTimeframe(tf)) fail(`"${tf}" is not a timeframe.`);
-  const timeframe = (tf as Timeframe | undefined) ?? h.ws().timeframe;
+  const timeframe =
+    tf === undefined
+      ? h.ws().timeframe
+      : (parseTimeframe(tf) ?? fail(`"${tf}" is not a timeframe.`));
   const offered = timeframesFor(symbol);
-  if (!offered.includes(timeframe))
+  if (!hasTimeframe(symbol, timeframe))
     fail(`${symbol} has no ${timeframe} bars. Available: ${offered.join(', ')}.`);
   return { symbol, timeframe };
 }
@@ -225,6 +235,7 @@ function chartState(h: AgentHost) {
     timeframe: ws.timeframe,
     chart_type: ws.chartType,
     scale: ws.scaleMode,
+    compared_with: ws.compare?.map((c) => c.symbol) ?? [],
     status: state.status,
     ...(state.status === 'error' ? { error: state.message } : {}),
     ...(state.status === 'ready' ? { source: state.source, invented_prices: state.synthetic } : {}),
@@ -262,7 +273,7 @@ function screenshot(h: AgentHost) {
   const chart = chartOf(h);
   const ws = h.ws();
   const full =
-    chart.screenshot(`${displaySymbol(ws.symbol)} · ${TF_LABEL[ws.timeframe]}`) ??
+    chart.screenshot(`${displaySymbol(ws.symbol)} · ${tfLabel(ws.timeframe)}`) ??
     fail('The chart has no size right now. Ask the user to open the Openwick window.');
   // A 4K screen would cost the agent a lot and show nothing more.
   const scale = Math.min(1, 1600 / full.width);
@@ -366,6 +377,8 @@ function checkNames(params: unknown, names: string[]): Args {
       fail(`There is no setting "${k}". Available: ${names.join(', ') || 'none'}.`);
   return params;
 }
+const withValues = (def: IndicatorDef) =>
+  def.outputs.length ? def : fail(`${def.name} is only drawn on the chart, it has no values.`);
 const inputsOf = (def: IndicatorDef) => def.inputs.map((i) => i.key);
 
 function listIndicators() {
@@ -383,7 +396,7 @@ function listIndicators() {
 }
 
 async function indicatorValues(h: AgentHost, a: Args) {
-  const def = indicator(a);
+  const def = withValues(indicator(a));
   const params = sanitizeParams(def, checkNames(a.params, inputsOf(def)) as never);
   const m = market(h, a);
   const limit = clamp(num(a, 'limit') ?? 50, 1, 500);
@@ -460,12 +473,31 @@ function removeStudy(h: AgentHost, a: Args) {
 
 // ---------------------------------------------------------------- chart
 
+/** The markets to compare with, or nothing when the call does not say. */
+function compareList(a: Args): string[] | undefined {
+  const raw = a.compare;
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw) || raw.length > MAX_COMPARES)
+    return fail(`compare must be a list of at most ${MAX_COMPARES} markets.`);
+  return [
+    ...new Set(
+      raw.map((s) => {
+        const id = typeof s === 'string' ? completeSymbolInput(s) : null;
+        return id && !id.startsWith('csv:')
+          ? id
+          : fail(`"${String(s).slice(0, 40)}" cannot be compared.`);
+      }),
+    ),
+  ];
+}
+
 async function setChart(h: AgentHost, a: Args) {
   const layout = str(a, 'layout');
   if (layout !== undefined && !isLayoutId(layout)) fail('There is no such layout.');
   const type = oneOf(a, 'chart_type', CHART_TYPES as readonly ChartType[]);
   const scale = oneOf(a, 'scale', ['linear', 'log', 'percent'] as readonly ScaleMode[]);
   const focus = num(a, 'focus');
+  const compare = compareList(a);
   const from = time(num(a, 'from'), 'from');
   const to = time(num(a, 'to'), 'to');
   if ((from === undefined) !== (to === undefined) || (from ?? 0) > (to ?? 0))
@@ -510,6 +542,15 @@ async function setChart(h: AgentHost, a: Args) {
   const patch: Partial<Workspace> = {};
   if (target) Object.assign(patch, target);
   if (type) patch.chartType = type;
+  if (compare) {
+    const old = h.ws().compare ?? [];
+    const wanted = compare.filter((s) => s !== (target ?? h.ws()).symbol);
+    let list = old.filter((c) => wanted.includes(c.symbol));
+    for (const s of wanted) if (!old.some((c) => c.symbol === s)) list = addCompare(list, s);
+    patch.compare = list.length ? list : undefined;
+    if (list.length) patch.scaleMode = 'percent';
+    else if (old.length && h.ws().scaleMode === 'percent') patch.scaleMode = 'linear';
+  }
   if (scale) patch.scaleMode = scale;
   if (Object.keys(patch).length) h.patch(patch);
   await sleep(80);
@@ -724,7 +765,7 @@ function condition(h: AgentHost, raw: unknown, symbol: string): AlertCondition {
       dir: raw.dir,
     };
   } else if (raw.kind === 'indicator') {
-    const def = indicator(raw);
+    const def = withValues(indicator(raw));
     const outputs = def.outputs.map((o) => o.key);
     const output = str(raw, 'output') ?? (outputs[0] as string);
     if (!outputs.includes(output)) fail(`${def.id} has these outputs: ${outputs.join(', ')}.`);
@@ -740,12 +781,27 @@ function condition(h: AgentHost, raw: unknown, symbol: string): AlertCondition {
   );
 }
 
+function moreConditions(h: AgentHost, a: Args, first: AlertCondition, symbol: string) {
+  const raw = a.more_conditions;
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length >= MAX_CONDITIONS)
+    return fail(`more_conditions must be a list of at most ${MAX_CONDITIONS - 1} conditions.`);
+  const more = raw.map((x) => condition(h, x, symbol));
+  checkTogether(first, more);
+  return more;
+}
+function checkTogether(first: AlertCondition, more: AlertCondition[]) {
+  if (more.length && ![first, ...more].every(fitsWithOthers))
+    fail('With several conditions dir must be up (above) or down (below).');
+}
+
 const alertOut = (a: Alert) => ({
   id: a.id,
   symbol: a.symbol,
   timeframe: a.timeframe,
   watches: describeCondition(a),
   condition: a.condition,
+  more_conditions: a.more,
   frequency: a.frequency,
   status: a.status,
   message: a.message,
@@ -769,9 +825,12 @@ function newAlert(h: AgentHost, a: Args) {
   const m = market(h, a);
   const expiresAt = time(num(a, 'expires_at'), 'expires_at') ?? null;
   if (expiresAt !== null && expiresAt <= Date.now()) fail('expires_at is in the past.');
+  const first = condition(h, a.condition, m.symbol);
+  const more = moreConditions(h, a, first, m.symbol);
   const alert = createAlert({
     ...m,
-    condition: condition(h, a.condition, m.symbol),
+    condition: first,
+    ...(more?.length && { more }),
     frequency: oneOf(a, 'frequency', FREQUENCIES) ?? 'once',
     message: (str(a, 'message') ?? '').slice(0, 200),
     expiresAt,
@@ -800,7 +859,12 @@ function updateAlert(h: AgentHost, a: Args) {
   if (frequency) patch.frequency = frequency;
   const message = str(a, 'message');
   if (message !== undefined) patch.message = message.slice(0, 200);
-  if (a.condition !== undefined) patch.condition = condition(h, a.condition, alert.symbol);
+  const first =
+    a.condition === undefined ? alert.condition : condition(h, a.condition, alert.symbol);
+  const more = moreConditions(h, a, first, alert.symbol);
+  checkTogether(first, more ?? alert.more ?? []);
+  patch.condition = first;
+  if (more) patch.more = more.length ? more : undefined;
   alertStore.update(alert.id, patch);
   return alertOut(findAlert(a));
 }

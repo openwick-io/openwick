@@ -1,5 +1,6 @@
 import type { Candle } from '@openwick/chart';
-import { TIMEFRAME_MS, type DataProvider, type Timeframe } from '../data';
+import { baseTimeframe, tfMs, type DataProvider, type Timeframe } from '../data';
+import { together } from '../data/derived';
 
 const PAGE = 1000;
 /** Few enough for the request limits of every exchange. */
@@ -33,13 +34,21 @@ export async function loadHistory(
     for (const c of list) if (before === undefined || c.time < before) found.set(c.time, c);
   };
   add(first.candles);
+  // Put together from smaller bars, a page can be shorter than asked, and pages side by side would leave holes.
+  const base = synthetic ? null : baseTimeframe(symbol, timeframe);
+  if (base && found.size > 0 && found.size < wanted) {
+    const ratio = tfMs(timeframe) / tfMs(base);
+    const small = (wanted - found.size + 1) * ratio;
+    const older = await loadHistory(provider, symbol, base, small, lowest(found), now);
+    add(together(older.candles, timeframe));
+  }
   // Several pages at once. Where an exchange has gaps the pages overlap, so no candle is missed.
-  while (!synthetic && found.size > 0 && found.size < wanted) {
+  while (!synthetic && !base && found.size > 0 && found.size < wanted) {
     const size = found.size;
     const oldest = lowest(found);
     const pages = Math.min(PARALLEL, Math.ceil((wanted - size) / PAGE));
     const results = await Promise.all(
-      Array.from({ length: pages }, (_, i) => oldest - i * PAGE * TIMEFRAME_MS[timeframe])
+      Array.from({ length: pages }, (_, i) => oldest - i * PAGE * tfMs(timeframe))
         // Large bars reach back before 1970, which exchanges refuse.
         .filter((end) => end > 0)
         .map((end) => page(PAGE, end)),
@@ -59,7 +68,7 @@ function lowest(candles: Map<number, Candle>): number {
 }
 
 function closeTime(open: number, timeframe: Timeframe): number {
-  if (timeframe !== '1M') return open + TIMEFRAME_MS[timeframe];
+  if (timeframe !== '1M') return open + tfMs(timeframe);
   const d = new Date(open);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
 }

@@ -1,5 +1,5 @@
 import type { Candle } from '@openwick/chart';
-import { TIMEFRAMES, TIMEFRAME_MS, type Timeframe } from './types';
+import { TIMEFRAMES, tfMs, type Timeframe } from './types';
 
 /** Everything below is pure and runs in the browser only: files never leave the machine. */
 
@@ -417,11 +417,11 @@ export function detectTimeframe(candles: Candle[]): DetectedTimeframe | null {
   if (!mode) return null;
   // Monthly bars are 28..31 days apart.
   if (mode >= 28 * 86_400_000 && mode <= 31 * 86_400_000)
-    return { intervalMs: TIMEFRAME_MS['1M'], timeframe: '1M', exact: true };
+    return { intervalMs: tfMs('1M'), timeframe: '1M', exact: true };
   let tf: Timeframe = TIMEFRAMES[0]!;
   let dist = Infinity;
   for (const t of TIMEFRAMES) {
-    const dd = Math.abs(Math.log(TIMEFRAME_MS[t] / mode));
+    const dd = Math.abs(Math.log(tfMs(t) / mode));
     if (dd < dist) {
       dist = dd;
       tf = t;
@@ -430,7 +430,7 @@ export function detectTimeframe(candles: Candle[]): DetectedTimeframe | null {
   return {
     intervalMs: mode,
     timeframe: tf,
-    exact: Math.abs(TIMEFRAME_MS[tf] - mode) / mode < 0.01,
+    exact: Math.abs(tfMs(tf) - mode) / mode < 0.01,
   };
 }
 

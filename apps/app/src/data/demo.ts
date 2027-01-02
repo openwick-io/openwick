@@ -1,6 +1,6 @@
 import type { Candle } from '@openwick/chart';
 import {
-  TIMEFRAME_MS,
+  tfMs,
   type DataProvider,
   type KlinesRequest,
   type KlinesResult,
@@ -35,7 +35,7 @@ export function generateDemoCandles(
   count: number,
   endTime: number,
 ): Candle[] {
-  const iv = TIMEFRAME_MS[timeframe];
+  const iv = tfMs(timeframe);
   const rand = mulberry32(hash(`${symbol}|${timeframe}`));
   const lastOpen = Math.floor(endTime / iv) * iv;
   const base = 100 + (hash(symbol) % 60_000) / 10;

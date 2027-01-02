@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_FAVOURITE_TIMEFRAMES,
-  TF_LABEL,
-  TF_LONG,
+  tfLabel,
+  tfLong,
   TIMEFRAMES,
   TIMEFRAME_GROUPS,
-  TIMEFRAME_MS,
+  tfMs,
   isTimeframe,
   sanitizeFavourites,
 } from './types';
@@ -30,21 +30,21 @@ describe('timeframes', () => {
       '1w',
       '1M',
     ]);
-    const ms = TIMEFRAMES.map((t) => TIMEFRAME_MS[t]);
+    const ms = TIMEFRAMES.map((t) => tfMs(t));
     expect(ms).toEqual([...ms].sort((a, b) => a - b));
     expect(new Set(ms).size).toBe(ms.length);
   });
   it('maps to the expected milliseconds', () => {
-    expect(TIMEFRAME_MS['1s']).toBe(1000);
-    expect(TIMEFRAME_MS['30m']).toBe(1_800_000);
-    expect(TIMEFRAME_MS['12h']).toBe(43_200_000);
-    expect(TIMEFRAME_MS['1w']).toBe(604_800_000);
-    expect(TIMEFRAME_MS['1M']).toBe(30 * 86_400_000);
+    expect(tfMs('1s')).toBe(1000);
+    expect(tfMs('30m')).toBe(1_800_000);
+    expect(tfMs('12h')).toBe(43_200_000);
+    expect(tfMs('1w')).toBe(604_800_000);
+    expect(tfMs('1M')).toBe(30 * 86_400_000);
   });
   it('has labels for all and groups covering each exactly once', () => {
     for (const t of TIMEFRAMES) {
-      expect(TF_LABEL[t]).toBeTruthy();
-      expect(TF_LONG[t]).toBeTruthy();
+      expect(tfLabel(t)).toBeTruthy();
+      expect(tfLong(t)).toBeTruthy();
     }
     expect(TIMEFRAME_GROUPS.flatMap((g) => [...g.items])).toEqual([...TIMEFRAMES]);
   });

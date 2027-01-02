@@ -2,7 +2,15 @@ import { useSyncExternalStore } from 'react';
 import { isDrawingType } from '@openwick/chart';
 import { readJson, writeJson } from '../lib/storage';
 import { isTimeframe, normalizeSymbolId } from '../data';
-import type { Alert, AlertCondition, AlertFire, AlertFrequency, AlertStatus } from './types';
+import {
+  MAX_CONDITIONS,
+  fitsWithOthers,
+  type Alert,
+  type AlertCondition,
+  type AlertFire,
+  type AlertFrequency,
+  type AlertStatus,
+} from './types';
 
 export const ALERTS_KEY = 'openwick.alerts.v1';
 export const MAX_ALERTS = 200;
@@ -89,6 +97,14 @@ export function sanitizeCondition(raw: unknown): AlertCondition | null {
   }
 }
 
+/** Null when one of them is not valid. */
+export function sanitizeMore(raw: unknown): AlertCondition[] | null {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length >= MAX_CONDITIONS) return null;
+  const list = raw.map(sanitizeCondition);
+  return list.every((c): c is AlertCondition => c !== null && fitsWithOthers(c)) ? list : null;
+}
+
 const FREQ: AlertFrequency[] = ['once', 'every', 'bar-close'];
 const STATUS: AlertStatus[] = ['active', 'paused', 'fired', 'expired'];
 
@@ -99,13 +115,16 @@ export function sanitizeState(raw: unknown): AlertsState {
     for (const v of raw.alerts) {
       if (!isObj(v) || typeof v.id !== 'string' || typeof v.symbol !== 'string') continue;
       const condition = sanitizeCondition(v.condition);
-      if (!condition) continue;
+      const more = sanitizeMore(v.more);
+      // Never with fewer conditions than it was made with.
+      if (!condition || !more || (more.length && !fitsWithOthers(condition))) continue;
       out.alerts.push({
         id: v.id.slice(0, 64),
         // Plain legacy symbols migrate to `binance:SYMBOL`.
         symbol: (normalizeSymbolId(v.symbol) ?? v.symbol.toUpperCase()).slice(0, 40),
         timeframe: isTimeframe(v.timeframe) ? v.timeframe : '1m',
         condition,
+        ...(more.length && { more }),
         frequency: FREQ.includes(v.frequency as AlertFrequency)
           ? (v.frequency as AlertFrequency)
           : 'once',
@@ -126,10 +145,10 @@ export function sanitizeState(raw: unknown): AlertsState {
       out.history.push({
         id: v.id.slice(0, 64),
         alertId: v.alertId.slice(0, 64),
-        symbol: String(v.symbol ?? '').slice(0, 20),
+        symbol: String(v.symbol ?? '').slice(0, 40),
         time: v.time,
         price: v.price,
-        text: String(v.text ?? '').slice(0, 200),
+        text: String(v.text ?? '').slice(0, 400),
         message: String(v.message ?? '').slice(0, 200),
       });
       if (out.history.length >= MAX_HISTORY) break;

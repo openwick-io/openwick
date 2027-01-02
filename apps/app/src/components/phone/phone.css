@@ -865,3 +865,12 @@
   padding: 0;
   background: none;
 }
+.ph-sheet-body .tf-own {
+  bottom: -12px;
+  margin-bottom: -12px;
+  padding: 10px 16px 12px;
+}
+.ph-sheet-body .tf-own input {
+  height: 40px;
+  font-size: 16px;
+}

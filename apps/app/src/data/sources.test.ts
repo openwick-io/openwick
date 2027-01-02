@@ -23,6 +23,8 @@ import {
   normalizeSymbolId,
   parseSymbolId,
   symbolParts,
+  baseTimeframe,
+  hasTimeframe,
   timeframesFor,
   unsupportedReason,
 } from './sources';
@@ -33,7 +35,7 @@ import {
   drawingsKey,
   sanitizeWorkspace,
 } from '../state/workspace';
-import { TIMEFRAMES } from './types';
+import { TIMEFRAMES, parseTimeframe } from './types';
 
 const bar = (i: number, ms = 3_600_000) => ({
   time: i * ms,
@@ -93,20 +95,30 @@ describe('symbol ids', () => {
 describe('timeframes per source', () => {
   it('exposes only what each exchange supports', () => {
     expect(timeframesFor('binance:BTCUSDT')).toEqual(TIMEFRAMES);
-    expect(timeframesFor('bybit:BTCUSDT')).not.toContain('8h');
     expect(timeframesFor('bybit:BTCUSDT')).not.toContain('1s');
-    expect(timeframesFor('coinbase:BTC-USD')).toEqual(['1m', '5m', '15m', '1h', '6h', '1d']);
+    expect(timeframesFor('coinbase:BTC-USD')).not.toContain('1w');
     expect(timeframesFor('kraken:XBTUSD')).toContain('4h');
     expect(timeframesFor('kraken:XBTUSD')).not.toContain('1M');
   });
+  it('puts the others together from smaller bars', () => {
+    const tf = (t: string) => parseTimeframe(t)!;
+    expect(baseTimeframe('coinbase:BTC-USD', '4h')).toBe('1h');
+    expect(baseTimeframe('coinbase:BTC-USD', '30m')).toBe('15m');
+    expect(baseTimeframe('coinbase:BTC-USD', '6h')).toBeNull();
+    expect(baseTimeframe('binance:BTCUSDT', tf('45m'))).toBe('15m');
+    expect(baseTimeframe('binance:BTCUSDT', tf('7m'))).toBe('1m');
+    expect(baseTimeframe('binance:BTCUSDT', tf('10h'))).toBe('2h');
+    expect(baseTimeframe('binance:BTCUSDT', tf('6d'))).toBe('1d');
+    expect(hasTimeframe('coinbase:BTC-USD', '1M')).toBe(false);
+  });
   it('moves to the closest supported timeframe', () => {
-    expect(coerceTimeframe('coinbase:BTC-USD', '4h')).toBe('6h');
-    expect(coerceTimeframe('coinbase:BTC-USD', '3m')).toBe('5m');
+    expect(coerceTimeframe('coinbase:BTC-USD', '1w')).toBe('3d');
+    expect(coerceTimeframe('coinbase:BTC-USD', '4h')).toBe('4h');
     expect(coerceTimeframe('binance:BTCUSDT', '4h')).toBe('4h');
     expect(coerceTimeframe('bybit:BTCUSDT', '1s')).toBe('1m');
   });
   it('explains why a timeframe is unavailable', () => {
-    expect(unsupportedReason('coinbase:BTC-USD', '4h')).toMatch(/Coinbase/);
+    expect(unsupportedReason('coinbase:BTC-USD', '1M')).toMatch(/Coinbase/);
   });
 });
 
@@ -128,9 +140,9 @@ describe('workspace migration', () => {
     expect(twice.watchlist).toEqual(once.watchlist);
   });
   it('keeps mixed-source symbols and coerces an unsupported timeframe', () => {
-    const ws = sanitizeWorkspace({ symbol: 'coinbase:BTC-USD', timeframe: '4h' });
+    const ws = sanitizeWorkspace({ symbol: 'coinbase:BTC-USD', timeframe: '1s' });
     expect(ws.symbol).toBe('coinbase:BTC-USD');
-    expect(ws.timeframe).toBe('6h');
+    expect(ws.timeframe).toBe('1m');
   });
   it('defaults are prefixed', () => {
     const d = defaultWorkspace();
@@ -143,7 +155,7 @@ describe('workspace migration', () => {
     expect(w.symbol).toBe('kraken:XBTUSD');
     expect(w.timeframe).toBe('4h');
     expect(applyUrlParams(defaultWorkspace(), '?symbol=coinbase:BTC-USD&tf=4h').timeframe).toBe(
-      '6h',
+      '4h',
     );
   });
   it('saves drawings per exchange and market', () => {

@@ -17,7 +17,7 @@ import { ReconnectingSocket } from './socket';
 import type { KlineHandlers, StreamStatus, StreamingProvider, Ticker } from './stream';
 import {
   DataError,
-  TIMEFRAME_MS,
+  tfMs,
   type DataProvider,
   type KlinesRequest,
   type KlinesResult,
@@ -114,7 +114,7 @@ export class BybitProvider implements DataProvider {
     const interval = BYBIT_INTERVALS[timeframe];
     if (!interval) throw new DataError(`Bybit has no ${timeframe} bars`);
     const candles = await backfill(
-      { limit, before, page: PAGE, step: TIMEFRAME_MS[timeframe], parallel: 6 },
+      { limit, before, page: PAGE, step: tfMs(timeframe), parallel: 6 },
       async (n, end) =>
         parseBybitKlines(
           await fetchJson(

@@ -1,13 +1,7 @@
 import type { Candle } from '@openwick/chart';
 import { PAGE } from './binance';
 import { backfill } from './exchange-common';
-import {
-  DataError,
-  TIMEFRAME_MS,
-  type DataProvider,
-  type KlinesRequest,
-  type KlinesResult,
-} from './types';
+import { DataError, tfMs, type DataProvider, type KlinesRequest, type KlinesResult } from './types';
 
 /** True when running inside a Tauri webview (desktop/mobile shell). */
 export function isTauri(): boolean {
@@ -32,7 +26,7 @@ export class TauriProvider implements DataProvider {
     const { invoke } = await import('@tauri-apps/api/core');
     try {
       const candles = await backfill(
-        { limit, before, page: PAGE, step: TIMEFRAME_MS[timeframe], parallel: 6 },
+        { limit, before, page: PAGE, step: tfMs(timeframe), parallel: 6 },
         (n, end) =>
           invoke<RustCandle[]>('fetch_klines', {
             symbol,

@@ -16,7 +16,7 @@ import { AlertEngine } from './engine';
 import { overlayLevels } from './evaluate';
 import { beep, systemNotify } from './notify';
 import { alertStore, useAlertStore } from './store';
-import type { Alert, AlertFire } from './types';
+import { conditionsOf, type Alert, type AlertCondition, type AlertFire } from './types';
 
 /**
  * The chart feeds its own symbol to the engine. With the window closed to the tray the engine opens its own streams
@@ -102,26 +102,26 @@ export function useAlerts(opts: {
     if (!drawings.length) return;
     const far = new Set(notes.get()?.far);
     alertStore.patchMany((a) => {
-      const c = a.condition;
-      if (c.kind !== 'drawing' || a.symbol !== symbol) return null;
-      const d = drawings.find((x) => x.id === c.drawingId);
-      // Moved on another device: the alert keeps its price until the drawing is moved here.
-      if (!d || far.has(`${drawingsName(symbol)}/${d.id}`)) return null;
-      const same =
-        JSON.stringify(d.points) === JSON.stringify(c.points) &&
-        (d.extendLeft === true) === (c.extendLeft === true) &&
-        (d.extendRight === true) === (c.extendRight === true);
-      return same
-        ? null
-        : {
-            ...a,
-            condition: {
-              ...c,
-              points: d.points,
-              extendLeft: d.extendLeft === true,
-              extendRight: d.extendRight === true,
-            },
-          };
+      if (a.symbol !== symbol) return null;
+      let changed = false;
+      const [condition, ...more] = conditionsOf(a).map((c) => {
+        const d = c.kind === 'drawing' && drawings.find((x) => x.id === c.drawingId);
+        // Moved on another device: the alert keeps its price until the drawing is moved here.
+        if (c.kind !== 'drawing' || !d || far.has(`${drawingsName(symbol)}/${d.id}`)) return c;
+        const same =
+          JSON.stringify(d.points) === JSON.stringify(c.points) &&
+          (d.extendLeft === true) === (c.extendLeft === true) &&
+          (d.extendRight === true) === (c.extendRight === true);
+        if (same) return c;
+        changed = true;
+        return {
+          ...c,
+          points: d.points,
+          extendLeft: d.extendLeft === true,
+          extendRight: d.extendRight === true,
+        };
+      }) as [AlertCondition, ...AlertCondition[]];
+      return changed ? { ...a, condition, ...(more.length && { more }) } : null;
     });
   }, [drawings, symbol]);
 

@@ -41,7 +41,7 @@ describe('timeframes in the workspace', () => {
   it('accepts every Binance timeframe and rejects lookalikes', () => {
     for (const tf of ['1s', '3m', '30m', '2h', '12h', '3d', '1w', '1M'])
       expect(sanitizeWorkspace({ timeframe: tf }).timeframe).toBe(tf);
-    for (const tf of ['1S', '1D', '2m', '1mo'])
+    for (const tf of ['1S', '1D', '60m', '045m', '0m', '31d', '2M', '1mo'])
       expect(sanitizeWorkspace({ timeframe: tf }).timeframe).toBe('1h');
   });
   it('defaults and sanitises favourites', () => {
@@ -74,8 +74,24 @@ describe('applyUrlParams', () => {
     expect(applyUrlParams(defaultWorkspace(), '?tf=1m').timeframe).toBe('1m');
   });
   it('ignores invalid values', () => {
-    const ws = applyUrlParams(defaultWorkspace(), '?symbol=%3Cx%3E&tf=7m');
+    const ws = applyUrlParams(defaultWorkspace(), '?symbol=%3Cx%3E&tf=7x');
     expect(ws.symbol).toBe('binance:BTCUSDT');
     expect(ws.timeframe).toBe('1h');
+  });
+});
+
+describe('compared markets', () => {
+  const eth = { symbol: 'binance:ETHUSDT', color: '#4f8cff', visible: true };
+  const load = (compare: unknown) => sanitizeWorkspace({ compare }).compare;
+  it('keeps valid ones, once each, at most four', () => {
+    expect(load([eth, eth, { ...eth, symbol: 'csv:x' }, { ...eth, symbol: 'new:X' }, 3])).toEqual([
+      eth,
+    ]);
+    const many = ['A', 'B', 'C', 'D', 'E'].map((s) => ({ ...eth, symbol: `binance:${s}USDT` }));
+    expect(load(many)).toHaveLength(4);
+  });
+  it('leaves nothing behind in a layout that compares nothing', () => {
+    expect(load(undefined)).toBeUndefined();
+    expect(JSON.stringify(sanitizeWorkspace({ compare: [] }).cells)).not.toContain('compare');
   });
 });

@@ -28,6 +28,24 @@ test.describe('timeframes', () => {
     }
   });
 
+  test('any interval can be typed, stays in the toolbar and can be removed', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId('tf-menu-button').click();
+    await page.getByTestId('tf-own').fill('2y');
+    await page.getByTestId('tf-own').press('Enter');
+    await expect(page.getByRole('alert')).toContainText('45m, 10h, 2d');
+    await page.getByTestId('tf-own').fill('45');
+    await page.getByTestId('tf-own-add').click();
+    await expect(page.getByTestId('tf-45m')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('tf-own')).toBeHidden();
+    await page.getByTestId('tf-1h').click();
+    await page.reload();
+    await expect(page.getByTestId('tf-45m')).toBeVisible();
+    await page.getByTestId('tf-menu-button').click();
+    await page.getByTestId('tf-star-45m').click();
+    await expect(page.getByTestId('tf-45m')).toHaveCount(0);
+  });
+
   test('pinning a timeframe adds a toolbar button and survives reload', async ({ page }) => {
     await openApp(page);
     await page.getByTestId('tf-menu-button').click();

@@ -125,6 +125,13 @@ export function buildIndicatorStudy(
     fill,
     range: def.range,
     precision: def.precision,
+    ...(def.profile && {
+      profile: {
+        rows: Number(cfg.params.rows),
+        share: Number(cfg.params.area) / 100,
+        width: Number(cfg.params.width) / 100,
+      },
+    }),
   };
   return {
     id: cfg.id,

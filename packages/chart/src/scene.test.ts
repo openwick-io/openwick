@@ -264,3 +264,56 @@ it('another market is in view after its scale was set by hand', () => {
   fresh.chart.setStudies(studies);
   expect(shown).toEqual(seen(fresh.next()));
 });
+
+it('a compared market starts where the chart does and moves with the window', () => {
+  const { chart, next } = setup();
+  chart.setData(candles, MIN);
+  chart.setScaleMode('percent');
+  // Twice the price at every second of the 60 bars, nothing before bar 20.
+  const values = candles.map((c, i) => (i < 20 ? NaN : c.close * 2 * (i < 40 ? 1 : 1.5)));
+  chart.setCompares([{ id: 'x', color: '#123456', visible: true, values }]);
+  const line = () => {
+    const { scene } = next();
+    const pane = scene.panes[0]!;
+    const plot = pane.studies.find((s) => s.id === 'x')!.plots[0]!;
+    const first = scene.visible.start;
+    return { scene, pane, plot, first, main: candles[first]!.close };
+  };
+  chart.setVisibleTimeRange({ from: at(30), to: at(60) });
+  const a = line();
+  expect(a.plot.values[a.first]).toBeCloseTo(a.main);
+  // 1.5 times as high as the chart's own price at the end: it must be inside of the scale.
+  expect(a.plot.values[59]).toBeCloseTo(candles[59]!.close * 1.5);
+  expect(a.pane.yScale.toPx(a.plot.values[59]!)).toBeGreaterThan(a.pane.rect.y);
+  const tag = a.pane.tags.find((t) => t.bg === '#123456')!;
+  expect(tag.text).toBe(`+${(((candles[59]!.close * 1.5) / a.main - 1) * 100).toFixed(2)}%`);
+  chart.setVisibleTimeRange({ from: at(45), to: at(60) });
+  const b = line();
+  expect(b.plot.values[b.first]).toBeCloseTo(b.main);
+  chart.setScaleMode('linear');
+  expect(line().pane.tags.find((t) => t.bg === '#123456')!.text).toBe(
+    (candles[59]!.close * 3).toFixed(2),
+  );
+  chart.setCompares([{ id: 'x', color: '#123456', visible: false, values }]);
+  expect(next().scene.panes[0]!.studies).toEqual([]);
+});
+
+it('the volume profile counts the real candles on screen, and again after a change', () => {
+  const { chart, next } = setup();
+  chart.setData(candles, MIN);
+  chart.setChartType('heikin-ashi');
+  const profile = { rows: 10, share: 0.7, width: 0.3 };
+  chart.setStudies([{ id: 'vp', title: '', pane: 'price', visible: true, plots: [], profile }]);
+  const sum = () => {
+    const { scene } = next();
+    const { data } = scene.panes[0]!.profiles![0]!;
+    const total = [...data.up, ...data.down].reduce((x, y) => x + y, 0);
+    const shown = chart.getCandles().slice(scene.visible.start, scene.visible.end);
+    expect(total).toBeCloseTo(shown.reduce((x, c) => x + c.volume, 0));
+    return total;
+  };
+  chart.setVisibleTimeRange({ from: at(30), to: at(61) });
+  const before = sum();
+  chart.update({ ...candles[59]!, volume: 1000 });
+  expect(sum()).toBeGreaterThan(before);
+});

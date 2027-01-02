@@ -5,9 +5,9 @@ import { isTime, same } from './json';
 import { MAX_REMOVED, type DrawingsDoc, type FoldersDoc, type WatchDoc } from './merge';
 import { marketName } from '../state/oldNames';
 import { cleanEntry, isFolder, MAX_ENTRIES, ordered, type WatchEntry } from '../state/watchFolders';
-import { cleanPreset, ITEMS, knownMarkets, okCharts, type Items } from './items';
+import { cleanPreset, ITEMS, okCharts, type Items } from './items';
 import { checkThemePack, type ThemePack } from '../theme';
-import { DEFAULT_WATCHLIST, migrateSymbolList, normalizeSymbolId } from '../data';
+import { DEFAULT_WATCHLIST, isUsual, migrateSymbolList, normalizeSymbolId } from '../data';
 
 /**
  * Records as they travel. What comes in is untrusted. `null` means: made by a newer app, or not in order. Such a record is left
@@ -155,20 +155,31 @@ export const isUnusedPaper = (a: PaperAccount): boolean =>
     return v === undefined || (typeof v === 'object' && v !== null && !Object.keys(v).length);
   });
 
+const TYPES_0_10 = ['candles', 'hollow', 'bars', 'line', 'area', 'heikin-ashi'];
+/** 0.10.0 and older do not notice what they don't know in open charts and would show something else. They refuse version 2. */
+const newCharts = (cells: Setup['cells']): boolean =>
+  cells.some(
+    (c) =>
+      !isUsual(c.timeframe) ||
+      !TYPES_0_10.includes(c.chartType) ||
+      c.symbol.startsWith('hyperliquid:') ||
+      !!c.compare?.length ||
+      c.studies.some((s) => s.type === 'vpvr'),
+  );
+
 /** The charts that are open on a device. */
 export type Setup = Pick<LayoutPreset, 'tree' | 'cells' | 'sync'>;
 export const packSetup = (s: Setup): object => {
   const [other] = migrateSymbolList(DEFAULT_WATCHLIST) as [string];
   const cells = s.cells.map((c) => (c.symbol.startsWith('csv:') ? { ...c, symbol: other } : c));
-  return { v: VERSION, setup: packCharts({ ...s, cells }) };
+  return { v: newCharts(cells) ? 2 : VERSION, setup: packCharts({ ...s, cells }) };
 };
 export function readSetup(raw: unknown): Setup | null {
-  const plain = isObj(raw) && raw.v === VERSION ? unpackCharts(raw.setup) : null;
-  const p =
-    isObj(plain) && knownMarkets(plain)
-      ? cleanPreset({ ...plain, id: 'setup', name: 'setup' })
-      : null;
-  return p && okCharts(p) ? { tree: p.tree, cells: p.cells, sync: p.sync } : null;
+  const plain = isObj(raw) && (raw.v === VERSION || raw.v === 2) ? unpackCharts(raw.setup) : null;
+  const p = isObj(plain) ? cleanPreset({ ...plain, id: 'setup', name: 'setup' }) : null;
+  const s = p && { tree: p.tree, cells: p.cells, sync: p.sync };
+  // Charts with something this app does not know would look different here.
+  return s && okCharts(s) && same(s, plain) ? s : null;
 }
 
 /** The version that lost when two devices changed the same thing, or all drawings of a market before an older version was restored. */

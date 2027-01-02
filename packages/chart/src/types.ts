@@ -32,15 +32,25 @@ export interface Tick {
   major?: boolean;
 }
 
-export type ChartType = 'candles' | 'hollow' | 'bars' | 'line' | 'area' | 'heikin-ashi';
-export const CHART_TYPES: readonly ChartType[] = [
+export const CHART_TYPES = [
   'candles',
   'hollow',
+  /** Candles as wide as their volume. */
+  'volume-candles',
   'bars',
+  'high-low',
   'line',
+  'step-line',
   'area',
+  /** A line that is green above the middle of the pane and red below. */
+  'baseline',
+  'columns',
   'heikin-ashi',
-];
+] as const;
+export type ChartType = (typeof CHART_TYPES)[number];
+/** Types that show the close only. */
+export const isCloseOnly = (t: ChartType): boolean =>
+  t === 'line' || t === 'step-line' || t === 'area' || t === 'baseline' || t === 'columns';
 
 /** Values formatting for a study: fixed decimals, the symbol's price precision, or compact. */
 export type Precision = number | 'price' | 'volume';
@@ -73,6 +83,23 @@ export interface StudySpec {
   /** Fixed value range for the pane (e.g. RSI 0..100). */
   range?: { min: number; max: number };
   precision?: Precision;
+  /** Volume by price of the candles on screen, at the right edge of the price pane. The chart counts it itself. */
+  profile?: {
+    rows: number;
+    /** Part of all volume that the value area holds. */
+    share: number;
+    /** Of the longest row, as a part of the pane. */
+    width: number;
+  };
+}
+
+/** Another market in the price pane. It is moved so that both start at the same height at the left edge. */
+export interface CompareSpec {
+  id: string;
+  color: string;
+  visible: boolean;
+  /** Its price at every candle of the chart. NaN = none. */
+  values: ArrayLike<number>;
 }
 
 /** Every drawing tool. The behaviour of each lives in `drawings/` (one registry entry per type). */

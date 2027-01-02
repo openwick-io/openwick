@@ -1,7 +1,14 @@
 import type { Candle } from '@openwick/chart';
-import type { DataProvider, StreamingProvider, Timeframe } from '../data';
+import { loadHistory } from '../agent/history';
+import {
+  baseTimeframe,
+  tfMs,
+  type DataProvider,
+  type StreamingProvider,
+  type Timeframe,
+} from '../data';
 import { evaluate, type EvalCtx } from './evaluate';
-import { isBarAlert, type Alert, type AlertFire } from './types';
+import { conditionsOf, isBarAlert, type Alert, type AlertFire } from './types';
 
 export interface EngineDeps {
   /** Live data for symbols other than the one on the chart. */
@@ -31,6 +38,8 @@ interface BarFeed {
   abort: AbortController;
 }
 
+const moves = (a: Alert) => conditionsOf(a).flatMap((c) => (c.kind === 'pctmove' ? [c] : []));
+
 /** Minimum gap between two fires of one `every` alert, so a price jittering on the level cannot spam. */
 export const EVERY_COOLDOWN_MS = 5_000;
 const HISTORY_BARS = 400;
@@ -54,6 +63,8 @@ export class AlertEngine {
   private readonly source = new Map<string, 'chart' | 'ticker'>();
   private readonly feeds = new Map<string, BarFeed>();
   private chart: { symbol: string; tf: Timeframe } | null = null;
+  /** The newest bar of a feed, and whether the exchange said that it is finished. */
+  private readonly newest = new Map<string, { time: number; closed: boolean }>();
   private tickerKey = '';
   private stopTicker: (() => void) | null = null;
   private destroyed = false;
@@ -69,13 +80,15 @@ export class AlertEngine {
     if (this.destroyed) return;
     if (chart !== undefined) {
       if (chart?.symbol !== this.chart?.symbol) this.resetSymbolMem(this.chart?.symbol);
+      if (this.chart && (chart?.symbol !== this.chart.symbol || chart.tf !== this.chart.tf))
+        this.newest.delete(`${this.chart.symbol}|${this.chart.tf}`);
       this.chart = chart;
     }
     const alerts = this.deps.getAlerts();
     const live = new Set<string>();
     const now = this.now();
     for (const a of alerts) {
-      const sig = JSON.stringify([a.symbol, a.timeframe, a.condition, a.frequency, a.status]);
+      const sig = JSON.stringify([a.symbol, a.timeframe, conditionsOf(a), a.frequency, a.status]);
       if (this.sigs.get(a.id) !== sig) {
         this.sigs.set(a.id, sig);
         this.mem.delete(a.id);
@@ -96,9 +109,9 @@ export class AlertEngine {
       }
 
     const active = alerts.filter((a) => live.has(a.id));
-    // ticker socket: symbols with tick alerts that are not on the chart
+    // ticker socket: symbols with tick alerts that are not on the chart. A % move needs the price at every moment, too.
     const tickSymbols = [
-      ...new Set(active.filter((a) => !isBarAlert(a)).map((a) => a.symbol)),
+      ...new Set(active.filter((a) => !isBarAlert(a) || moves(a).length > 0).map((a) => a.symbol)),
     ].filter((s) => s !== this.chart?.symbol);
     this.setTicker(tickSymbols.sort());
     // kline sockets: bar alerts not covered by the chart's own stream
@@ -111,11 +124,11 @@ export class AlertEngine {
         f.abort.abort();
         f.stop();
         this.feeds.delete(k);
+        this.newest.delete(k);
       }
     for (const [k, w] of wanted) if (!this.feeds.has(k)) this.openFeed(k, w.symbol, w.tf);
     // % move alerts need a window of history
-    for (const a of active)
-      if (a.condition.kind === 'pctmove') void this.seedWindow(a.symbol, a.condition.minutes);
+    for (const a of active) for (const c of moves(a)) void this.seedWindow(a.symbol, c.minutes);
   }
 
   destroy(): void {
@@ -140,6 +153,28 @@ export class AlertEngine {
     if (this.destroyed) return;
     if (this.chart && (this.chart.symbol !== symbol || this.chart.tf !== tf)) return;
     this.price('chart', symbol, c.close);
+    this.bar(symbol, tf, c, closed, candles);
+  }
+
+  /**
+   * Some exchanges never say that a bar is finished: it is when the next one begins. After a gap nobody knows how the last
+   * bar ended, so it is left out.
+   */
+  private bar(
+    symbol: string,
+    tf: Timeframe,
+    c: Candle,
+    closed: boolean,
+    candles: readonly Candle[],
+  ): void {
+    const key = `${symbol}|${tf}`;
+    const last = this.newest.get(key);
+    this.newest.set(key, {
+      time: c.time,
+      closed: closed || (last?.time === c.time && last.closed),
+    });
+    if (last && !last.closed && c.time > last.time && c.time - last.time < tfMs(tf) * 1.5)
+      this.closedBar(symbol, tf, candles.slice(0, -1));
     if (closed) this.closedBar(symbol, tf, candles);
   }
 
@@ -205,7 +240,10 @@ export class AlertEngine {
         };
       };
       if (!this.mem.has(a.id) && candles.length >= 2)
-        this.mem.set(a.id, evaluate(a, ctx(candles.slice(0, -1)), null).mem);
+        this.mem.set(
+          a.id,
+          evaluate(a, { ...ctx(candles.slice(0, -1)), priceAgo: undefined }, null).mem,
+        );
       this.run(a, ctx(candles), now, bar.close);
     }
   }
@@ -296,8 +334,15 @@ export class AlertEngine {
           limit: HISTORY_BARS,
           signal: abort.signal,
         });
-        if (abort.signal.aborted || this.destroyed) return;
         feed.candles = r.candles.slice();
+        // Put together from smaller bars, one request can bring too few for a long average.
+        const first = feed.candles[0];
+        const missing = HISTORY_BARS - feed.candles.length;
+        if (first && missing > 0 && !r.synthetic && baseTimeframe(symbol, tf)) {
+          const older = await loadHistory(this.deps.provider, symbol, tf, missing, first.time);
+          feed.candles.unshift(...older.candles);
+        }
+        if (abort.signal.aborted || this.destroyed) return;
         feed.ready = true;
         feed.stop = this.deps.stream.subscribeKlines(
           symbol,
@@ -310,7 +355,7 @@ export class AlertEngine {
               if (last && c.time === last.time) arr[arr.length - 1] = c;
               else arr.push(c);
               if (arr.length > HISTORY_BARS * 2) arr.splice(0, arr.length - HISTORY_BARS);
-              if (closed) this.closedBar(symbol, tf, arr);
+              this.bar(symbol, tf, c, closed, arr);
             },
           },
           arr(feed.candles),
