@@ -126,6 +126,7 @@ describe('Hyperliquid markets', () => {
       id: 'hyperliquid:XYZ_TSLAUSDC.P',
       nick: { ticker: 'TSLA' },
     });
+    expect(top('usdjpy')?.id).toBe('hyperliquid:XYZ_JPYUSDC.P');
     expect(top('bitcoin')?.id).toBe('hyperliquid:BTCUSDC.P');
   });
 });
@@ -241,6 +242,36 @@ describe('the live feed of Hyperliquid', () => {
     expect(FakeWS.all[1]!.closed).toBe(false);
     vi.advanceTimersByTime(10_000);
     expect(FakeWS.all[1]!.closed).toBe(true);
+  });
+
+  it('fills the time without trades with flat bars, like the history, but not a break', async () => {
+    await fetchHyperliquidSymbols('', opts(answers(() => main)));
+    const chart: { time: number; close: number; volume: number }[] = [];
+    make().subscribeKlines('BTCUSDC', '1h', {
+      onBar: ({ time, close, volume }) => {
+        if (chart.at(-1)?.time === time) chart.pop();
+        chart.push({ time: time / 3_600_000, close, volume });
+      },
+      current: () => {
+        const c = chart.at(-1);
+        return c && { ...c, time: c.time * 3_600_000, open: c.close, high: c.close, low: c.close };
+      },
+    });
+    const ws = FakeWS.all[0]!;
+    ws.onopen?.();
+    ws.msg('candle', bar(0));
+    ws.msg('candle', bar(3 * 3_600_000, '1.7'));
+    expect(chart).toEqual([
+      { time: 0, close: 1.5, volume: 3 },
+      { time: 1, close: 1.5, volume: 0 },
+      { time: 2, close: 1.5, volume: 0 },
+      { time: 3, close: 1.7, volume: 3 },
+    ]);
+    ws.onclose?.();
+    vi.advanceTimersByTime(1000);
+    FakeWS.all[1]!.onopen?.();
+    FakeWS.all[1]!.msg('candle', bar(6 * 3_600_000));
+    expect(chart.map((c) => c.time)).toEqual([0, 1, 2, 3, 6]);
   });
 
   it('is never asked for a market that does not exist', async () => {

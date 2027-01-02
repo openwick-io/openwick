@@ -27,6 +27,8 @@ const REST = 'https://api.hyperliquid.xyz/info';
 const WS = 'wss://api.hyperliquid.xyz/ws';
 /** It keeps this many bars of each size and no older ones. */
 const KEPT = 5000;
+/** The longest time without a trade that is filled with flat bars, in bars. */
+const MAX_QUIET = 1000;
 
 /** No 1s and 6h there. Its `1M` is 30 days and not a month, so it is left out. */
 const INTERVALS: ReadonlySet<Timeframe> = new Set<Timeframe>([
@@ -301,14 +303,31 @@ export class HyperliquidStream implements StreamingProvider {
     const ctrl = new AbortController();
     let off: (() => void) | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const step = TIMEFRAME_MS[tf];
+    let last: Candle | undefined;
+    let broken = false;
     const start = () => {
       off = this.hub.add(
         { type: 'candle', coin, interval: tf },
         (d) => {
           const c = toCandle(d);
-          if (c) h.onBar(c, false);
+          if (!c) return;
+          // Nothing is sent while nobody trades. The history has flat bars for that time, so the live chart gets them too.
+          // What a break hid is not known, and read from the history by the chart.
+          const before = h.current?.() ?? last;
+          if (before && !broken && c.time - before.time <= MAX_QUIET * step)
+            for (let time = before.time + step; time < c.time; time += step) {
+              const p = before.close;
+              h.onBar({ time, open: p, high: p, low: p, close: p, volume: 0 }, false);
+            }
+          broken = false;
+          last = c;
+          h.onBar(c, false);
         },
-        (s) => h.onStatus?.(s),
+        (s) => {
+          if (s === 'reconnecting' || s === 'offline') broken = true;
+          h.onStatus?.(s);
+        },
       );
     };
     const check = async () => {

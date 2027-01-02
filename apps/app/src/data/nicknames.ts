@@ -36,7 +36,7 @@ US30|Dow Jones (DIA fund)|DOW DJI DJIA DOWJONES|bitget:DIASTOCKUSDT.P|
 US2000|Russell 2000 (IWM fund)|RUSSELL RUSSELL2000 RUT|binance:IWMUSDT.P bitunix:IWMUSDT.P bitget:IWMUSDT.P bybit:IWMUSDT.P|
 EURUSD|Euro / US dollar|EURO EUR|kraken:EURUSD hyperliquid:XYZ_EURUSDC.P bitget:EURUSDUSDT.P bybit:EURUSDUSDT.P binance:EURUSDUSDC.P|
 GBPUSD|British pound / US dollar|POUND GBP|kraken:GBPUSD hyperliquid:XYZ_GBPUSDC.P bitget:GBPUSDUSDT.P bybit:GBPUSDUSDT.P binance:GBPUSDUSDC.P|
-USDJPY|US dollar / Japanese yen|YEN JPY|binance:USDJPYUSDC.P hyperliquid:XYZ_JPYUSDC.P bybit:USDJPYUSDT.P bitget:USDJPYUSDT.P kraken:USDJPY|
+USDJPY|US dollar / Japanese yen|YEN JPY|hyperliquid:XYZ_JPYUSDC.P binance:USDJPYUSDC.P bybit:USDJPYUSDT.P bitget:USDJPYUSDT.P kraken:USDJPY|
 AUDUSD|Australian dollar / US dollar|AUD|kraken:AUDUSD|
 USDCAD|US dollar / Canadian dollar|CAD|kraken:USDCAD|
 USDCHF|US dollar / Swiss franc|CHF|kraken:USDCHF|

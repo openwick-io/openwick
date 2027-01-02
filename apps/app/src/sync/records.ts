@@ -5,7 +5,7 @@ import { isTime, same } from './json';
 import { MAX_REMOVED, type DrawingsDoc, type FoldersDoc, type WatchDoc } from './merge';
 import { marketName } from '../state/oldNames';
 import { cleanEntry, isFolder, MAX_ENTRIES, ordered, type WatchEntry } from '../state/watchFolders';
-import { cleanPreset, ITEMS, okCharts, type Items } from './items';
+import { cleanPreset, ITEMS, knownMarkets, okCharts, type Items } from './items';
 import { checkThemePack, type ThemePack } from '../theme';
 import { DEFAULT_WATCHLIST, migrateSymbolList, normalizeSymbolId } from '../data';
 
@@ -164,7 +164,10 @@ export const packSetup = (s: Setup): object => {
 };
 export function readSetup(raw: unknown): Setup | null {
   const plain = isObj(raw) && raw.v === VERSION ? unpackCharts(raw.setup) : null;
-  const p = isObj(plain) ? cleanPreset({ ...plain, id: 'setup', name: 'setup' }) : null;
+  const p =
+    isObj(plain) && knownMarkets(plain)
+      ? cleanPreset({ ...plain, id: 'setup', name: 'setup' })
+      : null;
   return p && okCharts(p) ? { tree: p.tree, cells: p.cells, sync: p.sync } : null;
 }
 

@@ -1,6 +1,7 @@
 import { ENTRY, validatePath, validateSizes } from '@openwick/studio';
 import { sanitizeState } from '../scripts/store';
 import type { InstalledScript, MyScript } from '../scripts/types';
+import { normalizeSymbolId } from '../data';
 import { sanitizePresets, type LayoutPreset } from '../state/workspace';
 import { MAX_PROJECTS, sanitizeProject, type StudioProject } from '../studio/store';
 import { packCharts, unpackCharts } from './codec';
@@ -41,8 +42,15 @@ export const cleanPreset = (p: unknown): LayoutPreset | null =>
 const MAX_ON_CHART = 50;
 export const okCharts = (p: Pick<LayoutPreset, 'cells'>): boolean =>
   p.cells.every((c) => c.studies.length <= MAX_ON_CHART && c.scripts.length <= MAX_ON_CHART);
+/** A newer app may know more exchanges. The app would show another market instead, and that must not get into the account. */
+export const knownMarkets = (raw: unknown): boolean =>
+  !isObj(raw) ||
+  !Array.isArray(raw.cells) ||
+  raw.cells.every(
+    (c) => !isObj(c) || typeof c.symbol !== 'string' || normalizeSymbolId(c.symbol) !== null,
+  );
 const cleanLayout = (raw: unknown): LayoutPreset | null => {
-  const p = cleanPreset(raw);
+  const p = knownMarkets(raw) ? cleanPreset(raw) : null;
   return p && okCharts(p) ? p : null;
 };
 

@@ -46,6 +46,8 @@ import {
   readKept,
   readWatch,
   type Kept,
+  packSetup,
+  readSetup,
 } from './records';
 import type { ThemePack } from '../theme';
 import { LocalNotes, NO_NOTES, type Notes } from './notes';
@@ -1265,6 +1267,18 @@ describe('the watchlist', () => {
       { removed: { 'csv:x': 1 } },
     ])
       expect(readWatch({ ...wire, ...bad })).toBeNull();
+  });
+  it('charts of an exchange only a newer app has are held, not shown as another market', () => {
+    const { tree, cells, sync } = layout('x', 'X');
+    const show = (symbol: string) => {
+      const charts = { tree, sync, cells: cells.map((c) => ({ ...c, symbol })) };
+      return [
+        ITEMS.layout.clean({ ...layout('x', 'X'), ...charts }),
+        readSetup(JSON.parse(JSON.stringify(packSetup(charts)))),
+      ].map((x) => x?.cells[0]?.symbol);
+    };
+    expect(show(sol)).toEqual([sol, sol]);
+    expect(show('future:ABCUSDT.P')).toEqual([undefined, undefined]);
   });
 });
 
